@@ -1,0 +1,5 @@
+# Declare the organisation's self-hosted runner label so actionlint can lint
+# this workflow without mistaking it for a GitHub-hosted label.
+self-hosted-runner:
+  labels:
+    - arc-arm64

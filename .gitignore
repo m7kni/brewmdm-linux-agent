@@ -1,0 +1,8 @@
+.build/
+.swiftpm/
+.private-dependencies/
+.DS_Store
+
+# Codex run artefacts and scratch implementation plans.
+codex/
+docs/superpowers/

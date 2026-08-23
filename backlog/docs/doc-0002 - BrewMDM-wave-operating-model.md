@@ -1,0 +1,731 @@
+---
+id: doc-0002
+title: BrewMDM wave operating model
+type: guide
+created_date: '2026-08-23 21:39'
+updated_date: '2026-08-23 21:39'
+---
+> **Generated file — do not edit this copy.** Rendered from `sources/brewmdm-wave-operating-model.md` in
+> `m7kni/agent-docs` at commit `fcc382e`. This copy is authoritative for `/Users/rob/repos/brewmdm/brewmdm-linux-agent`, so an agent
+> with only this checkout has the whole document.
+>
+> **To change anything below, edit the source in `agent-docs` and re-render.** An edit made here is
+> silently discarded by the next render, and worse, it makes this board disagree with every other one
+> until someone notices. That has happened: five boards were synced by hand and one diverged within
+> the hour.
+>
+> Corrections are expected and welcome — this document is meant to absorb what each run learns. Make
+> them at the source, where one edit reaches every consuming repository, and run `bin/doctor` to prove
+> nothing is stale.
+>
+> Do not summarise, compress or adapt the body. A compression drifts from its source while continuing
+> to look authoritative.
+This document carries what is true of **BrewMDM** and nothing that is true of campaigns in general.
+
+The campaign model itself — run contract and run modes, the routing contract, authority and the
+thread pool, the append-only-registry contention case, the child lane brief, external-contract
+freezing, the structural failure patterns, the unattended blocker contract, the goal-file template
+and the pre-flight checklist — lives in **Agent fan-out protocol (canonical)**, alongside this doc on
+the same board. Read that first; this one assumes it.
+
+**This document deliberately carries no model routing.** Roles resolve to concrete routes through the
+protocol's Appendix A (Codex) or Appendix B (Claude Code). Duplicating a route here would mean a
+Claude Code lane could read a Codex model name or `fork_turns` out of a BrewMDM doc, which is exactly
+the failure the split exists to prevent.
+
+**It replaces `prompting-codex-brewmdm.md`**, which lived at the org root — a directory that is not a
+git repository, so the binding campaign model was unversioned, on one machine, backed up nowhere. It
+was retired on 2026-08-14 when this doc and the protocol doc were imported. If a stale path or an old
+transcript points at it, this pair is the successor.
+
+---
+
+## The three-repo lockstep
+
+`protocol` is the shared contract and **both consumers pin it by SHA**. A protocol change is not done
+until both are repinned and green.
+
+- control-plane pins in **14 places**: **3 12-character pseudo-versions** — one in `go.mod` and
+  **two in `go.sum`**, which always carries a line for the module zip and another for its `go.mod` —
+  and **11 full 40-character SHAs** in `.github/workflows/ci.yml`. **This bullet read "a 12-character
+  pseudo-version in `go.mod`" until 2026-08-18 and that was WRONG**: the `go.sum` pair is structural to
+  Go and never absent, so the old wording undercounted every time rather than occasionally.
+- macos-agent pins the **full 40-character SHA**, currently in **14 files / 37 occurrences**. That
+  number has been stale before — it read "12 files" for several waves — so **count it, never trust a
+  written figure**: `rg --hidden -io -F <sha> . | wc -l`.
+
+Two flags in that command are load-bearing and both have cost a half-landed repin:
+
+- **`-i`.** A case-sensitive sweep returned **35 against the true 37** on 2026-08-14, leaving two pins
+  stale while the repin looked complete.
+- **`--hidden`.** `rg` skips dot-directories by default, and `.github/workflows/ci.yml` alone holds 11
+  pins with `release-package.yml` holding 10 — 21 of the 37 are invisible without it.
+
+Acceptance for any repin is that a `--hidden -i` search for the **old** SHA returns nothing in either
+consumer and the new count equals the old.
+
+**Never record a HISTORICAL revision citation in prose in a consumer repo — the counter counts
+documentation.** Wave 45 wrote its measurement into `macos-agent/AGENTS.md` citing the incoming
+revision in full. That made the file the 15th "pinning" file and the count 38 against a true 37.
+Because acceptance is *the new count equals the old*, one such mention permanently offsets every later
+repin by one, and the next wave either hunts a pin that does not exist or "fixes" one that was never
+wrong. **Cite a revision by short prefix whenever the sentence is a record rather than a pin.**
+
+**The distinguishing test is whether the repin procedure UPDATES the sentence, and the rule as first
+written in wave 46 was too broad — corrected 2026-08-19.** `macos-agent/README.md` and
+`macos-agent/docs/architecture.md` each carry the full SHA in an ordinary prose sentence ("consumes the
+`BrewMDMProtocol` Swift product at exact commit …"), and both are **correct and must stay**: they are
+rewritten by every repin, they are two of the 14 files, and they are already inside the baseline 37.
+Deleting them to satisfy a literal reading of "never in prose" would itself change the count. So the
+rule is not *no full SHA in prose*; it is **no full SHA in a sentence the repin does not maintain** — a
+measurement, a changelog line, a note about what some earlier wave pinned. Those go stale and offset
+the count forever; a maintained prose pin does neither.
+
+**A repin proves both consumers compile against the new revision. It never proves either one reads a
+changed field.** Say which contracts are proven *read* and which only proven *compiled*; a wave that
+cut three contracts and repinned twice has usually proven the first and not the second.
+
+Every numeric protocol bound lives in a `*-limits.v1.json` file and nowhere else. Window and view
+dimensions are presentation, not protocol bounds, and never belong there.
+
+---
+
+## Standing constraints
+
+True product invariants. Carry the ones a run can affect; an unrelated constraint is noise, not extra
+safety.
+
+- The root helper does **signing only**. No command execution, no Homebrew mutation, no new privilege
+  path, no new mach service. Remote execution goes through the containment coordinator boundary.
+- **Never attempt Secure Enclave.** No fallback path, no OS-version branch. **This is a correction,
+  not an original design choice, and that is why it is absolute.** The earliest device-identity work
+  shipped Secure-Enclave-preferred with an explicit software-Keychain fallback, reviewed and green.
+  Wave 2 then found the real cause of blocked enrolment on macOS 27: *the service account has no
+  unlockable keybag or default keychain under a non-login session, so CryptoKit key creation is
+  denied before persistence.* The fallback is exactly what made the design look survivable while
+  enrolment was failing, which is why the constraint forbids the branch as well as the primary path.
+  A migrated `Done` task still describes the original SE-preferred design; it is history, and this
+  supersedes it.
+- The **companion is read-only**: no execution, no root helper, no new mach service.
+- **Cask install and upgrade remain fail-closed.**
+- Apple developer account, signing configuration and key custody: **touch nothing**.
+- Secrets never in source, argv, logs, URLs or evidence. **Reference credentials by path only** — and
+  mask by *key name*, never by matching inside a value, because a value-side mask fails open.
+- `*-limits.v1.json` files are the only source of any numeric protocol bound.
+- No backwards compatibility before v1. A developer database may be wiped and rebuilt at will. A
+  staging or evidence-bearing database may not be, unless the run contract says so explicitly.
+- Guard tests `TestDevelopmentAuthenticationRuntimeIsAbsentByDefault` and
+  `TestDevelopmentAuthenticationRuntimeRefusesProductionIndicatorsBeforePublishing` must keep passing.
+- **Never name a competing product** in code, comments, commits, docs, tests, fixtures, tasks or UI
+  prose. One pre-existing exception stays and is **not extended**: external-manager detection keeps
+  its concrete name in the protocol schema, the `workbrew_version` column, OpenAPI output and the
+  device-detail badge.
+  - **An integration point is not a competing product — Rob, 2026-08-19.** A vendor BrewMDM
+    *integrates with* is named plainly, in the task, the code and the console: BMC-0007 is
+    "the Intune/Graph external device-metadata provider seam" and stays that way. The constraint is
+    about naming a **rival** in prose a reader is meant to compare BrewMDM against, not about
+    refusing to name a system whose API you are calling. A provider seam that will not say which
+    provider it is cannot be documented, configured or supported.
+  - This is a **carve-out, not a widening of the pre-existing exception above.** The test is whether
+    the name identifies something BrewMDM talks to, or something a reader is meant to weigh it
+    against. A lane euphemising an API it calls has the rule backwards; a lane naming a rival to draw
+    a comparison is still forbidden.
+- The root commits and pushes **straight to `main`**. Never a PR, never rewritten history, never a
+  force-push. Children do neither unless their lane delegates that exact action.
+  - **`dot-github` rejects a push roughly every time, and it is release-please, not a conflict you
+    caused.** The `release-please` bot lands a `chore(main): release x.y.z` commit on that repo's
+    `main` between your read and your push; it has now happened on four consecutive waves. Fetch,
+    **rebase**, push again. Never force-push it, and do not go looking for what you did wrong.
+- **These checkouts may be live.** A wave edits them directly, so re-check `git status` immediately
+  before any commit and **never `git add -A`, `git add .` or `git commit -a`** — stage explicit paths.
+  A blanket add once swept three lanes' in-flight work into an unrelated commit.
+- **Stage individual files, never a directory.** A directory path is still an "explicit path" and it
+  picks up whatever happens to be in it. `git add backlog/tasks/` once swept a generated schema digest
+  and four generated store files out of another lane's in-flight work, and broke CI for five commits —
+  the digest then referenced a deliberately-untracked schema fragment.
+- **Preserved WIP left in the index is a loaded gun.** When a wave parks work by staging it rather than
+  leaving it unstaged, a bare `git commit -m '...'` lands that entire change set — no `-a`, no `git add`
+  needed. Before committing anything unrelated in such a tree, unstage deliberately or use an explicit
+  pathspec (`git commit -m '...' -- <path>`), then re-check `git status`. Prefer leaving parked WIP
+  unstaged for exactly this reason, and say in the report which state you left it in.
+- Host fence, **expressed as an allowlist of ssh aliases — corrected 2026-08-19**. Touch only
+  `macos26`, `macos27`, the staging host, and `mbp14`. Any other host, including any other Mac, is
+  out of scope; widening the fence takes an explicit authorisation naming the alias.
+  - **`mbp14` is permitted and is three things at once**: the signing Mac, the `macos-mbp14`
+    self-hosted CI runner host, and the UTM/Virtualization host for both lab VMs. The lab VMs live
+    **only** on its internal network, so `ProxyJump mbp14` is the *only* route to them — the ssh
+    config says so at the `macos26`/`macos27` blocks. A fence that reads as forbidding it makes the
+    lab guests unreachable.
+  - **This bullet previously read "Never the operator's second Mac — it hosts nothing in this
+    system", and that phrasing does not resolve to a host.** There are at least three Macs
+    (`mbp16`, `mbp14`, `gfmbp`); `mbp14` is load-bearing as above, and `gfmbp` is the named subject
+    of the `environments` task "Add two Tart macOS VM runner slots on gfmbp", so it does not host
+    nothing either. The old wording therefore pointed at no verifiable alias while sitting next to a
+    permitted host it could easily be mistaken for. An allowlist cannot have that failure mode,
+    which is why the fence is now written as one. The doc's own reasoning already said a fence
+    written as "the operator's other laptop" cannot be obeyed; the fix is to stop writing the
+    prohibition and write the permission.
+- **Never claim a result the run did not prove.** Separate proven from not proven, explicitly, every
+  time.
+
+## Rob-owned — do not attempt
+
+A lane that tries these burns hours or builds something thrown away.
+
+- **Production signed releases.** The protected release workflow builds, signs, notarises and staples
+  on the self-hosted runner reading from the secret store. It is `workflow_dispatch` gated on the
+  actor, so a codex lane can never trigger it; only the *assistant* can. A **production** dispatch —
+  any `build_variant` other than `test`, or anything intended for real endpoints — stays Rob's
+  ceremony and is asked for every time.
+
+  **A `test`-variant release is standing-authorised, at most ONE per wave (Rob, 2026-08-20.)** A wave
+  may opt into building, notarising and hand-installing one test-variant package on the lab endpoints
+  whenever the assistant judges it useful — to prove a change on real hardware, to close a live-proof
+  acceptance criterion, or to unblock a lane. No confirmation is needed and it is not conditional on
+  something being blocked.
+
+  **A mega-wave may declare TWO — Rob, 2026-08-20.** A wave carrying roughly a dozen lanes across both
+  repositories is not the case the one-per-wave cap was written for; that cap exists to stop a
+  per-commit reflex, not to ration a run that spans a whole night. Two is the ceiling and it is not
+  negotiable upward mid-run. Both must be declared in the goal file before lanes start, each naming the
+  task it proves, and a wave that has not declared two cannot acquire a second later.
+
+  Two constraints make this workable rather than noisy. It is a **wave-level opt-in, declared in the
+  goal file before lanes start** — never a per-commit or per-lane reflex, and never a second dispatch
+  later in the same wave because the first one missed something. And each dispatch notarises a real
+  package with Apple, so the wave picks its moment: dispatch once, at the point the wave's landed
+  bytes are worth proving on hardware. A wave that does not need one simply does not opt in. Record
+  the dispatch in `macos-agent/docs/endpoint-update-release.md` exactly as a production one would be.
+
+  **An empty dispatch always returns HTTP 422 and creates no run, and that is not evidence the
+  release inputs are unknowable — corrected 2026-08-19.** `release-package.yml` declares eight
+  inputs and every one is `required: true`: `version`, `minimum_agent_version`,
+  `maximum_agent_version`, `minimum_macos_version`, `maximum_macos_version`, `channel`,
+  `rollback_floor`, `build_variant`. Seven are derivable from `macos-agent` with no operator input —
+  the version convention is `X.Y.Z-waveN.<sha>` and `docs/endpoint-update-release.md` works the
+  compatibility window through, including the trap that a bare `X.Y.Z` floor sorts **above** every
+  prerelease build of that version. Wave 47 parked a lane on the 422 having read it as missing
+  authority. The real reason this is assistant work is the `github.actor` gate, nothing else.
+
+  **`rollback_floor` is the only genuinely operator-owned input, and until 2026-08-19 it had no
+  durable record anywhere** — not on a board, not in either consumer, not in any doc. It is a
+  monotonic counter whose only home was per-endpoint state that re-enrolment deletes, so the
+  programme-wide value was reconstructible from nothing. It is now a table in
+  `macos-agent/docs/endpoint-update-release.md`; **append every dispatched value to it.**
+- **Anything requiring a GUI click.** The SSH/osascript path has no Accessibility or TCC authority,
+  and querying the companion's accessibility tree hangs rather than failing.
+- **The OpenBao signing path.** Explicitly forbid building a self-hosted workaround, transporting a
+  key through repository secrets, changing the production trust root, or signing manifests. All four
+  would be thrown away. Vault writes need a short-lived admin token the operator mints; script the
+  whole onboarding and have him run it, which also keeps the token out of the transcript.
+- **Production endpoint-update keypairs**, and revoking superseded third-party keys.
+- **Host mutation and runner configuration.** **CORRECTION 2026-08-14: this bullet used to read
+  "Deploys, host mutation and runner configuration", and the deploy half is now WRONG.** Rob granted
+  standing authority to deploy to **staging** at any time for any valid reason — see the staging
+  section below for the authority and the fix-forward obligation that comes with it. Production
+  deploys and host mutation remain his. Do not restore the old wording.
+
+## The same goal defect recurred in wave 39 — the rule below was not enough (2026-08-17)
+
+The section that follows was written after wave 37 and says to read every prohibition against the
+wave's own headline. **Wave 39 obeyed that and lost a tier anyway**, because the defect was not in the
+headline. Its goal forbade protocol cuts — correct for the headline — while tier 4 commissioned
+BMC-0009.01, **whose first acceptance criterion is "a security-reviewed protocol revision … with both
+consumers repinned"**. Both mirror tasks parked without starting a line of work.
+
+So the rule is now stronger, and it is in the canonical fan-out document as a pre-flight check:
+
+> **Check every prohibition against every lane you are commissioning, not just the headline. Read the
+> acceptance criteria of every task you commission before writing the constraints.** The requirement
+> lives on the task, not in your memory of it. Opening the task would have caught both losses.
+
+**A prohibition that contradicts a commissioned lane is a defect in the goal, never a finding about
+the lane.** Fix it before launch by narrowing the prohibition to the surface you actually mean to
+protect, or by authorising the exception with its review gate.
+
+Three smaller wave 39 defects, all in the same family of "written once and inherited unexamined":
+
+- **The root was routed at `medium` for six consecutive waves when Appendix A says `high`.** Every
+  goal from wave 34 onward carried `DESIGN+INTEGRATION, standard depth → gpt-5.6-sol, medium`;
+  Appendix A's table says `high`. **The profile table is authoritative — state the role and depth and
+  let the profile resolve the route.** A hand-written route that contradicts the table silently
+  downgrades every run that inherits it.
+- **Goals told the root to re-read the goal before every lane**, which contradicts the context-cost
+  rules the re-imported doc-0001 now carries: re-reading once per lane leaves one copy per lane in the
+  root's context. Re-read after compaction.
+- **A task inherited a control-plane definition of done for environments-only work.** Do not carry an
+  acceptance criterion or DoD across repository conventions.
+
+**"Proven by a test" is not enough for an authorisation boundary.** Wave 39's BMA-0003 review found the
+IDOR criterion satisfied against a service mock returning `ErrRefused`. The criterion said "proven by a
+test per route rather than by inspection", and a mock satisfies that literally. **Say the test must
+exercise the real service and repository over real authenticated transport**, or a mock will meet the
+words and not the intent.
+
+**Prefer the `--append-*` form of every Backlog field that has one, not just the two named.** The
+standing rule named `--notes` and `--plan`; an agent read that enumeration as exhaustive and a
+finalisation guide recommended the destructive `--final-summary`, which the hook correctly refused.
+`--final-summary` → `--append-final-summary`. Check `--help` for an append variant before using any
+field-setting flag.
+
+## Goal files are the most likely thing in the room to be wrong (wave 37, 2026-08-16)
+
+Wave 37 produced nothing. Not because a lane failed — because its goal file carried three authoring
+defects, and the wave obeyed all three correctly. The whole run cost, including a tier 2 whose test
+environment had been purpose-built for it, came from prose written by the previous session.
+
+**1. A prohibition copied forward from the last goal outlived its reason.** Waves 35 and 36 said "no
+signing or verification code is modified", which was right for them because neither went near
+signing. Wave 37's headline feature needed a signing purpose that had been in the pinned protocol
+since the wave 33 cut. The goal forbade the thing it was commissioning.
+
+> **When writing a goal, read every prohibition against that wave's own headline.** A constraint
+> inherited from a previous wave is the single likeliest defect in a new one, because it looks
+> load-bearing and reads as settled. Copying the constraint block forward is the failure mode.
+
+**2. A stop rule was written as a run stop when it should have been a lane park.** One bad
+constraint should cost one lane. Wave 37's §8 made "touches signing" halt everything, so it cost the
+run.
+
+> **Stop rules park a lane and descend. Only a genuine catastrophe stops a run** — staging broken
+> beyond fix-forward, or something irreversible or production-touching. Everything else is a park
+> with a resume boundary. Write stop rules that way and a wrong constraint stays cheap.
+
+**3. The goal asserted a gate had been passed when the task said otherwise.** It claimed three
+approved designs; BMC-0014's AC #1, "design written and adversarially reviewed before
+implementation", was unticked. The worker spotted the contradiction, decided the newer goal outranked
+the older task, recorded doing so, and was wrong.
+
+> **Where a goal and a task disagree about whether a GATE has been passed — a design review, a
+> security review, an acceptance criterion — the TASK wins. A gate is a record of evidence; a goal is
+> a statement of intent, and intent cannot retroactively supply evidence.** Where they disagree about
+> scope, priority or sequencing, the goal wins. Say which kind of disagreement it is before choosing.
+
+The wave was right to notice all of this and right to stop before editing. **A worker that surfaces a
+contradiction in its own instructions is doing the job**; the fix belongs in the next goal, not in a
+worker that argues less.
+
+## Corrections — kept with their framing
+
+A bare corrected fact loses the warning that the old belief was *attractive*, and the next session
+re-derives the dead end. Each of these cost real investigation.
+
+**A rescope that relaxes a guarantee must be applied at every level the guarantee appears, not just
+the headline object.** This one cost four waves. Rob retired conservation for containment log
+*records* and the criteria were rewritten accordingly — but criterion #9 still required "the loss
+marker cannot itself be lost" and #2 still required a *durable* marker on every discard path. That is
+the same conservation guarantee, one level up. Making a marker un-losable on a one-shot executor needs
+a synchronous durable write before exit or a ledger drained later, which is exactly-once machinery
+under another name and is precisely what the two earlier reviews had blocked. So the implementation
+*grew* — +1678/-77 under a scope change meant to shrink it — and four consecutive adversarial reviews
+BLOCKed it with Highs going 3 → 4 → 5, because every round's repairs became the next round's findings.
+
+**The tell is an implementation getting bigger after a simplifying rescope.** Treat that as evidence
+the rescope did not reach far enough, and re-read the criteria before authorising another repair
+round. **Four of those five Highs lived in machinery the corrected contract deletes**, so opening them
+one at a time would have lost a fifth wave.
+
+**The generalisation: when several reviews block the same lane and each fix spawns new findings, the
+criterion is the suspect, not the lane and not the reviewer.** The doc already says a blocker can be
+real as stated and still be the criterion's defect; this is that, detected by the *shape* of repeated
+failure rather than by reading the blocker. Corrected 2026-08-19 with Rob's authorisation: the marker
+is now best-effort and loss must be **detectable** — records carry a monotonic `sequence` and the code
+already reserves the range as a structured loss, so a discard is attributable from the gap without the
+marker surviving.
+
+- "The catalogue identity bug caused the missing inventory" — **WRONG**; the daemon never reached that
+  code.
+- "The endpoint enrolled before the signing root existed" — **WRONG**; the root was created 10 ms
+  earlier.
+- "Admission fencing caused the 401 storm" — **WRONG**; the fence had one failure and had expired.
+- "The 60 s cadence is the daemon" — **WRONG**; it was the crash-looping containment executor.
+- "`ssh` to the lab VMs needs a nested ProxyJump because only the signing Mac holds their host keys" —
+  **WRONG since 2026-08-10**; the ssh config now uses `ProxyJump` with `HostKeyAlias` and the real
+  host keys were scanned in, so direct `ssh` works, and a wave runs on that same machine. The nested
+  form still works and remains the fallback for a host whose `known_hosts` lacks the VM keys.
+- "`rg -r` means recursive" — **WRONG**; it is `--replace`, and `rg -rn pattern` silently rewrites
+  every match to the literal text, producing mangled output that reads as real source.
+- "Endpoint logs are not persisted" — **WRONG**; `log` is a **zsh builtin**, so a bare `log show` over
+  ssh hits the builtin and errors. Use `/usr/bin/log`.
+- "A literal `nm | grep <TypeName>` proves a binary does not use that type" — **WRONG**; Swift symbols
+  are mangled, so demangle before concluding anything.
+
+## False-pass traps in this codebase
+
+Naming these is the highest-value thing any goal does. Every one has already bitten.
+
+- **The defect class behind four consecutive tap review blocks:** a test exercises a double that is
+  more permissive than its production counterpart. The question to carry into every lane is *for each
+  test double, what rule does the real counterpart enforce that this double does not?*
+- **Byte equality of a fixture is not agreement between decoders.** Two fixtures hashing identically
+  proved only that two tests read the same *incomplete* vectors; the production decoder was never in
+  the path.
+- `catalogue_metadata` containing a package name means policy **permits** it, not that it is
+  installed. Asserting on it passes trivially. Assert on the observation id, `collected_at`, and a
+  `device_homebrew_inventory_package_changes` row.
+- **A daemon restart publishes inventory by itself** (the start trigger). An observation timestamped
+  near a deploy proves nothing about a change trigger — which is why baseline observation ids must be
+  recorded *before* any restart.
+- **Installing a package that is already installed** proves nothing about an install path.
+- **A schema that validates proves nothing about the bound being enforced.** Assert that the limits
+  file's value is the value all three languages actually apply.
+- **Correctness and reachability are different claims.** A lane can build a console surface, prove it
+  against real data, pass every test and commit it green while nothing links to it. Where a lane
+  builds something a user reaches, the acceptance check must name the entry point and require
+  evidence that it resolves. A test navigating directly to a route proves the page exists, not that
+  it is reachable.
+- **A test built from the fields your handler reads never represents the third party's real response.**
+  The OIDC callback required exactly two query parameters, `state` and `code`. Every unit test built its
+  request as `?state=…&code=…` — the two the handler reads — and passed. A real Microsoft Entra
+  authorization response carries a third, `session_state`, always. So the handler returned
+  400 `invalid-request` for **every live sign-in ever attempted**, and the acceptance criterion sat
+  unmet for four waves while the suite stayed green. There was even a test asserting an extra parameter
+  is refused, so the strictness was deliberate and covered; what was never represented was the real
+  shape. **When code validates something a third party sends, the fixture comes from that third party's
+  actual response, not from the fields you happen to consume.** Capture one and commit it.
+- **Count occurrences with `-o`/`-io`, never `-c`.** `grep -c` and `rg -c` count matching **lines**, not
+  matches. Auditing the protocol pin in `macos-agent` with `-c` returned 36 against a true 38, because
+  `Tests/BrewMDMLoggingTests/BrewMDMEndpointLogTests.swift` carries the revision **twice on one line** —
+  once as a `protocolRevision:` argument and once inside the expected log string. A line holding two
+  references is exactly the shape that survives a repin, because fixing "the line" reads as done while
+  leaving a dead revision behind. Use `rg --hidden -io -F <sha> … | wc -l`, and treat any per-file total
+  that came from `-c` as unverified.
+- **A workflow that never runs on push is not covered by a green CI run.** `release-package.yml` in
+  `macos-agent` is `workflow_dispatch:` only and holds 10 of the 38 protocol-pin occurrences. A repin can
+  be genuinely incomplete with CI fully green.
+- **A `404` from a degraded GitHub API is not proof of absence.** During the 2026-08-17 outage
+  `gh run list -R brewmdm/control-plane` returned `404 Not Found` while `gh api
+  repos/brewmdm/control-plane` succeeded on the same token, and `gh api user` returned `503`. An
+  absence inferred from one `404` reads exactly like a real absence. Check
+  `https://www.githubstatus.com/api/v2/status.json` and retry before concluding a run, repo or
+  artefact does not exist. The private-repo version of the same trap: an unauthenticated search
+  returning nothing is an auth artefact, not evidence.
+- **A CI failure before checkout is not a verdict on the commit.** A pre-checkout `HTTP 429` from
+  codeload leaves the head **unproven**, not failing. Never bank it as either — and never let a local
+  gate pass be written up as CI-green while it stands in for one.
+- **And the inverse: a red local gate is not a red `main`.** `control-plane`'s `make check` had three
+  ways to fail on a tree that was fine. **All three were fixed on 2026-08-19 in `e00bb8c`; the
+  behaviour below is what the gate does NOW.**
+  - **The gate resolves `protocol` itself. Run plain `make check` and pass nothing.** It reads the
+    pinned revision from `go.mod` and materialises exactly that tree with `git archive`. It previously
+    asserted that a sibling checkout's `HEAD` equalled the pin, which broke in *every* checkout the
+    moment `protocol`'s `main` moved past it — **including for a tracker-only commit** — while CI
+    stayed green, because CI checks `protocol` out AT the pin. All 34 task DoDs said
+    `make check PROTOCOL_CONTEXT=../protocol` and none of them could pass; they now say `make check`,
+    and so does `backlog/config.yml`'s `definition_of_done`, which was seeding every new task with the
+    broken form. If you see a `PROTOCOL_CONTEXT=` anywhere outside an implementation note recording
+    what some past wave ran, it is stale.
+  - **`check-generated` now refuses BEFORE generating if `db/schema/` holds an untracked or ignored
+    `.sql`.** It used to run `go generate` first, so the digest silently started describing
+    unversioned content and, on failure, **the mutation was left behind in the working tree** — the
+    thing that once broke CI for five commits, and it recurred on 2026-08-19. Ignored files are
+    checked too, because an ignored `.sql` is invisible to `git status` and corrupts the digest just
+    the same.
+  - **`make test` bounds package parallelism via `GATE_TEST_P` (default 4), which bounds concurrent
+    PostgreSQL containers.** Two `internal/command` tests failed in a full suite and both passed in
+    isolation, the whole package green on its own. **Do not "optimise" this by sharing one container
+    across packages.** `internal/testdb` boots one per test binary and serialises within it using
+    `testing.T.Setenv`, which panics in a parallel test — that is the interlock. It only holds inside
+    a process, so two package binaries would `Reset` the same cluster at the same moment. CI runs
+    `go test` directly and is unaffected.
+
+---
+
+## The wave cycle — the assistant's side
+
+The programme runs as waves. Each wave gets a goal file and a launch prompt in this repo's gitignored
+`codex/`, and returns a run report. "Do the usual", "what's next", a pasted report or a path to one
+all mean the same cycle.
+
+**1. Verify every claim. Do not trust the report.** Reports here are reliable on lane outcomes and
+have a consistent blind spot on **side effects and scope**. Four checks, every cycle, because each has
+already been wrong:
+
+- **Branches and worktrees.** Run the patch-identity sweep yourself rather than accepting the
+  adjective. One wave called twelve branches "preserved" when nine were byte-identical duplicates of
+  `main`, and never mentioned worktrees at all.
+- **Every red CI run on `main` during the wave**, not the one the report names. One wave disclosed
+  one; six commits had failed.
+- **Side effects counted, not recalled.** Query live state. A run reports what it *meant* to create.
+- **Blockers re-derived against source.** A blocker can be real as stated and still wrong: one wave
+  correctly proved a test could not be constructed under the pinned protocol, but the acceptance
+  criterion it had been given was the defect, not the protocol. Read the schema, not a summary of it.
+
+  **A blocker citing a fence is the specific case to re-derive every time.** One wave parked work
+  reporting the log site was inside a fenced file. True of the *existing* nearby event; false of the
+  work itself, which happens in an unfenced file whose initialiser already ended in defaulted
+  parameters — so the change would have touched no call site at all. **The lane searched for where
+  the nearest similar thing already is, not for where the work belongs**, which is the natural search
+  and the wrong one. Ask whether the *work site* is fenced or merely a site that resembles it, and
+  check whether a defaulted parameter, a new file or a second construction site routes around it. A
+  fence on one file rarely fences a behaviour.
+
+**2. Unblock what only the assistant can** — chiefly building, signing, notarising and deploying
+packages. Deploying restarts daemons, which publishes inventory, so record the baseline observation
+ids **before** handing over or no change-trigger proof can be distinguished from a restart-trigger
+one.
+
+**3. Capture findings durably.** The bar: a future session with no memory of this one reconstructs
+everything from the tracker alone.
+
+**4. Correct the assistant's own wrong claims in the durable store**, not just in chat.
+
+**5. Look at screenshots — and check their mtime against the head you are reviewing.** Layout
+defects have been found only this way; no gate catches them. But `web/screenshots/` is gitignored and
+only rewritten when the capture suite runs, so the images on disk routinely predate the last commits of
+the wave that produced them. In wave 43 they were captured two minutes *before* the commit that fixed
+the defect they were being used to check, and reading them showed the defect still present. **A
+screenshot older than the commit you are assessing is evidence about a tree that no longer exists.**
+Compare the file mtime with `git log -1 --format=%cI <sha>` before drawing any conclusion, and regenerate
+rather than reasoning from a stale capture. The same staleness is why a lane must regenerate and *look*
+after its final commit, not before it.
+
+**Writing that as an acceptance criterion does not work, and this has now failed twice.** Wave 44
+carried an explicit AC — "regenerated screenshots are inspected after the final commit" — and ticked
+it while the captures on disk predated the final product commit by 23 minutes. An AC phrased as an
+*action* is ticked from memory of intending to do it. **Phrase it as a check with an observable
+artefact:** "the newest file in `web/screenshots/` has an mtime later than the final product commit,
+and the images were inspected". A reviewer can run that; "was inspected" they cannot.
+
+**6. Deliver both artefacts, always** — the goal file and a launch prompt referencing it by absolute
+path, in the same reply, both copy-paste ready. A launch prompt alone is not the deliverable: the file
+is what survives compaction and the prompt is only the pointer. Never make the operator ask twice.
+
+## Staging rebuild — proven end to end, and the traps in it
+
+Deploying a schema-bearing commit means dropping `brewmdm_internal` and re-enrolling both VMs. It is
+the assistant's job, not a lane's, and takes about 40 minutes. **A full drop and load is standing
+authorised — do it and report it; never ask, and never flag it as a risk.**
+
+### Deploying to staging is standing authorised, and so is breaking it (Rob, 2026-08-14)
+
+**Deploy to staging at any time, for any valid reason, without asking.** Staging is destroyable by
+design; that is what it is for. A wave does not need deploy authority written into its goal, and an
+overnight run does not need to wait until morning to prove live behaviour.
+
+**The obligation attached to that authority is fix-forward, and it is the whole point of it.** If a
+deploy breaks staging, you own getting it working again before you stop, because a broken staging
+blocks every later run — including work nobody has queued yet. Do not leave it broken and report it
+as a finding; that converts your problem into everyone else's.
+
+**Rollback or restore-from-backup only when you have exhausted every fix-forward avenue.** Not when
+fixing forward looks slow, not when the cause is unclear — exhausted. Reverting is the last resort
+here, not the safe default, and reaching for it early is how a fixable stage stays broken.
+
+The normal route is the reconcile model in `brewmdm/environments`: edit
+`deploy/control-plane/releases/<env>.env`, commit it, `make deploy ENV=stage`, `make verify
+ENV=stage`. There is deliberately no way to pass a commit on the command line. `make latest` prints
+the newest candidate the registry actually has. **Never build locally and pipe an image over ssh —
+that path is deleted.** **Never hand-edit `/etc/brewmdm/stage/runtime.env`.**
+
+**Getting the image onto the host.** CI publishes to GHCR as `main-<7char>`, so building locally is
+usually wasted work — but the fetch script **cannot pull from the staging host**: verified, neither
+account there has any Docker registry auth at all, so it fails `unauthorized`. Route it through the
+Mac, which is already authenticated, and **do not provision a registry credential onto the staging
+host to avoid this**.
+
+**The multi-arch index trap applies on the Mac too.** `docker pull --platform` and `docker tag` both
+leave you holding the *index*, whose `docker image inspect` reports empty `.Os`, empty `.Architecture`
+and no labels — and the deploy script reads exactly those three fields and refuses. **Resolve the
+`linux/amd64` child manifest and pull it BY DIGEST**; that is what materialises a real
+single-platform image. Verify before shipping: `.Os`/`.Architecture` must read `linux amd64`, and the
+`org.opencontainers.image.revision` label must equal the commit.
+
+**`release.coordinate` LIES about what is deployed.** It once named a commit five behind the running
+container. It is written by the deploy script and does not self-heal when a deploy takes another
+route. **The image label is authoritative**, not the coordinate file.
+
+**The `unavailable` crash loop is a stale credential, not a code fault.** A dev-auth credential file
+opened `O_EXCL` that no shutdown path removed. **Pre-empt it: after dropping the database and BEFORE
+deploying, move the credential aside.** Once the database is gone the credential is stale by
+definition, so waiting for the crash loop to tell you costs a whole deploy cycle for nothing. The
+error is deliberately opaque; a one-line patched diagnostic image is how you read it. The
+`credential.orphaned-*` siblings accumulating beside it are inert residue.
+
+**Re-enrolment specifics.** Bootout the daemon, remove the enrolment binding and policy trust state
+plus their `.tmp`/`.lock` siblings, bootstrap, approve the claim. **Claims expire in 10 minutes and a
+restart mints a new one, so always approve the newest claim by `createdAt`** — a stale claim sitting
+in the queue is how you approve the wrong one. **Activate the policy BEFORE expecting convergence**:
+enrolling into a policy-less instance wedges both endpoints on `policy-trust-unavailable` until the
+daemon is restarted after a baseline exists. A drop orphans the previous endpoint IDs, so any endpoint
+ID from an earlier wave's notes is stale.
+
+**An abandoned re-enrolment leaves the endpoint worse than untouched, and "no new binding" is not the
+same as "clean" — 2026-08-19.** Wave 47 dropped the stage database and did not finish re-enrolling,
+reporting that neither guest had `enrollment-binding.v3`. True, and it read as a clean slate. What
+both guests actually held was a **stale `enrollment-binding.v2` from before the drop**, with the
+daemon still running (`runs = 1`, never exited) against a database that no longer knows either
+endpoint, and `policy-trust-state.v2` already gone. Check for the *legacy* binding names as well as
+the current one: `BrewMDMEnrollmentBindingStore` writes `enrollment-binding.v3` and knows
+`enrollment-binding.v2` and `.v1` as legacy, so an absent v3 says nothing about v2. If a run cannot
+finish a re-enrolment, remove the binding and trust state anyway so the next run starts from nothing
+rather than from a binding that points at dropped rows.
+
+## Things already true here that get re-derived otherwise
+
+- `device_homebrew_inventory_current_packages.facts` is jsonb holding the whole package record —
+  including `installed[].installedOnRequest`, which is on the wire, already stored, and queried by
+  nothing.
+- **"No dependency edges exist anywhere" was WRONG — corrected 2026-08-17.**
+  `db/schema/105_dependency_edges.sql` defines observation, head and current-projection tables, and
+  `internal/dependencyedge/service.go` ingests the protocol document into them. These are endpoint
+  observations of declared and installed edges; they are retention or demand evidence, not
+  upstream-authoritative dependency closure for mirror materialisation.
+- **"No device facts exist" was WRONG — corrected 2026-08-17.** The claim was attractive because
+  `db/schema/81_device_metadata.sql` really *is* custodian assignments and operator notes only, and
+  reading that file confirms the belief. But device facts are a **different** schema and they are
+  fully wired: `db/schema/102_device_facts.sql` defines `device_fact_observations` and
+  `device_fact_heads`, `internal/devicefacts/service.go` implements the service, and it is consumed by
+  `internal/groups/dynamic.go`, `internal/ownerread/service.go` and `internal/export/export.go`. Facts
+  are stored as `jsonb`, so there are no per-platform columns. A lane planning off the old wording
+  budgets for building something already built. The enrolment half of the old claim stands: the
+  enrolment schemas carry no facts.
+- Schema is applied **whole**, compared against a digest — there is no incremental migration, so a
+  changed file reapplies everything. Migration numbers are an append-only registry: pre-assign them in
+  the goal, and a lane wanting a different one stops and says so.
+- **Owner API header contracts**, each of which returns a bare 400 or 401 with no explanation: every
+  owner route needs a double-submit `X-CSRF-Token` equal to the `__Host-brewmdm-csrf` cookie
+  **including on GET**; the enrolment claim *list* route rejects any request carrying a
+  `Content-Type` header at all; enrolment routes require `Idempotency-Key` of **≥16 characters** while
+  owner endpoint-update routes **reject** it entirely.
+- Policy activation requires the `required` array; omitting it returns a bare
+  `{"error":"invalid-request"}`.
+- Guessing a column name has cost time twice. Introspect `information_schema.columns` instead.
+- **Local checkout directories were renamed to match their GitHub repository names on 2026-08-19.**
+  `~/repos/brewmdm/brewmdm-control-plane`, `-macos-agent`, `-protocol`, `-environments`, `-website`.
+  The long-standing warning that the directory name is NOT the repository name is retired; the obvious
+  inference is now correct. **`dot-github/` is the deliberate exception** — `.github/` locally would be
+  hidden from `ls` and skipped by `rg`'s default dot-directory exclusion — so do not "finish the job".
+  Unlike the org rename, a stale short path now fails loudly rather than silently redirecting, because
+  the directory is simply absent.
+- **A plain stop/start of a staging VM does NOT rotate its SSH host key — proven 2026-08-19**, twice
+  in a row on VM 120. What rotates the key is `cc_ssh` deleting and regenerating `/etc/ssh/ssh_host_*`
+  when cloud-init decides it is looking at a **new instance**; the restart was never the trigger. The
+  key a tailnet client is offered is byte-identical to `/etc/ssh/ssh_host_ed25519_key.pub` and
+  `tailscale status` reports `SSH_HostKeys: None`, so this is the **system sshd** key and Tailscale is
+  only the transport — a fact worth holding because the task that chased it is named after Tailscale.
+  The clean evidence is the **file mtime** on `/etc/ssh/ssh_host_*`: it survives anything written to
+  the journal afterwards. The out-of-band rotation procedure is
+  `control-plane/docs/runbooks/environment-host-key-rotation.md`.
+- **`qm cloudinit dump <vmid> meta` does not report the instance-id the guest will adopt.** It read
+  `a55c8f43…` before, between and after two restarts while the guest held `cb078dc1…` throughout. It
+  looks exactly like a pending identity that the next boot will take, and a confident prediction was
+  made from it and was wrong. Relatedly, Proxmox logs `generating cloud-init ISO` on every `qm start`;
+  that is about the drive, not the guest, and does not mean cloud-init will rerun.
+- **Do not grep a guest's boot journal for evidence over a Tailscale SSH session.** `tailscaled` logs
+  the full remote command into that same journal, so a `grep` matches its own invocation and every
+  count comes back inflated — including counts of the very lines you are trying to prove absent. Two
+  readings were contaminated this way before switching to file mtimes. Writing the pattern as
+  `cach[e] invalid` does not save you either, once an earlier uncloaked command is already in the log.
+
+## Environment
+
+- Staging is one host over direct SSH, with the control plane and PostgreSQL in containers and the
+  database `brewmdm_internal`. Aliases are in the ssh config.
+- **The lab VMs run US Pacific local time**, so log timestamps are UTC-7. Not a clock fault.
+- **On `oli`, Proxmox shares ONE id space between containers and VMs.** A `pct create` for an id
+  already held by a VM is refused before any mutation, and the refusal reads like a quota or
+  template fault rather than a collision. Wave 47 lost a container slot to this: it tried CT 110
+  while VM 110 (`opnsense-nightly-peer`) already existed. Take the next free id from **both**
+  `pct list` and `qm list`, never from `pct list` alone.
+- **Do not pin a lab guest's IP address anywhere.** They are DHCP-assigned on `mbp14`'s internal
+  network and they move: `macos26`/`macos27` were `192.168.64.5`/`.4` and are now `.6`/`.7`. Four
+  `control-plane` runbooks pinned the old pair and `docs/runbooks/device-smoke-loop.sh` was
+  *actively broken* by it, dialling an address that is no longer the guest. Resolve the address with
+  `ssh -G <alias>` — the ssh config is the source of truth — and let `HostKeyAlias` be the anchor,
+  since it is the half of the pair that cannot rot and it makes a wrong host fail closed. Fixed in
+  `control-plane` 7bc1b3c.
+- Signing material and CI secrets are referenced **by path** only, and the secret store is
+  tailnet-only. Policy and role always share a name; roles bind the self-hosted runner environment and
+  `refs/heads/main`, so a GitHub-hosted job is rejected **at login**.
+- **GitHub-hosted runners are not used in this org at all.** The self-hosted runners are org-scoped,
+  and the signing keychain each release creates lives in `$RUNNER_TEMP`, so the cleanup step is
+  load-bearing rather than hygiene — the hosts persist between jobs.
+- **"THE self-hosted runner runs as a dedicated service account, so a signing keychain never touches a
+  login keychain" WAS WRONG — corrected 2026-08-19.** That sentence stood here in the singular and was
+  only ever true of **mbp14**. The macOS pool is answered by three physical machines: `mbp14` (2 JIT
+  slots), `macmini` (1) and `gfmbp` (4 slots from one Tart VM). Only mbp14 carries the signing
+  prerequisites — the dedicated service account and the Apple G2 intermediate in that host's System
+  keychain — so on any other member `find-identity` finds the imported certificate and `codesign`
+  still cannot use it. Two releases failed exactly that way on 2026-08-19.
+  - The scheduling control is the **label**, and it must name a host: `macos-pool` is every macOS
+    runner, and `macos-mbp14` is a pool label that also answers for macmini despite its name.
+    `release-package.yml` is pinned to `macos-host-mbp14`, which only the mbp14 slots carry.
+  - **GitHub's OIDC claims carry no runner identity**, so OpenBao cannot tell one self-hosted host
+    from another and never could. What it CAN bind is the workflow: the `brewmdm-macos-agent` and
+    `brewmdm-macos-agent-production` roles on the `gha/` JWT mount now bind
+    `workflow_ref` to `release-package.yml@refs/heads/main` alongside `ref`, `repository_id`,
+    `repository_owner_id` and `runner_environment`. Before that, any workflow in the repo on `main`
+    on any self-hosted runner could mint the signing material. **The mount is `gha/`, not `jwt/`** —
+    a read against `auth/jwt/role/...` returns 404 and looks like a missing role.
+- macOS `bash` is 3.2 and **caches hashed command paths**, returning 127 after a binary is deleted
+  until `hash -r`; `zsh` re-resolves. Reproduced directly.
+
+## What adopting the tracker changed, and what it did not
+
+The fan-out protocol doc is harness-generic and predates this board, so it describes a goal file that
+enumerates the work. Three things changed when this project moved onto Backlog.md, and **only** these
+three:
+
+1. **The goal file stops enumerating the work.** The queue is
+   `backlog task list --plain -m <wave> -s "To Do"`, run in each repository the wave touches. One
+   source of truth for what is left, and it survives the run instead of sitting in a file nobody
+   opens again.
+2. **Acceptance criteria move into the task.** The goal stops restating them; a lane reads its own
+   contract with `backlog task view <id> --plain`.
+3. **The run-end report stops being a file.** Task state is the record. The run's closing message is
+   a short covering note to the terminal.
+
+**The goal file itself does not go away, and it is still a file rather than a chat message.** It
+carries everything that is about *this run* rather than about a work item, none of which belongs on a
+task: the run contract and mode, the independently verified starting state with exact heads and CI
+run ids, the lane table with routing and **file ownership**, lane dependencies, seams frozen for this
+run only, the cut order under time pressure, and the stop rules. The reason it must be a file is
+unchanged by the tracker — **the agent re-reads it after every compaction, and it cannot re-read a
+chat prompt.**
+
+## Run-end against this tracker
+
+The tracker is the record, so the run-end report is not a file any more.
+
+- Landed work is `Done` with the SHA in its final summary. Finalize in **one call** —
+  `backlog task edit <id> --check-ac 1 --check-ac 2 -s Done` — so an interrupted run cannot leave
+  finished work looking unfinished.
+- Parked work is `Parked` with a **concrete resume boundary**. "Blocked" without one is a stop
+  condition wearing a safety label.
+- Untouched work is self-evidently still `To Do`. Discovered work is a new task.
+- The run's closing message is a covering note: **what did this run learn that no single task
+  captures**. Nothing durable may live only there.
+- **Never use bare `--notes` or `--plan`** — they silently replace the whole section and destroy
+  another session's writes at exit 0. Use `--append-notes` and `--append-plan`. The `PreToolUse` hook
+  in `.claude/hooks/` denies the unsafe forms rather than trusting anyone to remember.
+- **Never hand-edit task, draft, doc, decision or milestone markdown.** Section boundaries are
+  HTML-comment markers; break one and the section is silently dropped at exit 0, still in the file but
+  invisible to the CLI, until the next write destroys it for real. There is no repair command.
+  `backlog/config.yml` is the one file edited by hand.
+- Waves span three repositories, so a wave is a **milestone of the same name on each board**. The
+  queue is `backlog task list --plain -m <wave> -s "To Do"` in each repo, not one query.
+
+### The decisions block has a required shape
+
+Every decision the run needs from the operator gets: a number, the concrete options, **a
+recommendation**, and **what happens if he does not answer**. Close the block with a single
+copy-pasteable line so the whole set can be answered in one message:
+
+```text
+W3 park; W6 park; 63 park; 64 park; 67 materialized; 70 keep partial; 69 park remediation
+```
+
+Without that line he answers in prose and something gets missed. **A decision you were able to take
+yourself is not a decision needed from him** — padding the block with choices the goal's design
+authority already covered makes the two real ones harder to find.
+
+### Two report rules that exist because reports got them wrong
+
+- **Enumerate side effects by counting, not by recalling.** A run reports what it *meant* to create
+  and silently omits what it actually created. One run reported two enrolled devices; the database
+  held four.
+- **Disclose every occurrence, not the notable one.** One report named a single red CI run on `main`;
+  six commits had failed during that wave. Nothing was hidden deliberately and everything was fixed
+  forward within minutes — but the operator finished reading believing something false, and had to
+  re-derive the truth himself. State the full set and let its size speak for itself.
