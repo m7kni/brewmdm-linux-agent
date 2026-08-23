@@ -27,4 +27,9 @@ jobs:
           persist-credentials: false
 
       - name: Assert immutable dependency coordinates and equality
-        run: make check
+        run: |
+          sh Scripts/check-dependency-policy.test.sh
+          sh Scripts/check-dependency-policy.sh
+          swift package dump-package >/dev/null
+          git diff --check
+          ! git grep -nI -E '[[:blank:]]+$'
