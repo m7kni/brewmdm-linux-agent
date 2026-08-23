@@ -16,9 +16,8 @@ concurrency:
 
 jobs:
   check:
-    name: Bootstrap gate
+    name: Dependency policy
     runs-on: arc-arm64
-    container: swift:6.1@sha256:caaa284957e2366f9ff996ddfcc2996437324b82c6b2c44c915758bc46d30218
     timeout-minutes: 5
     steps:
       - name: Check out repository
@@ -30,6 +29,19 @@ jobs:
         run: |
           sh Scripts/check-dependency-policy.test.sh
           sh Scripts/check-dependency-policy.sh
-          swift package dump-package >/dev/null
           git diff --check
           ! git grep -nI -E '[[:blank:]]+$'
+
+  manifest:
+    name: Swift package manifest
+    runs-on: arc-arm64
+    container: swift:6.1@sha256:caaa284957e2366f9ff996ddfcc2996437324b82c6b2c44c915758bc46d30218
+    timeout-minutes: 5
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Parse dependency-only package manifest
+        run: swift package dump-package >/dev/null
