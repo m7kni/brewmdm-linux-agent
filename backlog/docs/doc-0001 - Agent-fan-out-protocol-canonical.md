@@ -3,10 +3,10 @@ id: doc-0001
 title: Agent fan-out protocol (canonical)
 type: specification
 created_date: '2026-08-23 21:39'
-updated_date: '2026-08-23 21:39'
+updated_date: '2026-08-24 11:33'
 ---
 > **Generated file — do not edit this copy.** Rendered from `sources/fan-out-protocol.md` in
-> `m7kni/agent-docs` at commit `711db6c`. This copy is authoritative for `/Users/rob/repos/brewmdm/brewmdm-linux-agent`, so an agent
+> `m7kni/agent-docs` at commit `711db6c`. This copy is authoritative for `brewmdm/brewmdm-linux-agent`, so an agent
 > with only this checkout has the whole document.
 >
 > **To change anything below, edit the source in `agent-docs` and re-render.** An edit made here is
