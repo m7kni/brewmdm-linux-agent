@@ -1,9 +1,10 @@
 ---
 id: BML-0003
 title: Provide Python for the bootstrap dependency-policy CI gate
-status: Parked
+status: Done
 assignee: []
 created_date: '2026-08-24 09:15'
+updated_date: '2026-08-24 13:41'
 labels: []
 milestone: m-0
 dependencies: []
@@ -22,11 +23,23 @@ Linux onboarding pull request 1 cannot run the bootstrap dependency-policy gate 
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 The bootstrap CI image supplies python3 required by the dependency-policy checker
-- [ ] #2 The Bootstrap gate passes for pull request 1 or its successor without changing the locked dependency graph
+- [x] #1 The bootstrap CI image supplies python3 required by the dependency-policy checker
+- [x] #2 The Bootstrap gate passes for pull request 1 or its successor without changing the locked dependency graph
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 make check
+- [x] #1 make check
 <!-- DOD:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Wave 64 rebased PR 1 without changing the locked dependency graph. Its exact head 6cb962a58c86344314b54b6b306c7c4edc2e438f passed run 32731803546 (dependency policy and Swift manifest). PR 1 merged as 6286a4545af8fed7e6fe7ba0253e30684b1096c5, and exact-head main run 32733814797 succeeded.
+<!-- SECTION:NOTES:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Done in wave 64: PR 1 merged as 6286a4545af8fed7e6fe7ba0253e30684b1096c5; exact-head main CI run 32733814797 succeeded.
+<!-- SECTION:FINAL_SUMMARY:END -->
