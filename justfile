@@ -1,0 +1,61 @@
+set shell := ["bash", "-euo", "pipefail", "-c"]
+set positional-arguments
+
+# Show the available task surface.
+default:
+    @just --list
+
+# Resolve Swift package dependencies into the local .build cache (network required).
+setup:
+    @swift package resolve
+
+# Format the justfile in place; Swift formatting joins when this repo has sources.
+[group('check')]
+fmt:
+    @just --fmt
+
+# Verify the justfile is formatted; Swift formatting joins when this repo has sources.
+[group('check')]
+fmt-check:
+    @just --fmt --check
+
+# Report that this bootstrap repository has no configured source linter yet.
+[group('check')]
+lint:
+    @echo "no linter configured in this bootstrap repo"
+
+# Run the dependency-policy mutation test suite.
+[group('check')]
+[no-exit-message]
+test filter="":
+    @sh Scripts/check-dependency-policy.test.sh
+
+# Verify the immutable dependency policy; optional roots verify the matching checkouts.
+[group('check')]
+[no-exit-message]
+policy-check *args:
+    @sh Scripts/check-dependency-policy.sh "$@"
+
+# Parse the dependency-only Swift package manifest.
+[group('check')]
+[no-exit-message]
+manifest-check:
+    @swift package dump-package >/dev/null
+
+# Fail on diff conflict markers or trailing whitespace in tracked files.
+[group('check')]
+[no-exit-message]
+hygiene-check:
+    @git diff --check
+    @! git grep -nI -E '[[:blank:]]+$'
+
+# Run the complete local gate.
+[group('check')]
+check: fmt-check lint test policy-check manifest-check hygiene-check
+
+# CI-only entry points keep each job's executable step to one Just invocation.
+[private]
+_ci-host: fmt-check lint test policy-check hygiene-check
+
+[private]
+_ci-manifest: manifest-check

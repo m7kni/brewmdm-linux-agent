@@ -25,12 +25,11 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Assert runner-baked Just version
+        run: test "$(just --version)" = "just 1.58.0"
+
       - name: Assert immutable dependency coordinates and equality
-        run: |
-          sh Scripts/check-dependency-policy.test.sh
-          sh Scripts/check-dependency-policy.sh
-          git diff --check
-          ! git grep -nI -E '[[:blank:]]+$'
+        run: just _ci-host
 
   manifest:
     name: Swift package manifest
@@ -43,5 +42,8 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Assert runner-baked Just version
+        run: test "$(just --version)" = "just 1.58.0"
+
       - name: Parse dependency-only package manifest
-        run: swift package dump-package >/dev/null
+        run: just _ci-manifest

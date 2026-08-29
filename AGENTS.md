@@ -34,7 +34,7 @@ established the Linux source boundary.
 
 Work is tracked on this repository's Backlog.md board with the immutable
 `bml` prefix, four-digit IDs, and the `v2-linux` milestone. The configured
-definition of done is `make check`. Do not create Linux tasks on another
+definition of done is `just check`. Do not create Linux tasks on another
 repository's board, and do not hand-edit files under `backlog/`.
 
 The board's two canonical generated documents are supplied by the shared
@@ -78,12 +78,32 @@ before moving shared code.
 
 ## Gate and CI
 
-`make check` is deterministic and network-free at bootstrap. It runs the
+`just check` is deterministic and network-free at bootstrap. It runs the
 dependency-policy mutation test, validates the immutable manifest/lockfile
 contract, parses the Swift package manifest, and checks whitespace. CI runs
-the same gate and may additionally provide checked-out dependency roots so the
-policy can verify their immutable HEADs and the core's embedded protocol
-revision.
+the same gate split across its `check` and `manifest` jobs by runtime
+environment, and may additionally provide checked-out dependency roots to
+`just policy-check` so the policy can verify their immutable HEADs and the
+core's embedded protocol revision.
+
+## Task interface
+
+This repo's task surface is a `justfile`. Discover it, don't guess it:
+
+    just --list                        # human-readable
+    just --dump --dump-format json     # machine-readable
+    just --show <recipe>               # what a recipe actually runs
+
+- `just check` is the full gate and is exactly what CI enforces (split across
+  CI's `check` and `manifest` jobs by runtime environment — see the justfile's
+  `_ci-host` / `_ci-manifest` recipes). It must pass before you commit.
+- Prefer `just <recipe>` over the underlying tool. If you are typing
+  `sh Scripts/check-dependency-policy.sh`, you want `just policy-check`.
+- Run `just` with stdin from `/dev/null`. Recipes marked `[confirm]` are
+  destructive — stop and ask before running one; never pass `--yes` or
+  `JUST_YES=1`.
+- If a task you need does not exist, add a recipe with a `#` doc comment and a
+  `[group(...)]` rather than running a bare command.
 
 Keep changes scoped to this repository. Do not commit, push, tag, release, or
 write Backlog state from an execution lane unless the parent explicitly owns

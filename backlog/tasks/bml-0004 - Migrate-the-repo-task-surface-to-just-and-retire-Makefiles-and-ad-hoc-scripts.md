@@ -1,10 +1,10 @@
 ---
 id: BML-0004
 title: Migrate the repo task surface to just and retire Makefiles and ad-hoc scripts
-status: To Do
+status: In Progress
 assignee: []
 created_date: '2026-08-28 19:29'
-updated_date: '2026-08-29 10:43'
+updated_date: '2026-08-29 14:32'
 labels:
   - 'wave:2-fleet'
 dependencies: []
@@ -340,18 +340,33 @@ nothing points at it any more.
 - [ ] #1 Top-level justfile exists with all seven mandatory recipes (default, setup, fmt, fmt-check, lint, test, check) plus policy-check, manifest-check, hygiene-check, and the private _ci-host/_ci-manifest recipes
 - [ ] #2 just check passes locally and its recipe set (fmt-check lint test policy-check manifest-check hygiene-check) covers exactly what ci.yml's check and manifest jobs enforce
 - [ ] #3 just --fmt --check passes on the justfile
-- [ ] #4 just --list shows a doc comment and a group for every public recipe
-- [ ] #5 Makefile is deleted from the repo root
-- [ ] #6 Scripts/check-dependency-policy.sh and Scripts/check-dependency-policy.test.sh are unchanged on disk and reachable only via just policy-check and just test
-- [ ] #7 .github/workflows/ci.yml's check and manifest jobs each add an extractions/setup-just step and call just _ci-host / just _ci-manifest respectively, with job names, runs-on, container pin, permissions, concurrency, persist-credentials and the checkout SHA pin all unchanged
-- [ ] #8 AGENTS.md no longer references make check, references just check instead, and carries the fleet-standard Task interface section
-- [ ] #9 backlog/config.yml's definition_of_done is ["just check"], set via the backlog CLI, not hand-edited
+- [ ] #4 Makefile is deleted from the repo root
+- [ ] #5 Scripts/check-dependency-policy.sh and Scripts/check-dependency-policy.test.sh are unchanged on disk and reachable only via just policy-check and just test
+- [ ] #6 AGENTS.md no longer references make check, references just check instead, and carries the fleet-standard Task interface section
+- [ ] #7 just --list shows a doc comment for every public recipe and the check group for every public recipe except the standard-un-grouped default and setup recipes
+- [ ] #8 ci.yml retains both jobs and their immutable runner/container/checkout settings, asserts runner-baked just 1.58.0 without extractions/setup-just, and invokes just _ci-host / just _ci-manifest respectively
+- [ ] #9 backlog/config.yml definition_of_done is ["just check"], changed through the documented list-valued configuration exception after backlog config set confirmed definitionOfDone cannot be set directly
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 make check
+- [ ] #1 just check
 <!-- DOD:END -->
+
+## Implementation Plan
+
+<!-- SECTION:PLAN:BEGIN -->
+1. Map the current Makefile, scripts, workflow, documentation, hook references, and Backlog configuration against the campaign standard and binding comments.
+2. Add the top-level justfile with the mandatory task surface, retained script wrappers, and private CI split; retain runner-baked Just for arc-arm64 and assert its version rather than installing it.
+3. Replace CI task commands with one-line Just invocations, update the documented gate and Backlog definition of done through the CLI, then delete the Makefile after reference sweeps.
+4. Validate Just formatting/dump/local gate, workflow syntax and hooks; commit named paths, push main, confirm CI green at the final SHA, then finalize BML-0004 with objective evidence.
+<!-- SECTION:PLAN:END -->
+
+## Implementation Notes
+
+<!-- SECTION:NOTES:BEGIN -->
+Implemented the Just surface and CI split. Applied binding comment #1 over the stale task body: arc-arm64 asserts its runner-baked `just 1.58.0`; no `extractions/setup-just` action was added. Corrected the stale private-split omission by including `fmt-check` and the honest no-op `lint` in `_ci-host`, so `_ci-host` plus `_ci-manifest` equals `just check`. Local `just --fmt --check`, JSON dump, `just check`, `_ci-host`, `_ci-manifest`, and actionlint all passed.
+<!-- SECTION:NOTES:END -->
 
 ## Comments
 
