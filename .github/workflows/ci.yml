@@ -34,7 +34,10 @@ jobs:
   manifest:
     name: Swift package manifest
     runs-on: arc-arm64
-    container: swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
+    container:
+      image: swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
+      volumes:
+        - /usr/local/bin/just:/usr/local/bin/just:ro
     timeout-minutes: 5
     steps:
       - name: Check out repository
