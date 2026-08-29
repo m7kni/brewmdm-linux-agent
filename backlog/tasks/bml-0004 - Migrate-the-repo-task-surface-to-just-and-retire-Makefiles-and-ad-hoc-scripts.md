@@ -1,10 +1,10 @@
 ---
 id: BML-0004
 title: Migrate the repo task surface to just and retire Makefiles and ad-hoc scripts
-status: In Progress
+status: Done
 assignee: []
 created_date: '2026-08-28 19:29'
-updated_date: '2026-08-29 14:42'
+updated_date: '2026-08-29 14:44'
 labels:
   - 'wave:2-fleet'
 dependencies: []
@@ -337,20 +337,20 @@ nothing points at it any more.
 
 ## Acceptance Criteria
 <!-- AC:BEGIN -->
-- [ ] #1 Top-level justfile exists with all seven mandatory recipes (default, setup, fmt, fmt-check, lint, test, check) plus policy-check, manifest-check, hygiene-check, and the private _ci-host/_ci-manifest recipes
-- [ ] #2 just check passes locally and its recipe set (fmt-check lint test policy-check manifest-check hygiene-check) covers exactly what ci.yml's check and manifest jobs enforce
-- [ ] #3 just --fmt --check passes on the justfile
-- [ ] #4 Makefile is deleted from the repo root
-- [ ] #5 Scripts/check-dependency-policy.sh and Scripts/check-dependency-policy.test.sh are unchanged on disk and reachable only via just policy-check and just test
-- [ ] #6 AGENTS.md no longer references make check, references just check instead, and carries the fleet-standard Task interface section
-- [ ] #7 just --list shows a doc comment for every public recipe and the check group for every public recipe except the standard-un-grouped default and setup recipes
-- [ ] #8 backlog/config.yml definition_of_done is ["just check"], changed through the documented list-valued configuration exception after backlog config set confirmed definitionOfDone cannot be set directly
-- [ ] #9 ci.yml retains both job names, arc-arm64, timeout, permissions, concurrency, checkout pin, and persist-credentials setting; each job asserts runner-baked just 1.58.0 and invokes its private Just recipe, while the manifest recipe runs the same pinned swift:6.3 image through Docker because a job container cannot execute the runner-baked binary
+- [x] #1 Top-level justfile exists with all seven mandatory recipes (default, setup, fmt, fmt-check, lint, test, check) plus policy-check, manifest-check, hygiene-check, and the private _ci-host/_ci-manifest recipes
+- [x] #2 just check passes locally and its recipe set (fmt-check lint test policy-check manifest-check hygiene-check) covers exactly what ci.yml's check and manifest jobs enforce
+- [x] #3 just --fmt --check passes on the justfile
+- [x] #4 Makefile is deleted from the repo root
+- [x] #5 Scripts/check-dependency-policy.sh and Scripts/check-dependency-policy.test.sh are unchanged on disk and reachable only via just policy-check and just test
+- [x] #6 AGENTS.md no longer references make check, references just check instead, and carries the fleet-standard Task interface section
+- [x] #7 just --list shows a doc comment for every public recipe and the check group for every public recipe except the standard-un-grouped default and setup recipes
+- [x] #8 backlog/config.yml definition_of_done is ["just check"], changed through the documented list-valued configuration exception after backlog config set confirmed definitionOfDone cannot be set directly
+- [x] #9 ci.yml retains both job names, arc-arm64, timeout, permissions, concurrency, checkout pin, and persist-credentials setting; each job asserts runner-baked just 1.58.0 and invokes its private Just recipe, while the manifest recipe runs the same pinned swift:6.3 image through Docker because a job container cannot execute the runner-baked binary
 <!-- AC:END -->
 
 ## Definition of Done
 <!-- DOD:BEGIN -->
-- [ ] #1 just check
+- [x] #1 just check
 <!-- DOD:END -->
 
 ## Implementation Plan
@@ -368,6 +368,8 @@ nothing points at it any more.
 Implemented the Just surface and CI split. Applied binding comment #1 over the stale task body: arc-arm64 asserts its runner-baked `just 1.58.0`; no `extractions/setup-just` action was added. Corrected the stale private-split omission by including `fmt-check` and the honest no-op `lint` in `_ci-host`, so `_ci-host` plus `_ci-manifest` equals `just check`. Local `just --fmt --check`, JSON dump, `just check`, `_ci-host`, `_ci-manifest`, and actionlint all passed.
 
 CI run 33257945213 proved the host job uses runner-baked Just successfully but the Swift job container cannot see it. A bind-mount attempt (run 33258020333) produced an inaccessible directory through the runner Docker boundary; diagnostic run 33258085795 confirmed the host binary is `/usr/local/bin/just` while the container mount target was a directory. The final design runs `just _ci-manifest` on arc-arm64 and has its private recipe invoke the same pinned Swift image with Docker. Local `SWIFT_MANIFEST_IMAGE=... just _ci-manifest` passed.
+
+Final evidence: `just --fmt --check`, JSON dump validation, and `just check` passed; `SWIFT_MANIFEST_IMAGE=<pinned image> just _ci-manifest` passed locally; actionlint passed. CI run 33258300422 concluded success at a99f20ac7397d2611ee1de192a7788ae0324bce5 with both jobs successful. CodeRabbit was intentionally skipped because this lane changed declarative Just/CI/configuration wiring without branching logic. A complete grep sweep found no non-tracker `make check`, setup-just, or direct retained-script invocation; historical Backlog references for other tasks/documents remain outside BML-0004 write authority.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
@@ -413,3 +415,9 @@ Eleven of the 42 lanes arrived at this shape independently before it was ratifie
 **If this repo has no such legs, it has no `ci` recipe at all** and `check` is the whole gate. Do not add an empty one.
 ---
 <!-- COMMENTS:END -->
+
+## Final Summary
+
+<!-- SECTION:FINAL_SUMMARY:BEGIN -->
+Retired the Makefile for a formatted top-level justfile, retained both non-trivial dependency-policy scripts behind Just recipes, and rewired CI to runner-baked Just 1.58.0. The manifest job invokes the same pinned Swift image through the private Docker-backed recipe because a job container cannot execute the runner-baked binary. Verified locally with the Just gates, private manifest recipe, actionlint, and CI run 33258300422 at a99f20ac7397d2611ee1de192a7788ae0324bce5.
+<!-- SECTION:FINAL_SUMMARY:END -->
