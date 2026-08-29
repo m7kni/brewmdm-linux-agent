@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
 
       - name: Assert runner-baked Just version
-        run: test "$(just --version)" = "just 1.58.0"
+        run: command -v just && ls -l "$(command -v just)" && readlink -f "$(command -v just)" && test "$(just --version)" = "just 1.58.0"
 
       - name: Assert immutable dependency coordinates and equality
         run: just _ci-host
@@ -46,7 +46,7 @@ jobs:
           persist-credentials: false
 
       - name: Assert runner-baked Just version
-        run: test "$(just --version)" = "just 1.58.0"
+        run: ls -l /usr/local/bin/just && test "$(just --version)" = "just 1.58.0"
 
       - name: Parse dependency-only package manifest
         run: just _ci-manifest
