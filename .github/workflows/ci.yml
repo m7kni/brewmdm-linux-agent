@@ -26,7 +26,7 @@ jobs:
           persist-credentials: false
 
       - name: Assert runner-baked Just version
-        run: command -v just && ls -l "$(command -v just)" && readlink -f "$(command -v just)" && test "$(just --version)" = "just 1.58.0"
+        run: test "$(just --version)" = "just 1.58.0"
 
       - name: Assert immutable dependency coordinates and equality
         run: just _ci-host
@@ -34,10 +34,8 @@ jobs:
   manifest:
     name: Swift package manifest
     runs-on: arc-arm64
-    container:
-      image: swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
-      volumes:
-        - /usr/local/bin/just:/usr/local/bin/just:ro
+    env:
+      SWIFT_MANIFEST_IMAGE: swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
     timeout-minutes: 5
     steps:
       - name: Check out repository
@@ -46,7 +44,7 @@ jobs:
           persist-credentials: false
 
       - name: Assert runner-baked Just version
-        run: ls -l /usr/local/bin/just && test "$(just --version)" = "just 1.58.0"
+        run: test "$(just --version)" = "just 1.58.0"
 
       - name: Parse dependency-only package manifest
         run: just _ci-manifest

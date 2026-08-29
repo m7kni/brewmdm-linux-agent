@@ -4,7 +4,7 @@ title: Migrate the repo task surface to just and retire Makefiles and ad-hoc scr
 status: In Progress
 assignee: []
 created_date: '2026-08-28 19:29'
-updated_date: '2026-08-29 14:32'
+updated_date: '2026-08-29 14:42'
 labels:
   - 'wave:2-fleet'
 dependencies: []
@@ -344,8 +344,8 @@ nothing points at it any more.
 - [ ] #5 Scripts/check-dependency-policy.sh and Scripts/check-dependency-policy.test.sh are unchanged on disk and reachable only via just policy-check and just test
 - [ ] #6 AGENTS.md no longer references make check, references just check instead, and carries the fleet-standard Task interface section
 - [ ] #7 just --list shows a doc comment for every public recipe and the check group for every public recipe except the standard-un-grouped default and setup recipes
-- [ ] #8 ci.yml retains both jobs and their immutable runner/container/checkout settings, asserts runner-baked just 1.58.0 without extractions/setup-just, and invokes just _ci-host / just _ci-manifest respectively
-- [ ] #9 backlog/config.yml definition_of_done is ["just check"], changed through the documented list-valued configuration exception after backlog config set confirmed definitionOfDone cannot be set directly
+- [ ] #8 backlog/config.yml definition_of_done is ["just check"], changed through the documented list-valued configuration exception after backlog config set confirmed definitionOfDone cannot be set directly
+- [ ] #9 ci.yml retains both job names, arc-arm64, timeout, permissions, concurrency, checkout pin, and persist-credentials setting; each job asserts runner-baked just 1.58.0 and invokes its private Just recipe, while the manifest recipe runs the same pinned swift:6.3 image through Docker because a job container cannot execute the runner-baked binary
 <!-- AC:END -->
 
 ## Definition of Done
@@ -366,6 +366,8 @@ nothing points at it any more.
 
 <!-- SECTION:NOTES:BEGIN -->
 Implemented the Just surface and CI split. Applied binding comment #1 over the stale task body: arc-arm64 asserts its runner-baked `just 1.58.0`; no `extractions/setup-just` action was added. Corrected the stale private-split omission by including `fmt-check` and the honest no-op `lint` in `_ci-host`, so `_ci-host` plus `_ci-manifest` equals `just check`. Local `just --fmt --check`, JSON dump, `just check`, `_ci-host`, `_ci-manifest`, and actionlint all passed.
+
+CI run 33257945213 proved the host job uses runner-baked Just successfully but the Swift job container cannot see it. A bind-mount attempt (run 33258020333) produced an inaccessible directory through the runner Docker boundary; diagnostic run 33258085795 confirmed the host binary is `/usr/local/bin/just` while the container mount target was a directory. The final design runs `just _ci-manifest` on arc-arm64 and has its private recipe invoke the same pinned Swift image with Docker. Local `SWIFT_MANIFEST_IMAGE=... just _ci-manifest` passed.
 <!-- SECTION:NOTES:END -->
 
 ## Comments
