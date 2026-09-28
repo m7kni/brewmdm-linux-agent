@@ -6,3 +6,6 @@
 # Codex run artefacts and scratch implementation plans.
 codex/
 docs/superpowers/
+
+# loop-pi (pi-subagents writes .pi/subagents/)
+.pi/
