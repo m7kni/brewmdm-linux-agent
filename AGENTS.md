@@ -49,20 +49,15 @@ The dependency order is:
 brewmdm-protocol -> brewmdm-agent-core -> both agent products
 ```
 
-The Linux product selects the immutable `v0.1.1` core coordinate. Its resolved
+The Linux product selects an immutable core release coordinate in `Package.swift`. Its resolved
 core commit is recorded in `Package.resolved`, and its direct protocol
 dependency remains pinned by full revision. That direct protocol revision must
 equal the revision embedded by the selected core release. The complete order,
 owners, coordinates, and equality lock live in
 `docs/dependency-pinning.md`; read it before any repin or source movement.
 
-Repin in this order only:
-
-1. The protocol owner identifies the immutable protocol revision.
-2. The agent-core owner repins to it, validates the core, and publishes an
-   immutable core release that embeds it.
-3. Both product owners independently select that core release and update their
-   direct protocol pins to the embedded revision.
+Repin in the order protocol, then agent-core, then both products; the steps are in
+`docs/dependency-pinning.md`.
 
 Never replace the immutable package dependency with a local path dependency,
 select a different direct protocol revision, or repin protocol and core out of
@@ -80,31 +75,13 @@ before moving shared code.
 
 `just check` is deterministic and network-free at bootstrap. It runs the
 dependency-policy mutation test, validates the immutable manifest/lockfile
-contract, parses the Swift package manifest, and checks whitespace. CI runs
-the same gate split across its `check` and `manifest` jobs by runtime
-environment, and may additionally provide checked-out dependency roots to
-`just policy-check` so the policy can verify their immutable HEADs and the
-core's embedded protocol revision.
+contract, parses the Swift package manifest, and checks whitespace. CI may
+additionally provide checked-out dependency roots to `just policy-check` so
+the policy can verify their immutable HEADs and the core's embedded protocol
+revision.
 
 ## Task interface
-
-This repo's task surface is a `justfile`. Discover it, don't guess it:
-
-    just --list                        # human-readable
-    just --dump --dump-format json     # machine-readable
-    just --show <recipe>               # what a recipe actually runs
 
 - `just check` is the full gate and is exactly what CI enforces (split across
   CI's `check` and `manifest` jobs by runtime environment — see the justfile's
   `_ci-host` / `_ci-manifest` recipes). It must pass before you commit.
-- Prefer `just <recipe>` over the underlying tool. If you are typing
-  `sh Scripts/check-dependency-policy.sh`, you want `just policy-check`.
-- Run `just` with stdin from `/dev/null`. Recipes marked `[confirm]` are
-  destructive — stop and ask before running one; never pass `--yes` or
-  `JUST_YES=1`.
-- If a task you need does not exist, add a recipe with a `#` doc comment and a
-  `[group(...)]` rather than running a bare command.
-
-Keep changes scoped to this repository. Do not commit, push, tag, release, or
-write Backlog state from an execution lane unless the parent explicitly owns
-that action.
