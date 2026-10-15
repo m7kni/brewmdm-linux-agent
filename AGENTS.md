@@ -37,9 +37,13 @@ Work is tracked on this repository's Backlog.md board with the immutable
 definition of done is `just check`. Do not create Linux tasks on another
 repository's board, and do not hand-edit files under `backlog/`.
 
-The board's two canonical generated documents are supplied by the shared
-agent-docs registry. If they are absent, report that registry boundary rather
+The board's generated "Loop protocol pointer" document is supplied by the shared
+agent-docs registry. If it is absent, report that registry boundary rather
 than copying a document from another checkout.
+
+Loops: the protocol lives in `~/repos/agent-docs/sources/loop/` (this board's "Loop protocol pointer" doc points there); this repository's loop facts are in `LOOP.md`.
+
+**Never name a competing product** in code, comments, commits, docs, tests, fixtures, tasks or UI prose. A vendor BrewMDM integrates with is named plainly. The full constraint list is in `brewmdm-control-plane/AGENTS.md`.
 
 ## Three-deep dependency lockstep
 
