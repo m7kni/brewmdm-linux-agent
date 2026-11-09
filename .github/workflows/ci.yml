@@ -91,8 +91,11 @@ jobs:
       runs-on: arc-arm64
       harden: false
 
-  # zizmor fails a pull request on any finding (enforce); push runs upload SARIF instead.
+  # zizmor fails a pull request on any finding (enforce). Its push run uploads SARIF, which needs
+  # GitHub Code Security: this private repository has none, so the upload fails and would turn
+  # main red. It runs on pull requests only.
   zizmor:
+    if: github.event_name == 'pull_request'
     permissions:
       contents: read
       security-events: write
@@ -119,13 +122,13 @@ jobs:
         run: |
           if [ "$CHECK" != "success" ]; then echo "dependency policy did not succeed: $CHECK"; exit 1; fi
           if [ "$MANIFEST" != "success" ]; then echo "manifest did not succeed: $MANIFEST"; exit 1; fi
-          if [ "$ZIZMOR" != "success" ]; then echo "zizmor did not succeed: $ZIZMOR"; exit 1; fi
           if [ "$EVENT" = "pull_request" ]; then
             if [ "$FREEZE" != "success" ]; then echo "backlog freeze did not succeed: $FREEZE"; exit 1; fi
             if [ "$EVIDENCE" != "success" ]; then echo "acceptance evidence did not succeed: $EVIDENCE"; exit 1; fi
+            if [ "$ZIZMOR" != "success" ]; then echo "zizmor did not succeed: $ZIZMOR"; exit 1; fi
           else
-            if [ "$FREEZE" != "skipped" ] || [ "$EVIDENCE" != "skipped" ]; then
-              echo "off a pull request these must be skipped: freeze=$FREEZE evidence=$EVIDENCE"; exit 1
+            if [ "$FREEZE" != "skipped" ] || [ "$EVIDENCE" != "skipped" ] || [ "$ZIZMOR" != "skipped" ]; then
+              echo "off a pull request these must be skipped: freeze=$FREEZE evidence=$EVIDENCE zizmor=$ZIZMOR"; exit 1
             fi
           fi
           echo "CI passed."
