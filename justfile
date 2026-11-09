@@ -61,3 +61,17 @@ _ci-host: fmt-check lint test policy-check hygiene-check
 [private]
 _ci-manifest:
     @docker run --rm --volume "$PWD:/workspace" --workdir /workspace "$SWIFT_MANIFEST_IMAGE" swift package dump-package >/dev/null
+
+# Run the tracker tool as the m7kni-tracker App (issues) and the owner (Project).
+[group('tracker')]
+tracker *args:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export TRACKER_REPO=m7kni/brewmdm-linux-agent TRACKER_PROJECT_OWNER=m7kni TRACKER_PROJECT=2
+    export TRACKER_ISSUE_IDENTITY=app TRACKER_PROJECT_IDENTITY=user
+    exec tracker-with-token "$@"
+
+# Print the issue a legacy board id (BML-0001) became.
+[group('tracker')]
+issue id:
+    TRACKER_REPO=m7kni/brewmdm-linux-agent tracker legacy {{ quote(id) }}

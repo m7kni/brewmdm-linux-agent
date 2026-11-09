@@ -5,6 +5,7 @@ on:
     branches:
       - main
   pull_request:
+    types: [opened, edited, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
 permissions:
@@ -48,3 +49,83 @@ jobs:
 
       - name: Parse dependency-only package manifest
         run: just _ci-manifest
+
+  # The Backlog.md board is frozen history since the move to GitHub issues.
+  # A pull request may delete files under backlog/ (or move them out of it),
+  # never add or change one there.
+  backlog-freeze:
+    if: github.event_name == 'pull_request'
+    runs-on: arc-arm64
+    permissions:
+      pull-requests: read
+    steps:
+      - name: Refuse additions and changes under backlog/
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          touched=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" \
+            --jq '.[] | select(.filename | startswith("backlog/")) | select(.status != "removed") | "\(.status) \(.filename)"')
+          if [ -n "$touched" ]; then
+            echo "backlog/ is frozen: work is tracked in GitHub issues. Only deletions may touch it."
+            printf '%s\n' "$touched"
+            exit 1
+          fi
+          echo "No additions or changes under backlog/."
+
+  # Every pull request closes issues with an evidence row per acceptance
+  # criterion, or says "Task: none, <reason>" (private repository, no outside
+  # contributors). Renovate's prFooter supplies that line on dependency PRs.
+  # The reusable fails on any event but pull_request, so push and dispatch
+  # runs skip it. The check run is "ac-evidence / Acceptance evidence".
+  ac-evidence:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+    uses: rknightion/.github/.github/workflows/ac-evidence.yml@8f00b7fb896191e598f12ed565395697c539add1 # v1.26.9
+    with:
+      enforce-all-prs: true
+      runs-on: arc-arm64
+      harden: false
+
+  # zizmor fails a pull request on any finding (enforce); push runs upload SARIF instead.
+  zizmor:
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    uses: rknightion/.github/.github/workflows/zizmor.yml@e5b9f15bc8ccafdbad75e623bbd0dbb27127f049 # v1.28.0
+    with:
+      enforce: true
+
+  # Single aggregate check the ruleset requires. Anything but success fails it
+  # on a pull request; the pull-request-only jobs may be skipped off one.
+  ci-success:
+    needs: [check, manifest, backlog-freeze, ac-evidence, zizmor]
+    if: always()
+    runs-on: arc-arm64
+    steps:
+      - name: Verify all jobs passed
+        env:
+          EVENT: ${{ github.event_name }}
+          CHECK: ${{ needs.check.result }}
+          MANIFEST: ${{ needs.manifest.result }}
+          FREEZE: ${{ needs.backlog-freeze.result }}
+          EVIDENCE: ${{ needs.ac-evidence.result }}
+          ZIZMOR: ${{ needs.zizmor.result }}
+        run: |
+          if [ "$CHECK" != "success" ]; then echo "dependency policy did not succeed: $CHECK"; exit 1; fi
+          if [ "$MANIFEST" != "success" ]; then echo "manifest did not succeed: $MANIFEST"; exit 1; fi
+          if [ "$ZIZMOR" != "success" ]; then echo "zizmor did not succeed: $ZIZMOR"; exit 1; fi
+          if [ "$EVENT" = "pull_request" ]; then
+            if [ "$FREEZE" != "success" ]; then echo "backlog freeze did not succeed: $FREEZE"; exit 1; fi
+            if [ "$EVIDENCE" != "success" ]; then echo "acceptance evidence did not succeed: $EVIDENCE"; exit 1; fi
+          else
+            if [ "$FREEZE" != "skipped" ] || [ "$EVIDENCE" != "skipped" ]; then
+              echo "off a pull request these must be skipped: freeze=$FREEZE evidence=$EVIDENCE"; exit 1
+            fi
+          fi
+          echo "CI passed."
