@@ -1,18 +1,19 @@
 # BrewMDM Linux agent
 
 The pre-v1 Linux endpoint product for the v2 programme. There is deliberately no runtime
-implementation yet; package and release work waits until the observe and enforce tasks on this board
+implementation yet; package and release work waits until the observe and enforce tasks in this repository's issues
 have set the Linux source boundary.
-
-Loops: the protocol lives in `~/repos/agent-docs/sources/loop/` (this board's "Loop protocol pointer" doc points there); this repository's loop facts are in `LOOP.md`.
 
 **Never name a competing product** in code, comments, commits, docs, tests, fixtures, tasks or UI prose. A vendor BrewMDM integrates with is named plainly. The full constraint list is in `brewmdm-control-plane/AGENTS.md`.
 
-## Board
+## Tracking work
 
-Prefix `bml` (immutable, four-digit IDs), milestone `v2-linux`. Do not create Linux tasks on another repo's board.
-If the board's "Loop protocol pointer" doc is missing, report it; do not copy one from another
-checkout.
+Work is tracked in this repository's GitHub issues. A pull request says `Closes #N` with the
+`Acceptance evidence` table for each issue it completes, `Refs #N` for work on an issue that stays open,
+or `Task: none, <reason>` on a line of its own. A pull request that changes `.github/workflows/` never
+carries a closing keyword. Contributors never need the Project or the tracker tool.
+`just issue BML-0001` prints the issue a legacy board id became; the ids are mapped in
+`.github/tracker/id-map.json`. Do not create Linux tasks on another repository's tracker.
 
 ## Dependency lockstep
 
@@ -33,27 +34,3 @@ target boundary before moving shared code.
 `just check` is the full gate, deterministic and network-free, and exactly what CI enforces (split
 across the `check` and `manifest` jobs). It must pass before you commit. CI may pass checked-out dependency roots to `just policy-check` to
 verify their immutable HEADs and the core's embedded protocol revision.
-
-<!-- BACKLOG.MD GUIDELINES START -->
-<!-- backlog.md-instructions-version: 1.50.1 -->
-<CRITICAL_INSTRUCTION>
-
-## Backlog.md Workflow
-
-This project uses Backlog.md for task and project management.
-
-**For every user request in this project, run `backlog instructions overview` before answering or taking action.**
-
-Use the overview to decide whether to search, read, create, or update Backlog tasks.
-
-Before task lifecycle actions, read the matching detailed guide:
-- `backlog instructions task-creation` before creating or splitting tasks
-- `backlog instructions task-execution` before planning, changing status or assignee, adding a plan or implementation notes, or implementing task work
-- `backlog instructions task-finalization` before checking acceptance criteria, writing final summaries, or moving tasks to terminal statuses
-
-Use `backlog <command> --help` before running unfamiliar commands. Help shows options, fields, and examples.
-
-Do not edit Backlog task, draft, document, decision, or milestone markdown files directly. Use the `backlog` CLI so metadata, relationships, and history stay consistent.
-
-</CRITICAL_INSTRUCTION>
-<!-- BACKLOG.MD GUIDELINES END -->
