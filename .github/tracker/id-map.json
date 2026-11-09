@@ -1,0 +1,30 @@
+{
+ "held": {},
+ "issues": {
+  "BML-0001": {
+   "number": 5,
+   "url": "https://github.com/m7kni/brewmdm-linux-agent/issues/5"
+  },
+  "BML-0002": {
+   "number": 6,
+   "url": "https://github.com/m7kni/brewmdm-linux-agent/issues/6"
+  },
+  "BML-0003": {
+   "number": 8,
+   "url": "https://github.com/m7kni/brewmdm-linux-agent/issues/8"
+  },
+  "BML-0004": {
+   "number": 9,
+   "url": "https://github.com/m7kni/brewmdm-linux-agent/issues/9"
+  },
+  "BML-0005": {
+   "number": 7,
+   "url": "https://github.com/m7kni/brewmdm-linux-agent/issues/7"
+  }
+ },
+ "prefix": "BML",
+ "repo": "m7kni/brewmdm-linux-agent",
+ "schema": 1,
+ "source_sha": "955ddc757911ade66575e781132455ce257bd6fa",
+ "synthetic": []
+}
