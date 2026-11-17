@@ -56,6 +56,7 @@ jobs:
   backlog-freeze:
     if: github.event_name == 'pull_request'
     runs-on: arc-arm64
+    timeout-minutes: 5
     permissions:
       pull-requests: read
     steps:
