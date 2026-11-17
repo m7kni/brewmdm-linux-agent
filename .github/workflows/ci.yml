@@ -56,6 +56,7 @@ jobs:
   backlog-freeze:
     if: github.event_name == 'pull_request'
     runs-on: arc-arm64
+    timeout-minutes: 5
     permissions:
       pull-requests: read
     steps:
@@ -110,6 +111,7 @@ jobs:
     needs: [check, manifest, backlog-freeze, ac-evidence, zizmor]
     if: always()
     runs-on: arc-arm64
+    timeout-minutes: 5
     steps:
       - name: Verify all jobs passed
         env:
