@@ -15,7 +15,7 @@ brewmdm-protocol -> brewmdm-agent-core -> both agent products
 The selected immutable agent-core release coordinate is `v0.1.1`. It resolves
 to commit `5918583c2af48faa49faf180d95ed2aca39335af`. That core release embeds
 protocol revision `1b8999df67e7f45f3a2b829b042a6509a9a9949d`, which is also the
-Linux product's direct protocol pin. The equality is intentional and is
+Linux product's separate protocol pin. The equality is intentional and is
 checked by the repository policy gate.
 
 `Package.swift` selects the core release coordinate and retains a direct,
@@ -32,7 +32,7 @@ Repinning proceeds in this order, with each owner validating its own checkout:
    gate, and publishes an immutable release. The release records the protocol
    revision it embeds.
 3. The macOS-agent owner and Linux-agent owner independently repin to the same
-   immutable core release. Each product updates its direct protocol pin to the
+   immutable core release. Each product updates its separate protocol pin to the
    revision embedded by that release and proves equality before releasing.
 
 A product must never select a core release and a different direct protocol
