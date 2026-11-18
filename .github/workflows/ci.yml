@@ -16,38 +16,47 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  check:
-    name: Dependency policy
+  native-checks:
+    name: Dependency policy and Swift manifest
     runs-on: arc-arm64
-    timeout-minutes: 5
+    timeout-minutes: 10
+    outputs:
+      policy: ${{ steps.policy.outcome }}
+      manifest: ${{ steps.manifest.outcome }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
         with:
           persist-credentials: false
 
       - name: Assert runner-baked Just version
+        id: just
         run: test "$(just --version)" = "just 1.58.0"
+
+      # Make the manifest's clean checkout from the same Git objects before running policy.
+      - name: Prepare the independent manifest checkout
+        id: manifest-source
+        timeout-minutes: 5
+        run: |
+          manifest_checkout="$RUNNER_TEMP/manifest-checkout"
+          git clone --quiet --no-hardlinks --no-tags "$GITHUB_WORKSPACE" "$manifest_checkout"
+          git -C "$manifest_checkout" remote remove origin
+          test "$(git -C "$manifest_checkout" rev-parse HEAD)" = "$GITHUB_SHA"
 
       - name: Assert immutable dependency coordinates and equality
+        id: policy
+        if: ${{ !cancelled() && steps.just.outcome == 'success' }}
+        timeout-minutes: 5
         run: just _ci-host
 
-  manifest:
-    name: Swift package manifest
-    runs-on: arc-arm64
-    env:
-      SWIFT_MANIFEST_IMAGE: swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
-    timeout-minutes: 5
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-
-      - name: Assert runner-baked Just version
-        run: test "$(just --version)" = "just 1.58.0"
-
       - name: Parse dependency-only package manifest
+        id: manifest
+        if: ${{ !cancelled() && steps.manifest-source.outcome == 'success' }}
+        timeout-minutes: 5
+        working-directory: ${{ runner.temp }}/manifest-checkout
+        env:
+          SWIFT_MANIFEST_IMAGE: swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
         run: just _ci-manifest
 
   # The Backlog.md board is frozen history since the move to GitHub issues.
@@ -108,7 +117,7 @@ jobs:
   # Single aggregate check the ruleset requires. Anything but success fails it
   # on a pull request; the pull-request-only jobs may be skipped off one.
   ci-success:
-    needs: [check, manifest, backlog-freeze, ac-evidence, zizmor]
+    needs: [native-checks, backlog-freeze, ac-evidence, zizmor]
     if: always()
     runs-on: arc-arm64
     timeout-minutes: 5
@@ -116,14 +125,16 @@ jobs:
       - name: Verify all jobs passed
         env:
           EVENT: ${{ github.event_name }}
-          CHECK: ${{ needs.check.result }}
-          MANIFEST: ${{ needs.manifest.result }}
+          CHECK: ${{ needs.native-checks.outputs.policy }}
+          MANIFEST: ${{ needs.native-checks.outputs.manifest }}
+          NATIVE_CHECKS: ${{ needs.native-checks.result }}
           FREEZE: ${{ needs.backlog-freeze.result }}
           EVIDENCE: ${{ needs.ac-evidence.result }}
           ZIZMOR: ${{ needs.zizmor.result }}
         run: |
           if [ "$CHECK" != "success" ]; then echo "dependency policy did not succeed: $CHECK"; exit 1; fi
           if [ "$MANIFEST" != "success" ]; then echo "manifest did not succeed: $MANIFEST"; exit 1; fi
+          if [ "$NATIVE_CHECKS" != "success" ]; then echo "native checks did not succeed: $NATIVE_CHECKS"; exit 1; fi
           if [ "$EVENT" = "pull_request" ]; then
             if [ "$FREEZE" != "success" ]; then echo "backlog freeze did not succeed: $FREEZE"; exit 1; fi
             if [ "$EVIDENCE" != "success" ]; then echo "acceptance evidence did not succeed: $EVIDENCE"; exit 1; fi
