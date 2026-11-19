@@ -1,0 +1,1 @@
+Disposable proof for the pull request metadata sentinel. Never merge.
