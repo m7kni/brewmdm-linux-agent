@@ -115,5 +115,6 @@ manifest. Re-run it after a toolchain change.
 Both checks run offline. `just setup` is for authorized checkouts that can resolve the private
 agent-core and protocol pins in [the dependency-pinning contract](docs/dependency-pinning.md).
 The development environment covers the current manifest and policy gate. Hosted
-`ci-success` also checks the manifest in a separate arm64 checkout and requires PR acceptance
-evidence, backlog freeze and workflow security checks.
+`ci-success` also checks the manifest in a separate arm64 checkout. PR acceptance evidence,
+backlog freeze and workflow security checks run in `pr-metadata.yml` under their own required
+check, `pr-metadata-success`.

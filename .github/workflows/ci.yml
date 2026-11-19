@@ -4,16 +4,20 @@ on:
   push:
     branches:
       - main
+  # No `edited`: the checks that read the live pull request run in pr-metadata.yml under their
+  # own required sentinel, so a title or body edit no longer restarts this workflow.
   pull_request:
-    types: [opened, edited, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize, ready_for_review]
   workflow_dispatch:
 
 permissions:
   contents: read
 
+# A newer revision of a pull request supersedes that pull request's older run. Every other run
+# (a push to main, a manual dispatch) gets its own group, so none is cancelled or replaced.
 concurrency:
-  group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   native-checks:
@@ -59,89 +63,22 @@ jobs:
           SWIFT_MANIFEST_IMAGE: swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
         run: just _ci-manifest
 
-  # The Backlog.md board is frozen history since the move to GitHub issues.
-  # A pull request may delete files under backlog/ (or move them out of it),
-  # never add or change one there.
-  backlog-freeze:
-    if: github.event_name == 'pull_request'
-    runs-on: arc-arm64
-    timeout-minutes: 5
-    permissions:
-      pull-requests: read
-    steps:
-      - name: Refuse additions and changes under backlog/
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          PR: ${{ github.event.pull_request.number }}
-        run: |
-          touched=$(gh api --paginate "repos/$GH_REPO/pulls/$PR/files" \
-            --jq '.[] | select(.filename | startswith("backlog/")) | select(.status != "removed") | "\(.status) \(.filename)"')
-          if [ -n "$touched" ]; then
-            echo "backlog/ is frozen: work is tracked in GitHub issues. Only deletions may touch it."
-            printf '%s\n' "$touched"
-            exit 1
-          fi
-          echo "No additions or changes under backlog/."
-
-  # Every pull request closes issues with an evidence row per acceptance
-  # criterion, or says "Task: none, <reason>" (private repository, no outside
-  # contributors). Renovate's prFooter supplies that line on dependency PRs.
-  # The reusable fails on any event but pull_request, so push and dispatch
-  # runs skip it. The check run is "ac-evidence / Acceptance evidence".
-  ac-evidence:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-      issues: read
-      pull-requests: read
-    uses: rknightion/.github/.github/workflows/ac-evidence.yml@8f00b7fb896191e598f12ed565395697c539add1 # v1.26.9
-    with:
-      enforce-all-prs: true
-      runs-on: arc-arm64
-      harden: false
-
-  # zizmor fails a pull request on any finding (enforce). Its push run uploads SARIF, which needs
-  # GitHub Code Security: this private repository has none, so the upload fails and would turn
-  # main red. It runs on pull requests only.
-  zizmor:
-    if: github.event_name == 'pull_request'
-    permissions:
-      contents: read
-      security-events: write
-      actions: read
-    uses: rknightion/.github/.github/workflows/zizmor.yml@e5b9f15bc8ccafdbad75e623bbd0dbb27127f049 # v1.28.0
-    with:
-      enforce: true
-
-  # Single aggregate check the ruleset requires. Anything but success fails it
-  # on a pull request; the pull-request-only jobs may be skipped off one.
+  # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
+  # (acceptance evidence, backlog freeze, zizmor) have their own workflow and their own required
+  # sentinel, pr-metadata-success.
   ci-success:
-    needs: [native-checks, backlog-freeze, ac-evidence, zizmor]
+    needs: [native-checks]
     if: always()
     runs-on: arc-arm64
     timeout-minutes: 5
     steps:
       - name: Verify all jobs passed
         env:
-          EVENT: ${{ github.event_name }}
           CHECK: ${{ needs.native-checks.outputs.policy }}
           MANIFEST: ${{ needs.native-checks.outputs.manifest }}
           NATIVE_CHECKS: ${{ needs.native-checks.result }}
-          FREEZE: ${{ needs.backlog-freeze.result }}
-          EVIDENCE: ${{ needs.ac-evidence.result }}
-          ZIZMOR: ${{ needs.zizmor.result }}
         run: |
           if [ "$CHECK" != "success" ]; then echo "dependency policy did not succeed: $CHECK"; exit 1; fi
           if [ "$MANIFEST" != "success" ]; then echo "manifest did not succeed: $MANIFEST"; exit 1; fi
           if [ "$NATIVE_CHECKS" != "success" ]; then echo "native checks did not succeed: $NATIVE_CHECKS"; exit 1; fi
-          if [ "$EVENT" = "pull_request" ]; then
-            if [ "$FREEZE" != "success" ]; then echo "backlog freeze did not succeed: $FREEZE"; exit 1; fi
-            if [ "$EVIDENCE" != "success" ]; then echo "acceptance evidence did not succeed: $EVIDENCE"; exit 1; fi
-            if [ "$ZIZMOR" != "success" ]; then echo "zizmor did not succeed: $ZIZMOR"; exit 1; fi
-          else
-            if [ "$FREEZE" != "skipped" ] || [ "$EVIDENCE" != "skipped" ] || [ "$ZIZMOR" != "skipped" ]; then
-              echo "off a pull request these must be skipped: freeze=$FREEZE evidence=$EVIDENCE zizmor=$ZIZMOR"; exit 1
-            fi
-          fi
           echo "CI passed."
