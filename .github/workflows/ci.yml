@@ -60,7 +60,7 @@ jobs:
         timeout-minutes: 5
         working-directory: ${{ runner.temp }}/manifest-checkout
         env:
-          SWIFT_MANIFEST_IMAGE: swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
+          SWIFT_MANIFEST_IMAGE: public.ecr.aws/docker/library/swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
         run: just _ci-manifest
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
