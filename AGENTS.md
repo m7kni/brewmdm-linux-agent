@@ -103,6 +103,7 @@ target boundary before moving shared code.
 `just check` is the full gate, deterministic and network-free, and exactly what CI enforces (split
 across the `check` and `manifest` jobs). It must pass before you commit. CI may pass checked-out dependency roots to `just policy-check` to
 verify their immutable HEADs and the core's embedded protocol revision.
+`just setup` installs `.githooks/pre-push`, which runs `just check-fast` (the Swift-free legs of `just check`) before every push; `git push --no-verify` skips it.
 
 ## Cursor Cloud specific instructions
 
