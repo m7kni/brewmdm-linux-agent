@@ -66,10 +66,15 @@ jobs:
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
   # (acceptance evidence, backlog freeze, zizmor) have their own workflow and their own required
   # sentinel, pr-metadata-success.
+  #
+  # It reads only the results of the job it needs and runs plain shell, so it takes the own-hardware
+  # runner (label brewmdm-dagger, x86_64). native-checks stays on arc-arm64: its manifest step runs
+  # a Swift image that is published for arm64 only. FALLBACK: set the repository variable
+  # CI_FAST_RUNNER to arc-arm64 and this job runs on the ARC scale set again, with no pull request.
   ci-success:
     needs: [native-checks]
     if: always()
-    runs-on: arc-arm64
+    runs-on: ${{ vars.CI_FAST_RUNNER || 'brewmdm-dagger' }}
     timeout-minutes: 5
     steps:
       - name: Verify all jobs passed
