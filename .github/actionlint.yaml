@@ -1,5 +1,8 @@
-# Declare the organisation's self-hosted runner label so actionlint can lint
-# this workflow without mistaking it for a GitHub-hosted label.
+# Declare the organisation's self-hosted runner labels so actionlint can lint
+# this workflow without mistaking them for GitHub-hosted labels.
 self-hosted-runner:
   labels:
     - arc-arm64
+    # The own-hardware runner VM (brewmdm-ci-1, x86_64). Runner group brewmdm-dagger; see
+    # m7kni/brewmdm-environments hosts/brewmdm-ci/README.md.
+    - brewmdm-dagger
