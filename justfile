@@ -5,8 +5,9 @@ set positional-arguments
 default:
     @just --list
 
-# Resolve Swift package dependencies into the local .build cache (network required).
+# Install the pre-push hook, then resolve Swift package dependencies into the local .build cache (network required).
 setup:
+    @if git rev-parse --git-dir >/dev/null 2>&1; then git config core.hooksPath .githooks; fi
     @swift package resolve
 
 # Prepare the pinned tools and Swift manifest cache for Cursor Cloud.
@@ -56,6 +57,10 @@ hygiene-check:
 # Run the complete local gate.
 [group('check')]
 check: fmt-check lint test policy-check manifest-check hygiene-check
+
+# Run the fast local gate (no Swift): format, lint, policy tests, policy and hygiene checks.
+[group('check')]
+check-fast: fmt-check lint test policy-check hygiene-check
 
 # CI-only entry points keep each job's executable step to one Just invocation.
 [private]
