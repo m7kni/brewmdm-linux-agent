@@ -6,3 +6,5 @@ self-hosted-runner:
     # The own-hardware runner VM (brewmdm-ci-1, x86_64). Runner group brewmdm-dagger; see
     # m7kni/brewmdm-environments hosts/brewmdm-ci/README.md.
     - brewmdm-dagger
+    # The Zoomies runner fleet (x86_64, runner group zoomies-private); see m7kni/ci-fleet.
+    - ci-fleet-x64
