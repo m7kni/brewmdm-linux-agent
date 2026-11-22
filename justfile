@@ -66,10 +66,12 @@ check-fast: fmt-check lint test policy-check hygiene-check
 [private]
 _ci-host: fmt-check lint test policy-check hygiene-check
 
-# Run the pinned Swift manifest parser in Docker because arc-arm64 has no Swift toolchain.
+# Run the pinned Swift manifest parser in Docker so the runner needs no Swift toolchain. The checkout
+# goes in over stdin rather than a bind mount: on a CI fleet host the Docker daemon is the host's,
+# which would resolve $PWD on the host rather than in the runner.
 [private]
 _ci-manifest:
-    @docker run --rm --volume "$PWD:/workspace" --workdir /workspace "$SWIFT_MANIFEST_IMAGE" swift package dump-package >/dev/null
+    @tar --exclude=./.build --exclude=./target -cf - . | docker run --rm -i "$SWIFT_MANIFEST_IMAGE" sh -c 'mkdir -p /workspace && tar -xf - -C /workspace && cd /workspace && swift package dump-package >/dev/null'
 
 # Run the tracker tool as the m7kni-tracker App (issues) and the owner (Project).
 [group('tracker')]
