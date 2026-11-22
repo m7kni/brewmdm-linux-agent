@@ -66,7 +66,7 @@ check-fast: fmt-check lint test policy-check hygiene-check
 [private]
 _ci-host: fmt-check lint test policy-check hygiene-check
 
-# Run the pinned Swift manifest parser in Docker because arc-arm64 has no Swift toolchain.
+# Run the pinned Swift manifest parser in Docker so the runner needs no Swift toolchain.
 [private]
 _ci-manifest:
     @docker run --rm --volume "$PWD:/workspace" --workdir /workspace "$SWIFT_MANIFEST_IMAGE" swift package dump-package >/dev/null

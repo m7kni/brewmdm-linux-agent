@@ -22,7 +22,7 @@ concurrency:
 jobs:
   native-checks:
     name: Dependency policy and Swift manifest
-    runs-on: arc-arm64
+    runs-on: ci-fleet-arm64
     timeout-minutes: 10
     outputs:
       policy: ${{ steps.policy.outcome }}
@@ -68,8 +68,8 @@ jobs:
   # sentinel, pr-metadata-success.
   #
   # It reads only the results of the job it needs and runs plain shell, so it takes the ci-fleet-x64
-  # runners (x86_64; see m7kni/ci-fleet). native-checks stays on arc-arm64: its manifest step runs a
-  # Swift image that is published for arm64 only.
+  # runners (x86_64; see m7kni/ci-fleet). native-checks runs on the fleet's arm64 pool (ci-fleet-arm64):
+  # its manifest step runs a Swift image that is published for arm64 only.
   ci-success:
     needs: [native-checks]
     if: always()
