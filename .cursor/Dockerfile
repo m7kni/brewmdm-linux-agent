@@ -1,4 +1,4 @@
-FROM ghcr.io/rknightion/cursor-cloud-base:1@sha256:ea97a0c79849151e4c823ec9d42f9692fdda68d93e17d6dfe653a4e4bcee17d6
+FROM ghcr.io/rknightion/cursor-cloud-base:1@sha256:81230268e0a44d5df3fe7115f42f121f4c856c2d039734561c21b2d8369c5562
 
 USER root
 # SwiftPM and the Swift linker need these libraries on Ubuntu 24.04.
