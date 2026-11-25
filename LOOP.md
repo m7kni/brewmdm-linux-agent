@@ -16,14 +16,11 @@ Maintainers: the tracker working model is `~/repos/agent-docs/docs/github-tracke
 
 ## Queue
 
-- The queue is `just tracker queue`: open issues of `m7kni/brewmdm-linux-agent` at Status `Ready` on the
-  m7kni Project (number 2). `backlog/` is frozen history, never the queue.
-- A charter selects work by labels and Project fields (Status, `Lane`, type, `Priority`), never by a
-  list of legacy ids.
-- Only the root writes issues and the Project, through `just tracker`. A lane returns the status
-  change and the AC ticks it wants.
-- A queue row names the issue as `#N`. A legacy id (`BML-0001`) resolves with `just issue <ID>`.
-- Never queue the Renovate Dependency Dashboard (#2) or a `needs-triage` issue.
+- The queue is open GitHub issues labelled `ready`. The retired board is historical only.
+- Only the root writes issues and labels, using `gh`. A lane reports its proposed
+  label changes and acceptance evidence.
+- A queue row names `#N`; a legacy id (`BML-0001`) resolves with `just issue <ID>`.
+- Never queue the Dependency Dashboard (#2) or a `blocked`, `needs-owner` or `needs-triage` issue.
 
 ## Traps
 
