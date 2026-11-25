@@ -116,18 +116,3 @@ target boundary before moving shared code.
 across the `check` and `manifest` jobs). It must pass before you commit. CI may pass checked-out dependency roots to `just policy-check` to
 verify their immutable HEADs and the core's embedded protocol revision.
 `just setup` installs `.githooks/pre-push`, which runs `just check-fast` (the Swift-free legs of `just check`) before every push; `git push --no-verify` skips it.
-
-## Cursor Cloud specific instructions
-
-Cursor runs `just cloud-bootstrap` to cache the CI toolchain and compile the dependency-only Swift
-manifest. Re-run it after a toolchain change.
-
-- Run the fast check with `bash .cursor/cloud-toolchain.sh just manifest-check policy-check </dev/null`.
-- Run the full Linux gate with `bash .cursor/cloud-toolchain.sh just check </dev/null`.
-
-Both checks run offline. `just setup` is for authorized checkouts that can resolve the private
-agent-core and protocol pins in [the dependency-pinning contract](docs/dependency-pinning.md).
-The development environment covers the current manifest and policy gate. Hosted
-`ci-success` also checks the manifest in a separate arm64 checkout. PR acceptance evidence,
-backlog freeze and workflow security checks run in `pr-metadata.yml` under their own required
-check, `pr-metadata-success`.
