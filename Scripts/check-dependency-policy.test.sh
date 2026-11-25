@@ -18,9 +18,11 @@ copy_fixture() {
 
 run_checker() {
     fixture=$1
+    shift
     (
         cd "$fixture"
-        sh Scripts/check-dependency-policy.sh
+        unset BREWMDM_AGENT_CORE_ROOT BREWMDM_PROTOCOL_ROOT
+        sh Scripts/check-dependency-policy.sh "$@"
     )
 }
 
@@ -57,5 +59,71 @@ fixture=$(copy_fixture changed-equality-document)
 perl -0pi -e 's/2e26a989f186d9864895265ca7e572db3bc571f5/cccccccccccccccccccccccccccccccccccccccc/g' \
     "$fixture/docs/dependency-pinning.md"
 expect_failure changed-equality-document "$fixture"
+
+# Make real local Git roots and substitute only the fixture's frozen commit IDs.
+# CI need not fetch private dependency source to exercise the roots-mode logic.
+core_root="$temporary_root/core"
+protocol_root="$temporary_root/protocol"
+for root in "$core_root" "$protocol_root"; do
+    git init -q --template= "$root"
+    git -C "$root" -c user.name=Fixture -c user.email=fixture@example.invalid \
+        -c commit.gpgsign=false commit -q --allow-empty -m baseline
+done
+commit_manifest() {
+    git -C "$core_root" add Package.swift
+    git -C "$core_root" -c user.name=Fixture -c user.email=fixture@example.invalid \
+        -c commit.gpgsign=false commit -q -m 'Embed protocol revision'
+}
+
+protocol_sha=$(git -C "$protocol_root" rev-parse HEAD)
+printf 'let protocolRevision = "%s"\n' "$protocol_sha" > "$core_root/Package.swift"
+commit_manifest
+core_sha=$(git -C "$core_root" rev-parse HEAD)
+git -C "$core_root" -c tag.gpgsign=false tag v0.1.15
+
+roots_fixture() {
+    fixture=$(copy_fixture "$1")
+    perl -pi -e "s/2e26a989f186d9864895265ca7e572db3bc571f5/$protocol_sha/g; s/926d80294ad6003e937a5e6ec955212ad85cced5/$2/g" \
+        "$fixture/Package.swift" "$fixture/Package.resolved" "$fixture/docs/dependency-pinning.md" \
+        "$fixture/Scripts/check-dependency-policy.sh"
+    printf '%s\n' "$fixture"
+}
+
+expect_roots_failure() {
+    fixture=$1
+    reason=$2
+    output="$temporary_root/roots.output"
+    if run_checker "$fixture" "$core_root" "$protocol_root" >"$output" 2>&1; then
+        echo "roots-mode unexpectedly passed (expected: $reason)" >&2
+        exit 1
+    fi
+    if ! grep -Fx "check-dependency-policy: $reason" "$output"; then
+        cat "$output" >&2
+        exit 1
+    fi
+}
+
+fixture=$(roots_fixture matching-roots "$core_sha")
+run_checker "$fixture" "$core_root" "$protocol_root"
+
+git -C "$core_root" checkout -q --detach HEAD^
+expect_roots_failure "$fixture" 'agent-core checkout HEAD does not match Package.resolved'
+git -C "$core_root" checkout -q --detach "$core_sha"
+
+git -C "$protocol_root" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false commit -q --allow-empty -m 'Wrong protocol checkout'
+expect_roots_failure "$fixture" 'protocol checkout HEAD does not match Package.resolved'
+git -C "$protocol_root" checkout -q --detach "$protocol_sha"
+
+# Both the checkout and the immutable commit must embed the protocol pin.
+printf 'let protocolRevision = "%s"\n' "$core_sha" > "$core_root/Package.swift"
+expect_roots_failure "$fixture" 'agent-core checkout does not embed the frozen protocol revision'
+commit_manifest
+mismatch_sha=$(git -C "$core_root" rev-parse HEAD)
+git -C "$core_root" -c tag.gpgsign=false tag -f v0.1.15 >/dev/null
+fixture=$(roots_fixture mismatched-embedded-revision "$mismatch_sha")
+expect_roots_failure "$fixture" 'agent-core does not embed the frozen protocol revision'
+printf 'let protocolRevision = "%s"\n' "$protocol_sha" > "$core_root/Package.swift"
+expect_roots_failure "$fixture" 'agent-core does not embed the frozen protocol revision'
 
 echo 'dependency policy mutation tests passed'

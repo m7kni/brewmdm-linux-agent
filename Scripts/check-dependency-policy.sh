@@ -115,12 +115,16 @@ if test -n "$agent_core_root"; then
     test -d "$agent_core_root" || fail "agent-core root not found: $agent_core_root"
     test "$(git -C "$agent_core_root" rev-parse HEAD)" = "$agent_core_revision" ||
         fail 'agent-core checkout HEAD does not match Package.resolved'
-    test "$(git -C "$agent_core_root" rev-parse "$agent_core_coordinate^{commit}")" = "$agent_core_revision" ||
+    test "$(git --no-replace-objects -C "$agent_core_root" rev-parse "$agent_core_coordinate^{commit}")" = "$agent_core_revision" ||
         fail 'agent-core release coordinate does not resolve to Package.resolved'
     core_manifest="$agent_core_root/Package.swift"
     test -f "$core_manifest" || fail "agent-core manifest not found: $core_manifest"
-    count=$(grep -Fxc "let protocolRevision = \"$protocol_revision\"" "$core_manifest" || true)
+    committed_manifest=$(git --no-replace-objects -C "$agent_core_root" show "$agent_core_revision:Package.swift") ||
+        fail 'agent-core manifest not found in the immutable commit'
+    count=$(printf '%s\n' "$committed_manifest" | grep -Fxc "let protocolRevision = \"$protocol_revision\"" || true)
     test "$count" -eq 1 || fail 'agent-core does not embed the frozen protocol revision'
+    count=$(grep -Fxc "let protocolRevision = \"$protocol_revision\"" "$core_manifest" || true)
+    test "$count" -eq 1 || fail 'agent-core checkout does not embed the frozen protocol revision'
 fi
 
 if test -n "$protocol_root"; then
