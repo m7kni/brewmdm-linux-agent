@@ -10,10 +10,6 @@ setup:
     @if git rev-parse --git-dir >/dev/null 2>&1; then git config core.hooksPath .githooks; fi
     @swift package resolve
 
-# Prepare the pinned tools and Swift manifest cache for Cursor Cloud.
-cloud-bootstrap:
-    @bash .cursor/cloud-toolchain.sh bootstrap
-
 # Format the justfile in place; Swift formatting joins when this repo has sources.
 [group('check')]
 fmt:
