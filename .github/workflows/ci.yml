@@ -63,15 +63,85 @@ jobs:
           SWIFT_MANIFEST_IMAGE: public.ecr.aws/docker/library/swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
         run: just _ci-manifest
 
+  # The Linux venues: the product builds natively on both Linux architectures from the immutable
+  # agent-core and protocol commits Package.resolved pins. The fleet's runners share the host's Docker
+  # daemon, so this is not a `container:` job: the workspace streams into the pinned Swift image over
+  # stdin (see _ci-swift). The image digest is the multi-architecture index, so each runner pulls its
+  # own native image; the job asserts the machine on the runner and the gate prints it in the image.
+  # The deploy keys are read-only and live only in the two checkout steps (no persisted credential).
+  linux-swift:
+    name: Linux Swift build (${{ matrix.arch }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ci-fleet-x64
+            machine: x86_64
+          - arch: arm64
+            runner: ci-fleet-arm64
+            machine: aarch64
+    env:
+      SWIFT_IMAGE: public.ecr.aws/docker/library/swift:6.4@sha256:e0f67c4120502628d4ced5058df25d334332e21501ae1a0797fd0c0a96486e79
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          persist-credentials: false
+
+      - name: Assert native architecture and runner-baked tooling
+        env:
+          EXPECTED_MACHINE: ${{ matrix.machine }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          test "$(just --version)" = "just 1.58.0"
+          command -v python3 >/dev/null
+          docker version --format '{{.Server.Arch}}'
+
+      - name: Read the pinned dependency commits
+        id: pins
+        run: just _ci-pins >> "$GITHUB_OUTPUT"
+
+      - name: Check out immutable private protocol dependency
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          repository: m7kni/brewmdm-protocol
+          ref: ${{ steps.pins.outputs.protocol }}
+          fetch-depth: 0
+          path: .private-dependencies/protocol
+          ssh-key: ${{ secrets.BREWMDM_PROTOCOL_DEPLOY_KEY }}
+          ssh-strict: true
+          persist-credentials: false
+
+      - name: Check out immutable private agent-core dependency
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          repository: m7kni/brewmdm-agent-core
+          ref: ${{ steps.pins.outputs.core }}
+          fetch-depth: 0
+          path: .private-dependencies/brewmdm-agent-core
+          ssh-key: ${{ secrets.BREWMDM_AGENT_CORE_DEPLOY_KEY }}
+          ssh-strict: true
+          persist-credentials: false
+
+      - name: Prove the checkouts and build in the pinned Swift image
+        timeout-minutes: 20
+        run: just _ci-swift
+
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
   # (acceptance evidence, backlog freeze, zizmor) have their own workflow and their own required
   # sentinel, pr-metadata-success.
   #
-  # It reads only the results of the job it needs and runs plain shell, so it takes the ci-fleet-x64
+  # It reads only the results of the jobs it needs and runs plain shell, so it takes the ci-fleet-x64
   # runners (x86_64; see m7kni/ci-fleet). native-checks runs on the fleet's arm64 pool (ci-fleet-arm64):
   # its manifest step runs a Swift image that is published for arm64 only.
   ci-success:
-    needs: [native-checks]
+    needs: [native-checks, linux-swift]
     if: always()
     runs-on: ci-fleet-x64-small
     timeout-minutes: 5
@@ -81,8 +151,10 @@ jobs:
           CHECK: ${{ needs.native-checks.outputs.policy }}
           MANIFEST: ${{ needs.native-checks.outputs.manifest }}
           NATIVE_CHECKS: ${{ needs.native-checks.result }}
+          LINUX_SWIFT: ${{ needs.linux-swift.result }}
         run: |
           if [ "$CHECK" != "success" ]; then echo "dependency policy did not succeed: $CHECK"; exit 1; fi
           if [ "$MANIFEST" != "success" ]; then echo "manifest did not succeed: $MANIFEST"; exit 1; fi
           if [ "$NATIVE_CHECKS" != "success" ]; then echo "native checks did not succeed: $NATIVE_CHECKS"; exit 1; fi
+          if [ "$LINUX_SWIFT" != "success" ]; then echo "Linux Swift builds did not succeed: $LINUX_SWIFT"; exit 1; fi
           echo "CI passed."

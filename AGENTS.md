@@ -113,6 +113,11 @@ target boundary before moving shared code.
 ## Task interface
 
 `just check` is the full gate, deterministic and network-free, and exactly what CI enforces (split
-across the `check` and `manifest` jobs). It must pass before you commit. CI may pass checked-out dependency roots to `just policy-check` to
-verify their immutable HEADs and the core's embedded protocol revision.
+across the `check` and `manifest` jobs). It must pass before you commit. CI's `linux-swift` job
+checks out the agent-core and protocol commits `Package.resolved` pins, with read-only deploy keys
+(`BREWMDM_AGENT_CORE_DEPLOY_KEY`, `BREWMDM_PROTOCOL_DEPLOY_KEY`) used only in those checkout steps,
+runs `just policy-check` against them, then builds in the pinned Swift image natively on amd64
+(`ci-fleet-x64`) and arm64 (`ci-fleet-arm64`). `just swift-check <core root> <protocol root>` runs
+the same build on a Linux host; it needs the two private checkouts and fetches the public Swift
+packages, so it is not part of `just check`.
 `just setup` installs `.githooks/pre-push`, which runs `just check-fast` (the Swift-free legs of `just check`) before every push; `git push --no-verify` skips it.
