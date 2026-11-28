@@ -1,8 +1,8 @@
 # BrewMDM Linux agent
 
-The pre-v1 Linux endpoint product for the v2 programme. There is deliberately no runtime
-implementation yet; package and release work waits until the observe and enforce tasks in this repository's issues
-have set the Linux source boundary.
+The pre-v1 Linux endpoint product. There is no runtime implementation yet. The work is tracked in this
+repository's issues: observe (#5), native packages and the system service (#59), enrol and report (#61) and
+enforce (#6), under the control plane's Linux programme (brewmdm-control-plane#235).
 
 <!-- BEGIN vended: rknightion/.github -->
 ## Contributor rules (vended)
