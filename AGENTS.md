@@ -106,9 +106,11 @@ owned here.
 
 ## Linux boundary
 
-Only Linux-compatible sources. No platform-specific privilege, signing, packaging or service-manager
-behaviour. Schemas and generated bindings stay in protocol. Name and compile the complete Linux
-target boundary before moving shared code.
+This repository owns the Linux executable, its native packages, system service and
+platform-specific integration. Keep reusable parsing and platform-neutral logic in agent core.
+Schemas and generated bindings belong in protocol. Follow the approved Linux identity contract
+([protocol #61](https://github.com/m7kni/brewmdm-protocol/issues/61)) and the pin order in
+`docs/dependency-pinning.md`.
 
 ## Task interface
 
