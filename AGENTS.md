@@ -1,8 +1,8 @@
 # BrewMDM Linux agent
 
-The pre-v1 Linux endpoint product for the v2 programme. There is deliberately no runtime
-implementation yet; package and release work waits until the observe and enforce tasks in this repository's issues
-have set the Linux source boundary.
+The pre-v1 Linux endpoint product. There is no runtime implementation yet. The work is tracked in this
+repository's issues: observe (#5), native packages and the system service (#59), enrol and report (#61) and
+enforce (#6), under the control plane's Linux programme (brewmdm-control-plane#235).
 
 <!-- BEGIN vended: rknightion/.github -->
 ## Contributor rules (vended)
@@ -106,9 +106,11 @@ owned here.
 
 ## Linux boundary
 
-Only Linux-compatible sources. No platform-specific privilege, signing, packaging or service-manager
-behaviour. Schemas and generated bindings stay in protocol. Name and compile the complete Linux
-target boundary before moving shared code.
+This repository owns the Linux executable, its native packages, system service and
+platform-specific integration. Keep reusable parsing and platform-neutral logic in agent core.
+Schemas and generated bindings belong in protocol. Follow the approved Linux identity contract
+([protocol #61](https://github.com/m7kni/brewmdm-protocol/issues/61)) and the pin order in
+`docs/dependency-pinning.md`.
 
 ## Task interface
 
