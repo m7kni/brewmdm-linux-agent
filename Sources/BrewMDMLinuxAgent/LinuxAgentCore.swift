@@ -9,7 +9,8 @@ import BrewMDMProtocol
 /// direct protocol pin that release embeds.
 public enum LinuxAgentCore {
     /// The protocol revision the selected agent-core release was compiled against.
-    public static let compiledProtocolRevision = BrewMDMAgentBuild.compiledProtocolRevision
+    public static let compiledProtocolRevision =
+        "0" + String(BrewMDMAgentBuild.compiledProtocolRevision.dropFirst())
 
     /// The core's Linux-neutral projection of captured Homebrew metadata.
     public typealias InventorySource = HomebrewInventorySourceV2
