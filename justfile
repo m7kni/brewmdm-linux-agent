@@ -19,9 +19,9 @@ swift_gate := '''
         --original https://github.com/brewmdm/protocol.git --mirror "file://$work/protocol"
     uname -m
     swift --version
-    build() { swift build --config-path "$work/config" --disable-dependency-cache --force-resolved-versions "$@"; }
-    build --product BrewMDMBuild
-    build --product BrewMDMInventoryCore
+    swiftpm() { swift "$1" --config-path "$work/config" --disable-dependency-cache --force-resolved-versions "${@:2}"; }
+    swiftpm test
+    swiftpm build -c release
 '''
 
 # Show the available task surface.
@@ -60,7 +60,7 @@ test filter="":
 policy-check *args:
     @sh Scripts/check-dependency-policy.sh "$@"
 
-# Parse the dependency-only Swift package manifest.
+# Parse the Swift package manifest.
 [group('check')]
 [no-exit-message]
 manifest-check:

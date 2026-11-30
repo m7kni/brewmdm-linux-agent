@@ -1,9 +1,8 @@
 # BrewMDM Linux agent
 
 The Linux agent is at the bootstrap stage. The [Swift package manifest](Package.swift)
-locks the dependency graph but defines no product target. There is no `brewmdm`
-executable, installer, or service to run. The current CI checks dependency policy and
-parses the manifest; it does not build or run a Linux agent.
+defines a build-only library over the locked dependency graph. There is no `brewmdm`
+executable, installer, or service to run.
 
 ## What observation means
 
@@ -23,13 +22,10 @@ app, GUI, or self-update channel.
 
 ## What still needs to land
 
-- **Build proof:** the proposed [native Linux CI](https://github.com/m7kni/brewmdm-linux-agent/pull/53)
-  targets x86_64 (amd64) and arm64, and the proposed
-  [first product library](https://github.com/m7kni/brewmdm-linux-agent/pull/54) gives it
-  a target to build. Neither is in the bootstrap checkout. A library build is not proof
-  that the CLI runs or that a distribution is supported. See the
-  [dependency pinning contract](docs/dependency-pinning.md) for what the current
-  checks prove and how protocol and core move together.
+- **CLI proof:** the native Linux CI gate builds the library and checks the pins on
+  x86_64 (amd64) and arm64. A library build is not proof that the CLI runs or that a
+  distribution is supported. See the [dependency pinning contract](docs/dependency-pinning.md)
+  for what the checks prove and how protocol and core move together.
 - **Install and report:** [native packages and a systemd unit](https://github.com/m7kni/brewmdm-linux-agent/issues/59)
   are separate from [enrolment and authenticated reporting](https://github.com/m7kni/brewmdm-linux-agent/issues/61).
   Reporting still needs Linux identity and platform-keyed facts in the pinned protocol
