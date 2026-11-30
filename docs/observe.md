@@ -9,8 +9,10 @@ The command reads only the default Linux Homebrew installation. It does not sear
 Homebrew or take an executable, prefix, package name or extra command from the caller. The host
 must already have a working Homebrew runtime and readable local formula metadata. If Homebrew
 cannot report a concrete version to the service account, the observer reports it as unavailable.
-The observer does not prepare or repair that installation or change Git's trust settings. See the [Linux reader](../Sources/BrewMDMLinuxAgent) for
-the probes and the typed collection interface used by other Linux product code.
+The observer does not change Git's trust settings. Homebrew can try to bootstrap missing runtime
+components on its own; run against a prepared installation and keep the service sandbox in place
+so the probe cannot install anything. See the [Linux reader](../Sources/BrewMDMLinuxAgent) for the
+probes and the typed collection interface used by other Linux product code.
 
 ## Service contract for native packaging
 
@@ -29,5 +31,6 @@ directory or restart loop. Set an explicit start timeout (for example, `TimeoutS
 keep the default control-group kill mode so that a stuck Homebrew child stops with the job.
 
 Inventory is local output, not a log message. Prefer `StandardOutput=null` for a health-only unit;
-run the CLI directly as an unprivileged account to read the snapshot. Keep the service diagnostics
-on stderr. Enrolment, periodic reporting, and the native package and unit files are separate work.
+run the CLI with the same unprivileged, read-only and offline constraints to read the snapshot.
+Keep the service diagnostics on stderr. Enrolment, periodic reporting, and the native package and
+unit files are separate work.
