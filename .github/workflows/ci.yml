@@ -64,8 +64,8 @@ jobs:
         run: just _ci-manifest
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
-  # (acceptance evidence, backlog freeze, zizmor) have their own workflow and their own required
-  # sentinel, pr-metadata-success.
+  # (acceptance evidence, backlog freeze, and the shared pr-metadata job: privacy sweep, actionlint,
+  # zizmor) have their own workflow and their own required sentinel, pr-metadata-success.
   #
   # It reads only the results of the job it needs and runs plain shell, so it takes the ci-fleet-x64
   # runners (x86_64; see m7kni/ci-fleet). native-checks runs on the fleet's arm64 pool (ci-fleet-arm64):
