@@ -42,12 +42,14 @@ product release is repinned.
 ## Verification boundary
 
 The ordinary policy gate proves that the product manifest, lockfile and written
-coordinates agree. CI exercises roots mode with synthetic Git checkouts. It
-checks that mismatches are rejected without fetching private dependency source
-or using CI credentials.
+coordinates agree. Its mutation tests exercise roots mode with synthetic Git
+checkouts, offline and without credentials.
 
-Only a maintainer supplying both real checkouts to `just policy-check` proves
-equality against the actual source pins. Roots mode checks both checkout HEADs,
-the core release coordinate and the embedded revision in the immutable core
-manifest and checked-out copy. A synthetic positive case is evidence that the
-checker works, not that CI inspected the pinned private sources.
+CI's `linux-swift` job checks out the real agent-core and protocol commits from
+`Package.resolved`. Read-only deploy keys are supplied only to the two checkout
+steps. Roots mode checks both checkout HEADs, the core release coordinate and
+the embedded revision in the immutable core manifest and checked-out copy. The
+job then builds on native amd64 and arm64 using the committed lock rather than
+resolving new versions. A maintainer can run the same proof on a Linux host with
+`just swift-check <core root> <protocol root>` and both real checkouts. This
+build fetches public packages and is not part of the offline `just check`.

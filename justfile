@@ -1,6 +1,29 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set positional-arguments
 
+# The Linux Swift gate's steps, shared by `swift-check` and the CI image run. Arguments: the agent-core
+# root, then the protocol root. SwiftPM names a mirrored package after the last component of the
+# mirror URL, so the mirrors are symlinks carrying the canonical identities in Package.resolved.
+# --force-resolved-versions builds exactly the committed lock and fails rather than re-resolve.
+swift_gate := '''
+    set -euo pipefail
+    core=$(cd "$1" && pwd -P)
+    protocol=$(cd "$2" && pwd -P)
+    work=$(mktemp -d "${TMPDIR:-/tmp}/brewmdm-linux-swift.XXXXXX")
+    trap 'rm -rf "$work"' EXIT
+    ln -s "$core" "$work/brewmdm-agent-core"
+    ln -s "$protocol" "$work/protocol"
+    swift package --config-path "$work/config" config set-mirror \
+        --original https://github.com/m7kni/brewmdm-agent-core.git --mirror "file://$work/brewmdm-agent-core"
+    swift package --config-path "$work/config" config set-mirror \
+        --original https://github.com/brewmdm/protocol.git --mirror "file://$work/protocol"
+    uname -m
+    swift --version
+    build() { swift build --config-path "$work/config" --disable-dependency-cache --force-resolved-versions "$@"; }
+    build --product BrewMDMBuild
+    build --product BrewMDMInventoryCore
+'''
+
 # Show the available task surface.
 default:
     @just --list
@@ -43,6 +66,13 @@ policy-check *args:
 manifest-check:
     @swift package dump-package >/dev/null
 
+# Build against agent-core and protocol checkouts at the pinned commits (Linux; fetches public packages).
+[group('check')]
+[no-exit-message]
+swift-check core protocol:
+    @just policy-check {{ quote(core) }} {{ quote(protocol) }}
+    @bash -c {{ quote(swift_gate) }} swift-gate {{ quote(core) }} {{ quote(protocol) }}
+
 # Fail on diff conflict markers or trailing whitespace in tracked files.
 [group('check')]
 [no-exit-message]
@@ -74,6 +104,28 @@ _ci-host: fmt-check lint test policy-check hygiene-check
 [private]
 _ci-manifest:
     @tar --exclude=./.build --exclude=./target -cf - . | docker run --rm -i "$SWIFT_MANIFEST_IMAGE" sh -c 'mkdir -p /workspace && tar -xf - -C /workspace && cd /workspace && swift package dump-package >/dev/null'
+
+# Print the agent-core and protocol commits Package.resolved pins, as GitHub step outputs.
+[private]
+_ci-pins:
+    #!/usr/bin/env -S python3 -I
+    import json
+    import re
+
+    with open("Package.resolved", encoding="utf-8") as handle:
+        pins = json.load(handle)["pins"]
+    for key, identity in (("core", "brewmdm-agent-core"), ("protocol", "protocol")):
+        revisions = [pin["state"]["revision"] for pin in pins if pin.get("identity") == identity]
+        if len(revisions) != 1 or not re.fullmatch(r"[0-9a-f]{40}", revisions[0]):
+            raise SystemExit(f"Package.resolved must pin {identity} to exactly one full commit")
+        print(f"{key}={revisions[0]}")
+
+# Prove the CI dependency checkouts with policy-check, then run the Linux Swift gate in the pinned
+# Swift image on this runner's native architecture. The tree goes in over stdin, as in _ci-manifest.
+[private]
+_ci-swift:
+    @just policy-check .private-dependencies/brewmdm-agent-core .private-dependencies/protocol
+    @tar --exclude=./.build -cf - . | docker run --rm -i "$SWIFT_IMAGE" bash -c 'mkdir -p /src && tar -xf - -C /src && cd /src && exec bash -c "$1" swift-gate /src/.private-dependencies/brewmdm-agent-core /src/.private-dependencies/protocol' swift-image {{ quote(swift_gate) }}
 
 # Run the tracker tool as the m7kni-tracker App (issues) and the owner (Project).
 [group('tracker')]
