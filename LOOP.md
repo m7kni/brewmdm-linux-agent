@@ -7,8 +7,8 @@ grafana-stack: none
 tracker: github
 landing: pr
 
-A pre-v1 bootstrap repository with no product sources: a dependency-only Swift package manifest and the
-policy checks that pin it. Protocol and agent-core changes are not owned here, and nothing is ever
+A pre-v1 bootstrap repository: a Swift package with one build-only target, `BrewMDMLinuxAgent`, over the
+pinned agent-core and protocol, and the policy checks that pin them. Protocol and agent-core changes are not owned here, and nothing is ever
 repinned out of order (read `docs/dependency-pinning.md` first). The gate needs a Swift toolchain, so run
 `just check` with stdin from `/dev/null` on a Mac or an orca host with swiftly.
 
