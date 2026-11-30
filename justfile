@@ -50,6 +50,12 @@ hygiene-check:
     @git diff --check
     @! git grep -nI -E '[[:blank:]]+$'
 
+# Sweep the lines this branch adds for identifiers that must not be published.
+[group('check')]
+[no-exit-message]
+privacy:
+    @python3 .github/privacy/sweep
+
 # Run the complete local gate.
 [group('check')]
 check: fmt-check lint test policy-check manifest-check hygiene-check
