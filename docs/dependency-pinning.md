@@ -12,9 +12,9 @@ The lockstep is three deep:
 brewmdm-protocol -> brewmdm-agent-core -> both agent products
 ```
 
-The selected immutable agent-core release coordinate is `v0.1.15`. It resolves
-to commit `926d80294ad6003e937a5e6ec955212ad85cced5`. That core release embeds
-protocol revision `2e26a989f186d9864895265ca7e572db3bc571f5`, which is also the
+The selected immutable agent-core release coordinate is `v0.1.16`. It resolves
+to commit `a4abe5bcc7ecac142b5b9ff21262becd675cbe77`. That core release embeds
+protocol revision `5d115c5d38a3296ca2517bf48610fb8021d3cded`, which is also the
 Linux product's direct protocol pin. The equality is intentional and is
 checked against the immutable sources in policy roots mode.
 
@@ -42,12 +42,22 @@ product release is repinned.
 ## Verification boundary
 
 The ordinary policy gate proves that the product manifest, lockfile and written
-coordinates agree. CI exercises roots mode with synthetic Git checkouts. It
-checks that mismatches are rejected without fetching private dependency source
-or using CI credentials.
+coordinates agree. Its mutation tests exercise roots mode with synthetic Git
+checkouts, offline and without credentials.
 
-Only a maintainer supplying both real checkouts to `just policy-check` proves
-equality against the actual source pins. Roots mode checks both checkout HEADs,
-the core release coordinate and the embedded revision in the immutable core
-manifest and checked-out copy. A synthetic positive case is evidence that the
-checker works, not that CI inspected the pinned private sources.
+CI's `linux-swift` job checks out the real agent-core and protocol commits
+that `Package.resolved` pins, using read-only deploy keys that exist only in
+those two checkout steps, and runs `just policy-check` against them. Roots mode
+checks both checkout HEADs, the core release coordinate and the embedded
+revision in the immutable core manifest and checked-out copy. The job then
+builds from those checkouts in the pinned Swift image on native amd64 and arm64
+runners, using exactly the committed lock (`--force-resolved-versions`). A
+maintainer runs the same proof with `just swift-check <core root> <protocol
+root>`.
+
+Two further checks run in that build. SwiftPM refuses a graph in which the
+direct protocol pin and the core's protocol pin are different revisions. The
+product's `PinEqualityTests` then require the manifest's direct pin and the
+lock's protocol pin to equal `BrewMDMAgentBuild.compiledProtocolRevision`, the
+revision the linked core release was compiled against, which catches a core
+whose compiled revision drifted from its own manifest.
