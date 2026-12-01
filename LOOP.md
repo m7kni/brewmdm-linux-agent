@@ -9,8 +9,8 @@ landing: pr
 
 A pre-v1 bootstrap repository: a Swift package with one build-only target, `BrewMDMLinuxAgent`, over the
 pinned agent-core and protocol, and the policy checks that pin them. Protocol and agent-core changes are not owned here, and nothing is ever
-repinned out of order (read `docs/dependency-pinning.md` first). The gate needs a Swift toolchain, so run
-`just check` with stdin from `/dev/null` on a Mac or an orca host with swiftly.
+repinned out of order (read `docs/dependency-pinning.md` first). The gate is hosted CI's `ci-success`, which
+has the Swift toolchain; nobody runs it on the host.
 
 Maintainers: the tracker working model is `~/repos/agent-docs/docs/github-tracker.md`.
 
