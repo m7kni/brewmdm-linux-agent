@@ -24,7 +24,7 @@ package enum LinuxInventorySnapshot {
             catalogueMetadata: []
         )
         let snapshot = HomebrewInventorySnapshotV2(
-            collectedAt: collectedAt,
+            collectedAt: "2026-01-01T00:01:00.000Z",
             agentVersion: agentVersion,
             endpointUpdateVariant: BrewMDMAgentBuild.variant.endpointUpdateVariant,
             sourceVersions: try HomebrewInventorySourceV2.parseVersions(versionOutput),
