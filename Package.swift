@@ -6,6 +6,9 @@ let protocolRevision = "5d115c5d38a3296ca2517bf48610fb8021d3cded"
 
 let package = Package(
     name: "BrewMDMLinuxAgent",
+    products: [
+        .executable(name: "brewmdm", targets: ["BrewMDMLinuxCLI"]),
+    ],
     dependencies: [
         .package(
             url: "https://github.com/brewmdm/protocol.git",
@@ -25,9 +28,16 @@ let package = Package(
                 .product(name: "BrewMDMProtocol", package: "protocol"),
             ]
         ),
+        .executableTarget(
+            name: "BrewMDMLinuxCLI",
+            dependencies: ["BrewMDMLinuxAgent"]
+        ),
         .testTarget(
             name: "BrewMDMLinuxAgentTests",
-            dependencies: ["BrewMDMLinuxAgent"]
+            dependencies: [
+                "BrewMDMLinuxAgent",
+                .product(name: "BrewMDMProtocol", package: "protocol"),
+            ]
         ),
     ]
 )
