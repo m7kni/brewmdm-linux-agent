@@ -78,7 +78,7 @@ jobs:
       matrix:
         include:
           - arch: amd64
-            runner: ci-fleet-x64
+            runner: ci-fleet-x64-medium
             machine: x86_64
           - arch: arm64
             runner: ci-fleet-arm64
