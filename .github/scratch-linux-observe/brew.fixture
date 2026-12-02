@@ -1,0 +1,13 @@
+#!/bin/sh
+set -eu
+
+# Synthetic responses only. Accept the three probes as exact argument vectors.
+if [ "$#" -eq 1 ] && [ "$1" = '--version' ]; then
+    printf '%s\n' 'Homebrew 4.6.0'
+elif [ "$#" -eq 3 ] && [ "$1" = info ] && [ "$2" = '--json=v2' ] && [ "$3" = '--installed' ]; then
+    printf '%s\n' '{"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"2.2.1","installed_on_request":true}],"linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":false,"license":"GPL-2.0-only"}],"casks":[]}'
+elif [ "$#" -eq 3 ] && [ "$1" = list ] && [ "$2" = '--formula' ] && [ "$3" = '-1' ]; then
+    printf '%s\n' 'tree'
+else
+    exit 64
+fi

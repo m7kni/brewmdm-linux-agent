@@ -1,0 +1,83 @@
+name: Scratch Linux observe projection (never merge)
+
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize]
+
+permissions:
+  contents: read
+
+jobs:
+  projection:
+    name: Exact Linux observe projection (${{ matrix.arch }})
+    if: github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.head.ref == 'scratch/d76-linux-observe'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+            runner: ci-fleet-x64
+            machine: x86_64
+          - arch: arm64
+            runner: ci-fleet-arm64
+            machine: aarch64
+    env:
+      SOURCE: 140793f9f59e4aff630466546b119ec02192344b
+      CORE: a4abe5bcc7ecac142b5b9ff21262becd675cbe77
+      PROTOCOL: 5d115c5d38a3296ca2517bf48610fb8021d3cded
+      SWIFT_IMAGE: public.ecr.aws/docker/library/swift:6.4@sha256:e0f67c4120502628d4ced5058df25d334332e21501ae1a0797fd0c0a96486e79
+      EXPECTED_MACHINE: ${{ matrix.machine }}
+    steps:
+      - name: Check out scratch caller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check out exact product source, separately from caller
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ env.SOURCE }}
+          path: exact-product
+          persist-credentials: false
+
+      - name: Assert native runner and exact dependency coordinates
+        id: pins
+        working-directory: exact-product
+        run: |
+          test "$(uname -m)" = "$EXPECTED_MACHINE"
+          test "$(just --version)" = 'just 1.58.0'
+          test "$(git rev-parse HEAD)" = "$SOURCE"
+          pins=$(just _ci-pins)
+          test "$pins" = "$(printf 'core=%s\nprotocol=%s' "$CORE" "$PROTOCOL")"
+          printf '%s\n' "$pins" >> "$GITHUB_OUTPUT"
+
+      - name: Check out immutable private protocol dependency
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          repository: m7kni/brewmdm-protocol
+          ref: ${{ steps.pins.outputs.protocol }}
+          fetch-depth: 0
+          path: .private-dependencies/protocol
+          ssh-key: ${{ secrets.BREWMDM_PROTOCOL_DEPLOY_KEY }}
+          ssh-strict: true
+          persist-credentials: false
+
+      - name: Check out immutable private agent-core dependency
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        timeout-minutes: 5
+        with:
+          repository: m7kni/brewmdm-agent-core
+          ref: ${{ steps.pins.outputs.core }}
+          fetch-depth: 0
+          path: .private-dependencies/brewmdm-agent-core
+          ssh-key: ${{ secrets.BREWMDM_AGENT_CORE_DEPLOY_KEY }}
+          ssh-strict: true
+          persist-credentials: false
+
+      - name: Build exact source, then run a separate networkless fixture container
+        timeout-minutes: 23
+        run: bash .github/scratch-linux-observe/proof.sh
