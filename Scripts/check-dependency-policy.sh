@@ -23,9 +23,9 @@ if test "$#" -eq 2; then
     protocol_root=$2
 fi
 
-protocol_revision='5d115c5d38a3296ca2517bf48610fb8021d3cded'
-agent_core_coordinate='v0.1.16'
-agent_core_revision='a4abe5bcc7ecac142b5b9ff21262becd675cbe77'
+protocol_revision='2041b36670ad687aa13ce456cf66535d05a880c5'
+agent_core_coordinate='v0.1.18'
+agent_core_revision='05092f67504baa1841a2be603b541f21d9a45eea'
 protocol_url='https://github.com/brewmdm/protocol.git'
 agent_core_url='https://github.com/m7kni/brewmdm-agent-core.git'
 
@@ -102,7 +102,7 @@ fi
 
 for required_text in \
     'brewmdm-protocol -> brewmdm-agent-core -> both agent products' \
-    'v0.1.16' \
+    'v0.1.18' \
     "$agent_core_revision" \
     "$protocol_revision" \
     'direct protocol pin' \
