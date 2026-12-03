@@ -67,8 +67,8 @@ jobs:
   # agent-core and protocol commits Package.resolved pins. The fleet's runners share the host's Docker
   # daemon, so this is not a `container:` job: the workspace streams into the pinned Swift image over
   # stdin (see _ci-swift). The image digest is the multi-architecture index, so each runner pulls its
-  # own native image; the job asserts the machine on the runner and the gate prints it in the image.
-  # The deploy keys are read-only and live only in the two checkout steps (no persisted credential).
+  # own native image. The second container receives only the built binaries and synthetic proof
+  # script and runs as a non-root user with no network. Checkout keys are read-only and not persisted.
   linux-swift:
     name: Linux Swift build (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
@@ -84,7 +84,9 @@ jobs:
             runner: ci-fleet-arm64
             machine: aarch64
     env:
-      SWIFT_IMAGE: public.ecr.aws/docker/library/swift:6.4@sha256:e0f67c4120502628d4ced5058df25d334332e21501ae1a0797fd0c0a96486e79
+      # The official Jammy variant includes Python 3 via its LLDB packages.
+      SWIFT_IMAGE: public.ecr.aws/docker/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
+      EXPECTED_MACHINE: ${{ matrix.machine }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -93,13 +95,13 @@ jobs:
           persist-credentials: false
 
       - name: Assert native architecture and runner-baked tooling
-        env:
-          EXPECTED_MACHINE: ${{ matrix.machine }}
         run: |
           test "$(uname -m)" = "$EXPECTED_MACHINE"
           test "$(just --version)" = "just 1.58.0"
-          command -v python3 >/dev/null
-          docker version --format '{{.Server.Arch}}'
+          case "$EXPECTED_MACHINE:$(docker version --format '{{.Server.Arch}}')" in
+            x86_64:amd64|aarch64:arm64) ;;
+            *) echo 'Docker server does not match the native matrix leg' >&2; exit 1 ;;
+          esac
 
       - name: Read the pinned dependency commits
         id: pins
@@ -129,9 +131,13 @@ jobs:
           ssh-strict: true
           persist-credentials: false
 
-      - name: Prove the checkouts and build in the pinned Swift image
+      - name: Check the locked graph and build inside the Python-capable Swift image
         timeout-minutes: 20
-        run: just _ci-swift
+        run: just _ci-swift > "$RUNNER_TEMP/linux-observe.tar"
+
+      - name: Prove brewmdm observe as non-root with networking disabled
+        timeout-minutes: 5
+        run: just _ci-observe < "$RUNNER_TEMP/linux-observe.tar"
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
   # (acceptance evidence, backlog freeze, and the shared pr-metadata job: privacy sweep, actionlint,

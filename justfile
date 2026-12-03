@@ -20,8 +20,26 @@ swift_gate := '''
     uname -m
     swift --version
     swiftpm() { swift "$1" --config-path "$work/config" --disable-dependency-cache --force-resolved-versions "${@:2}"; }
+    if [[ ${3:-} == observe-proof ]]; then
+        cp Package.resolved "$work/Package.resolved"
+    fi
     swiftpm test
     swiftpm build -c release
+    if [[ ${3:-} == observe-proof ]]; then
+        cmp Package.resolved "$work/Package.resolved"
+        bin=$(swiftpm build -c release --show-bin-path)
+        install -D -m 0555 "$bin/brewmdm" "$work/proof/brewmdm"
+
+        # Build the verifier only after saving the release binary from the unmodified manifest.
+        install -D -m 0444 .github/linux-observe/Verify.swift Sources/ObserveProofVerifier/main.swift
+        printf '\n%s\n' \
+            'package.targets.append(.executableTarget(name: "ObserveProofVerifier", dependencies: [.product(name: "BrewMDMProtocol", package: "protocol")]))' \
+            'package.products.append(.executable(name: "ObserveProofVerifier", targets: ["ObserveProofVerifier"]))' >> Package.swift
+        swiftpm build -c release --product ObserveProofVerifier
+        cmp Package.resolved "$work/Package.resolved"
+        install -m 0555 "$bin/ObserveProofVerifier" "$work/proof/verify"
+        tar -cf - -C "$work/proof" brewmdm verify -C "$PWD/.github/linux-observe" proof.sh >&3
+    fi
 '''
 
 # Show the available task surface.
@@ -120,12 +138,16 @@ _ci-pins:
             raise SystemExit(f"Package.resolved must pin {identity} to exactly one full commit")
         print(f"{key}={revisions[0]}")
 
-# Prove the CI dependency checkouts with policy-check, then run the Linux Swift gate in the pinned
-# Swift image on this runner's native architecture. The tree goes in over stdin, as in _ci-manifest.
+# Run the unchanged dependency checker and Swift gate inside the native image. Stdout carries
+# only the small proof archive; build and policy logs go to stderr.
 [private]
 _ci-swift:
-    @just policy-check .private-dependencies/brewmdm-agent-core .private-dependencies/protocol
-    @tar --exclude=./.build -cf - . | docker run --rm -i "$SWIFT_IMAGE" bash -c 'mkdir -p /src && tar -xf - -C /src && cd /src && exec bash -c "$1" swift-gate /src/.private-dependencies/brewmdm-agent-core /src/.private-dependencies/protocol' swift-image {{ quote(swift_gate) }}
+    @tar --exclude=./.git --exclude=./.build -cf - . | docker run --rm -i --entrypoint /bin/bash "$SWIFT_IMAGE" -euo pipefail -c 'exec 3>&1 >&2; test "$(uname -m)" = "$2"; mkdir /src; tar --no-same-owner -xf - -C /src; cd /src; python3 --version; core=/src/.private-dependencies/brewmdm-agent-core; protocol=/src/.private-dependencies/protocol; sh Scripts/check-dependency-policy.sh "$core" "$protocol"; exec bash -c "$1" swift-gate "$core" "$protocol" observe-proof' swift-image {{ quote(swift_gate) }} "$EXPECTED_MACHINE"
+
+# Neither the source tree, dependency checkouts, nor runner credentials enter this container.
+[private]
+_ci-observe:
+    @docker run --rm -i --pull=never --network none --read-only --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --env HOME=/nonexistent --tmpfs /proof:rw,exec,nosuid,nodev,mode=0700,uid=65534,gid=65534 --tmpfs /home/linuxbrew:rw,exec,nosuid,nodev,mode=0700,uid=65534,gid=65534 --entrypoint /bin/bash "$SWIFT_IMAGE" -euo pipefail -c 'cd /proof; tar --no-same-owner -xf -; exec bash proof.sh "$1"' observe-image "$EXPECTED_MACHINE"
 
 # Run the tracker tool as the m7kni-tracker App (issues) and the owner (Project).
 [group('tracker')]

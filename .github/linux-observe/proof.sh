@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+trap 'echo "Observation proof failed at line $LINENO" >&2' ERR
+
+test "$(id -u)" = 65534
+test "$(uname -m)" = "$1"
+brew=/home/linuxbrew/.linuxbrew/bin/brew
+observe() { timeout -k 2s 20s ./brewmdm observe "$@" </dev/null; }
+
+echo 'Observe without Homebrew at the default prefix'
+test ! -e "$brew"
+status=0
+observe >unavailable.out 2>unavailable.err || status=$?
+test "$status" -eq 1
+test ! -s unavailable.out
+printf '%s\n' 'unavailable: Homebrew is not executable at the default Linux prefix' | cmp - unavailable.err
+
+# Falsify the stdout verifier using the real unavailable case, before asserting success.
+status=0
+./verify unavailable.out 0 0 || status=$?
+test "$status" -eq 42
+
+echo 'Install the synthetic probe fixture at the fixed prefix'
+mkdir -p "${brew%/*}"
+cat >"$brew" <<'FIXTURE'
+#!/bin/sh
+set -eu
+if [ "$#" -eq 1 ] && [ "$1" = '--version' ]; then
+    printf '%s\n' 'Homebrew 4.6.0'
+elif [ "$#" -eq 3 ] && [ "$1" = info ] && [ "$2" = '--json=v2' ] && [ "$3" = '--installed' ]; then
+    printf '%s\n' '{"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"2.2.1","installed_on_request":true}],"linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":false,"license":"GPL-2.0-only"}],"casks":[]}'
+elif [ "$#" -eq 3 ] && [ "$1" = list ] && [ "$2" = '--formula' ] && [ "$3" = '-1' ]; then
+    printf '%s\n' 'tree'
+else
+    exit 64
+fi
+FIXTURE
+chmod 0555 "$brew"
+
+echo 'Reject extra arguments with the fixture present'
+status=0
+observe install tree >usage.out 2>usage.err || status=$?
+test "$status" -eq 2
+test ! -s usage.out
+printf '%s\n' 'Usage: brewmdm observe' | cmp - usage.err
+
+echo 'Check stdout for a fresh, conformant snapshot of the fixture inventory'
+before=$(date +%s%3N)
+observe >observe.out 2>observe.err
+after=$(date +%s%3N)
+test ! -s observe.err
+./verify observe.out "$before" "$after"
+printf 'Offline observation proof passed on %s (UID %s)\n' "$(uname -m)" "$(id -u)"
