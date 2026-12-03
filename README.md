@@ -2,7 +2,8 @@
 
 The Linux agent provides `brewmdm observe`, a one-shot command that prints a local
 Homebrew inventory snapshot. The [Swift package manifest](Package.swift) builds it over
-the locked dependency graph. There is no installer or service in this repository.
+the locked dependency graph. [Native packages](docs/packages.md) install the command and
+an on-demand systemd service.
 
 ## What observation means
 
@@ -19,16 +20,14 @@ facts do not apply on Linux. Observation does not install or update packages, ap
 policy, or take commands from callers. It does not require a local socket, companion
 app, GUI, or self-update channel.
 
+Native CI proves offline observation on amd64 and arm64 with synthetic Homebrew. See the
+[dependency pinning contract](docs/dependency-pinning.md) for how protocol and core move together.
+
 ## What still needs to land
 
-- **CLI proof:** native Linux CI builds and tests on x86_64 (amd64) and arm64. The tests
-  use synthetic capture data and do not establish support for a distribution or a live
-  Homebrew installation. See the [dependency pinning contract](docs/dependency-pinning.md)
-  for how protocol and core move together.
-- **Install and report:** [native packages and a systemd unit](https://github.com/m7kni/brewmdm-linux-agent/issues/59)
-  are separate from [enrolment and authenticated reporting](https://github.com/m7kni/brewmdm-linux-agent/issues/61).
-  Reporting still needs Linux identity and platform-keyed facts in the pinned protocol
-  and control-plane support for Linux enrolment. The
+- **Enrol and report:** [authenticated reporting](https://github.com/m7kni/brewmdm-linux-agent/issues/61)
+  is separate from packaging. Reporting still needs Linux identity and platform-keyed facts
+  in the pinned protocol and control-plane support for Linux enrolment. The
   [Linux programme](https://github.com/m7kni/brewmdm-control-plane/issues/235) starts
   endpoint proof on one Ubuntu LTS host; it does not establish a distro support matrix.
 - **Enforcement:** [policy enforcement](https://github.com/m7kni/brewmdm-linux-agent/issues/6)

@@ -1,0 +1,34 @@
+#!/usr/bin/env bash
+set -euo pipefail
+archive=$1
+: "${SWIFT_IMAGE:?CI must supply the pinned build image}"
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+source=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+mkdir "$work/input"
+# The native observation gate emits this archive. Send only its release CLI
+# to packaging, not the verifier, checkout, private dependencies or credentials.
+tar -xOf "$archive" brewmdm > "$work/input/brewmdm"
+test -s "$work/input/brewmdm"
+chmod 0555 "$work/input/brewmdm"
+tar -cf - -C "$work/input" brewmdm -C "$source/ci" swift-runtime.sh \
+    | docker run --rm -i --pull=never --network none --read-only --user 65534:65534 \
+        --cap-drop ALL --security-opt no-new-privileges \
+        --tmpfs /work:rw,exec,nosuid,nodev,mode=0700,uid=65534,gid=65534 \
+        --entrypoint /bin/bash "$SWIFT_IMAGE" \
+        -euo pipefail -c 'cd /work; tar --no-same-owner -xf -; bash swift-runtime.sh' \
+    | tar --no-same-owner -xf - -C "$work"
+
+# The base images fetch only distro tooling during setup. Both lifecycle
+# scenarios then run with no network, on the same native CPU as the build.
+for format in deb rpm; do
+    docker build --iidfile "$work/$format.iid" - < "$source/ci/Dockerfile.$format"
+    image=$(<"$work/$format.iid")
+    tar -cf - -C "$work" runtime -C "$work/input" brewmdm \
+        -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm.conf deb-postinst brewmdm.spec \
+        -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture \
+        | docker run --rm -i --pull=never --network none --security-opt no-new-privileges \
+            --entrypoint /bin/bash "$image" -euo pipefail -c \
+            'mkdir /work; cd /work; tar --no-same-owner -xf -; exec bash lifecycle.sh "$@"' \
+            package-ci "$format" "$(uname -m)"
+done

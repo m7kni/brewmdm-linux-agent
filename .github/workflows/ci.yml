@@ -72,7 +72,7 @@ jobs:
   linux-swift:
     name: Linux Swift build (${{ matrix.arch }})
     runs-on: ${{ matrix.runner }}
-    timeout-minutes: 30
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
@@ -138,6 +138,11 @@ jobs:
       - name: Prove brewmdm observe as non-root with networking disabled
         timeout-minutes: 5
         run: just _ci-observe < "$RUNNER_TEMP/linux-observe.tar"
+
+      # Package the exact release CLI that passed the offline proof above.
+      - name: Build and exercise native Debian and RPM packages
+        timeout-minutes: 12
+        run: just _ci-packages "$RUNNER_TEMP/linux-observe.tar"
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
   # (acceptance evidence, backlog freeze, and the shared pr-metadata job: privacy sweep, actionlint,

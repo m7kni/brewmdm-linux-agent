@@ -1,0 +1,8 @@
+#!/bin/sh
+set -eu
+case "$*" in
+    '--version') printf '%s\n' 'Homebrew 4.6.0' ;;
+    'info --json=v2 --installed') printf '%s\n' '{"formulae":[],"casks":[]}' ;;
+    'list --formula -1') ;;
+    *) exit 2 ;;
+esac

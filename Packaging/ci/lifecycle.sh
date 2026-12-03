@@ -1,0 +1,97 @@
+#!/usr/bin/env bash
+set -euo pipefail
+cd /work
+
+format=$1
+machine=$2
+test "$(uname -m)" = "$machine"
+unit=/usr/lib/systemd/system/brewmdm.service
+sysusers=/usr/lib/sysusers.d/brewmdm.conf
+cli=/usr/bin/brewmdm
+
+# Both inputs contain the same real CLI. Only the package version changes.
+for version in 0.0.1 0.0.2; do
+    bash build.sh "$format" "$version" runtime packages
+done
+
+install_version() {
+    local version=$1 arch installed
+    case "$format" in
+        deb)
+            arch=$(dpkg --print-architecture)
+            dpkg --install "packages/brewmdm_${version}_${arch}.deb"
+            installed=$(dpkg-query -W -f='${Version}:${Architecture}' brewmdm)
+            test "$installed" = "$version:$arch"
+            ;;
+        rpm)
+            arch=$(rpm --eval '%{_arch}')
+            rpm -U "packages/brewmdm-${version}-1.${arch}.rpm"
+            installed=$(rpm -q --qf '%{VERSION}-%{RELEASE}:%{ARCH}' brewmdm)
+            test "$installed" = "$version-1:$arch"
+            ;;
+    esac
+}
+
+assert_installed() {
+    test -x "$cli"
+    cmp brewmdm /usr/lib/brewmdm/brewmdm
+    test -f "$sysusers"
+    if [[ ! -f "$unit" ]]; then
+        echo 'Package did not install brewmdm.service' >&2
+        exit 1
+    fi
+    systemd-analyze verify "$unit"
+    test "$(systemctl --root=/ is-enabled brewmdm.service)" = static
+    test "$(id -u brewmdm)" -ne 0
+}
+
+install_version 0.0.1
+assert_installed
+uid=$(id -u brewmdm)
+gid=$(id -g brewmdm)
+# This is administrator-owned, not package-owned.
+settings=/etc/systemd/system/brewmdm.service.d/90-local.conf
+install -D -m 0644 local.conf.fixture "$settings"
+
+install_version 0.0.2
+assert_installed
+test "$(id -u brewmdm)" = "$uid"
+test "$(id -g brewmdm)" = "$gid"
+cmp local.conf.fixture "$settings"
+
+# No service manager runs inside this container. Use the installed unit's command
+# and account, with the container already network-isolated by the caller.
+user=$(awk -F= '$1 == "User" {print $2}' "$unit")
+group=$(awk -F= '$1 == "Group" {print $2}' "$unit")
+read -r executable verb extra <<< "$(awk -F= '$1 == "ExecStart" {print $2}' "$unit")"
+test "$user:$group:$executable:$verb:${extra:-}" = "brewmdm:brewmdm:$cli:observe:"
+observe() {
+    setpriv --reuid "$user" --regid "$group" --clear-groups --no-new-privs \
+        timeout --kill-after=2s 30s "$executable" "$verb"
+}
+if observe >out 2>err; then
+    echo 'Missing Homebrew must not be reported as an empty inventory' >&2
+    exit 1
+fi
+test ! -s out
+grep -Fx 'unavailable: Homebrew is not executable at the default Linux prefix' err
+
+install -D -m 0555 brew.fixture /home/linuxbrew/.linuxbrew/bin/brew
+observe >out 2>err
+test ! -s err
+test "$(wc -l <out)" -eq 1
+grep -Fq '"formulae":[]' out
+grep -Fq '"contentHash":' out
+
+case "$format" in
+    deb) dpkg --remove brewmdm; dpkg --purge brewmdm ;;
+    rpm) rpm -e brewmdm ;;
+esac
+test ! -e "$cli"
+test ! -L "$cli"
+test ! -e "$unit"
+test ! -e "$sysusers"
+test ! -e /usr/lib/brewmdm
+cmp local.conf.fixture "$settings"
+test "$(id -u brewmdm)" = "$uid"
+printf '%s %s: install, upgrade, offline observation and removal passed\n' "$format" "$machine"

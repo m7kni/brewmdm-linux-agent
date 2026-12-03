@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Run inside the target distribution with its native package tools.
+set -euo pipefail
+if [[ $# != 4 || ! $2 =~ ^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+    echo 'usage: build.sh deb|rpm MAJOR.MINOR.PATCH RUNTIME_DIR OUTPUT_DIR' >&2
+    exit 2
+fi
+format=$1
+version=$2
+runtime=$(realpath "$3")
+mkdir -p "$4"
+output=$(realpath "$4")
+source=$(cd -- "$(dirname -- "$0")" && pwd -P)
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+
+case "$(uname -m)" in
+    x86_64) deb_arch=amd64; rpm_arch=x86_64 ;;
+    aarch64) deb_arch=arm64; rpm_arch=aarch64 ;;
+    *) echo 'unsupported package architecture' >&2; exit 2 ;;
+esac
+
+tree=$work/tree
+install -D -m 0755 "$runtime/brewmdm" "$tree/usr/lib/brewmdm/brewmdm"
+install -m 0644 "$runtime"/*.so* "$tree/usr/lib/brewmdm/"
+install -D -m 0755 "$source/brewmdm-launcher" "$tree/usr/bin/brewmdm"
+install -D -m 0644 "$source/brewmdm.service" "$tree/usr/lib/systemd/system/brewmdm.service"
+install -D -m 0644 "$source/brewmdm.conf" "$tree/usr/lib/sysusers.d/brewmdm.conf"
+
+case "$format" in
+    deb)
+        test "$(dpkg --print-architecture)" = "$deb_arch"
+        install -d "$tree/DEBIAN"
+        printf 'Package: brewmdm\nVersion: %s\nArchitecture: %s\n' "$version" "$deb_arch" > "$tree/DEBIAN/control"
+        cat >> "$tree/DEBIAN/control" <<'CONTROL'
+Maintainer: BrewMDM
+Section: admin
+Priority: optional
+Depends: systemd, libc6 (>= 2.35), libgcc-s1, libstdc++6, libatomic1, libcurl4t64, libxml2, ca-certificates, tzdata
+Description: BrewMDM local Homebrew observer
+ Collects a local Homebrew inventory without enrolling or uploading.
+CONTROL
+        install -m 0755 "$source/deb-postinst" "$tree/DEBIAN/postinst"
+        dpkg-deb --root-owner-group --build "$tree" "$output/brewmdm_${version}_${deb_arch}.deb"
+        ;;
+    rpm)
+        test "$(rpm --eval '%{_arch}')" = "$rpm_arch"
+        rpmbuild -bb --define "_topdir $work/rpm" \
+            --define "agent_version $version" --define "agent_payload $tree" "$source/brewmdm.spec"
+        filename=brewmdm-${version}-1.${rpm_arch}.rpm
+        install -m 0644 "$work/rpm/RPMS/$rpm_arch/$filename" "$output/$filename"
+        ;;
+    *) echo 'unsupported package format' >&2; exit 2 ;;
+esac
