@@ -1,0 +1,3 @@
+#!/bin/sh
+# Use the packaged Swift runtime without rewriting the release executable.
+LD_LIBRARY_PATH=/usr/lib/brewmdm exec /usr/lib/brewmdm/brewmdm "$@"

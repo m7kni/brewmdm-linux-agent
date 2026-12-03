@@ -1,0 +1,26 @@
+[Unit]
+Description=BrewMDM local Homebrew observation
+
+[Service]
+Type=oneshot
+User=brewmdm
+Group=brewmdm
+ExecStart=/usr/bin/brewmdm observe
+# Inventory belongs on the CLI's stdout, not in the system journal.
+StandardOutput=null
+StandardError=journal
+TimeoutStartSec=30s
+TimeoutStopSec=5s
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=tmpfs
+BindReadOnlyPaths=-/home/linuxbrew/.linuxbrew
+ProtectSystem=strict
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectControlGroups=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictSUIDSGID=yes

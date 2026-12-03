@@ -22,5 +22,5 @@ and not writable by that account. Do not run it as the Homebrew owner or as root
 timeout that stops the child as well as the observer if Homebrew gets stuck.
 
 Stdout is inventory, not a log message. Keep diagnostics on stderr. There is no listener,
-credential, writable state directory or restart loop. Packaging, enrolment and reporting are
-separate work.
+credential, writable state directory or restart loop. The [packaged service](packages.md) runs
+the same observer on request. It does not enrol or report.

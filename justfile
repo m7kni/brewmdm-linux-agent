@@ -162,3 +162,8 @@ tracker *args:
 [group('tracker')]
 issue id:
     TRACKER_REPO=m7kni/brewmdm-linux-agent tracker legacy {{ quote(id) }}
+
+# Build and exercise native packages from the CLI already built by the hosted Swift gate.
+[private]
+_ci-packages archive:
+    @bash Packaging/ci/check.sh {{ quote(archive) }}
