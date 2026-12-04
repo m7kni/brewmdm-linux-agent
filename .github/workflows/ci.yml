@@ -7,7 +7,7 @@ on:
   # No `edited`: the checks that read the live pull request run in pr-metadata.yml under their
   # own required sentinel, so a title or body edit no longer restarts this workflow.
   pull_request:
-    types: [opened, reopened, synchronize, ready_for_review]
+    types: [opened, reopened, synchronize]
   workflow_dispatch:
 
 permissions:
@@ -27,12 +27,67 @@ jobs:
     outputs:
       policy: ${{ steps.policy.outcome }}
       manifest: ${{ steps.manifest.outcome }}
+      docs-only: ${{ steps.paths.outputs.docs-only }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
         with:
           persist-credentials: false
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+
+      - name: Classify pull request paths for docs-only skipping
+        id: paths
+        if: ${{ github.event_name == 'pull_request' }}
+        timeout-minutes: 5
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          python3 -I - <<'PY'
+          import os
+          import re
+          import subprocess
+
+          COMMIT = re.compile(r"[0-9a-f]{40}")
+          REGULAR_CHANGE = re.compile(rb":(?:000000|100644) (?:000000|100644) [0-9a-f]+ [0-9a-f]+ [ADM]")
+
+          def git(*args: str) -> bytes:
+              return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL)
+
+          def docs_only(base: str, head: str) -> bool:
+              if not COMMIT.fullmatch(base) or not COMMIT.fullmatch(head):
+                  return False
+              if git("rev-parse", "--is-shallow-repository").strip() != b"false":
+                  return False
+              merge_base = git("merge-base", "--all", base, head).decode("ascii").strip()
+              if not COMMIT.fullmatch(merge_base):
+                  return False
+              changes = git(
+                  "diff", "--raw", "-z", "--no-renames", "--no-ext-diff",
+                  "--no-textconv", "--no-relative", "--ignore-submodules=none",
+                  merge_base, head, "--",
+              ).split(b"\0")
+              if len(changes) < 3 or changes.pop() or len(changes) % 2:
+                  return False
+              return all(
+                  path.startswith(b"docs/") and REGULAR_CHANGE.fullmatch(record) is not None
+                  for record, path in zip(changes[::2], changes[1::2])
+              )
+
+          try:
+              skip_swift = docs_only(os.getenv("BASE_SHA", ""), os.getenv("HEAD_SHA", ""))
+          except (OSError, subprocess.CalledProcessError, UnicodeError):
+              skip_swift = False
+
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"docs-only={'true' if skip_swift else 'false'}", file=output)
+          print(
+              "Docs-only diff: skipping Linux Swift build and packaging."
+              if skip_swift
+              else "Linux Swift build required for this pull request."
+          )
+          PY
 
       - name: Assert runner-baked Just is the job image's
         id: just
@@ -71,18 +126,14 @@ jobs:
   # script and runs as a non-root user with no network. Checkout keys are read-only and not persisted.
   linux-swift:
     name: Linux Swift build (${{ matrix.arch }})
+    needs: native-checks
+    if: ${{ !cancelled() && needs.native-checks.result == 'success' && (github.event_name != 'pull_request' || needs.native-checks.outputs.docs-only != 'true') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - arch: amd64
-            runner: ci-fleet-x64-medium
-            machine: x86_64
-          - arch: arm64
-            runner: ci-fleet-arm64
-            machine: aarch64
+        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"arch":"amd64","runner":"ci-fleet-x64-medium","machine":"x86_64"}]' || '[{"arch":"amd64","runner":"ci-fleet-x64-medium","machine":"x86_64"},{"arch":"arm64","runner":"ci-fleet-arm64","machine":"aarch64"}]') }}
     env:
       # The official Jammy variant includes Python 3 via its LLDB packages.
       SWIFT_IMAGE: public.ecr.aws/docker/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
@@ -163,10 +214,14 @@ jobs:
           CHECK: ${{ needs.native-checks.outputs.policy }}
           MANIFEST: ${{ needs.native-checks.outputs.manifest }}
           NATIVE_CHECKS: ${{ needs.native-checks.result }}
+          DOCS_ONLY: ${{ github.event_name == 'pull_request' && needs.native-checks.outputs.docs-only == 'true' }}
           LINUX_SWIFT: ${{ needs.linux-swift.result }}
         run: |
           if [ "$CHECK" != "success" ]; then echo "dependency policy did not succeed: $CHECK"; exit 1; fi
           if [ "$MANIFEST" != "success" ]; then echo "manifest did not succeed: $MANIFEST"; exit 1; fi
           if [ "$NATIVE_CHECKS" != "success" ]; then echo "native checks did not succeed: $NATIVE_CHECKS"; exit 1; fi
-          if [ "$LINUX_SWIFT" != "success" ]; then echo "Linux Swift builds did not succeed: $LINUX_SWIFT"; exit 1; fi
+          case "$LINUX_SWIFT:$DOCS_ONLY" in
+            success:*|skipped:true) ;;
+            *) echo "Linux Swift builds did not succeed: $LINUX_SWIFT (docs-only=$DOCS_ONLY)"; exit 1 ;;
+          esac
           echo "CI passed."
