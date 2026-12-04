@@ -9,8 +9,15 @@ landing: pr
 
 A pre-v1 bootstrap repository: a Swift package with one build-only target, `BrewMDMLinuxAgent`, over the
 pinned agent-core and protocol, and the policy checks that pin them. Protocol and agent-core changes are not owned here, and nothing is ever
-repinned out of order (read `docs/dependency-pinning.md` first). The gate is hosted CI's `ci-success`, which
-has the Swift toolchain; nobody runs it on the host.
+repinned out of order (read `docs/dependency-pinning.md` first). Before pushing, changed-file
+formatting and light lint only (`just --fmt --check`, `git diff --check`, `actionlint` on changed
+workflows) may run locally; no tests, no compiles, no typechecks, no full-repo lint, no Swift, Docker
+or packaging gates, and no local-load or concurrency caps (all stay in hosted CI's `ci-success`).
+
+Open ready pull requests without waiting in draft for red proofs (run any red proof in parallel),
+do not wait for `main`'s merge run between landings (check `main` and stop landing only if `main`
+goes red), and do not re-sync branches on unrelated `main` moves (re-sync only for conflicts,
+overlapping files or dependency repins).
 
 Maintainers: the tracker working model is `~/repos/agent-docs/docs/github-tracker.md`.
 
