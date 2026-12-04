@@ -2,8 +2,8 @@
 guarded-paths: .github/workflows/**, justfile, LOOP.md
 tier: guarded
 gate: just check
-ci-required: ci-success
-ci-budget: 8m
+ci-required: ci-success, pr-metadata-success
+ci-budget: 22m
 grafana-stack: none
 tracker: github
 landing: pr
