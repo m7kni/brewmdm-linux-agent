@@ -13,7 +13,7 @@ facts is edited here; changes to the rest go to that repository.
 <!-- vended:repo-facts:begin -->
 This is a pre-v1 bootstrap repository: it holds a dependency-only Swift package manifest and the policy
 checks that pin its dependencies, with no product sources yet. `just setup` resolves the Swift package
-(`swift package resolve`), so it needs a Swift 6 toolchain and network access. `just check` runs `fmt-check`,
+(`swift package resolve`), so it needs Swift 6.2 or newer and network access. `just check` runs `fmt-check`,
 `lint`, `test`, `policy-check`, `manifest-check` and `hygiene-check`; it needs Swift for `manifest-check`, and
 pull request CI runs the same checks, with the manifest parse inside a pinned Swift container. `hygiene-check`
 fails on trailing whitespace in any tracked file. The dependency policy checks `Package.swift`, `Scripts/` and
