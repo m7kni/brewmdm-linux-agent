@@ -14,11 +14,30 @@ Homebrew installation, and cannot access the network. It discards inventory rath
 than writing device data to the journal. Use the CLI as an unprivileged user if you need
 the snapshot. See [observation prerequisites](observe.md) for the Homebrew trust boundary.
 
-On a systemd host with a prepared Homebrew installation, run `systemctl daemon-reload`
-after installing or upgrading the package, then `systemctl start brewmdm.service` to
-request one observation. A successful run exits rather than staying active. The journal
-carries errors. The package does not change Homebrew ownership or permissions. Removal
-leaves the service account and any administrator-owned systemd overrides in place.
+## Operate the service
+
+After installing or upgrading the package, run `systemctl daemon-reload` as a system
+administrator so systemd reads the unit from disk. If you maintain local overrides, use
+`systemctl cat brewmdm.service` to see the packaged unit and the overrides before you start it.
+An upgrade keeps the `brewmdm` service account and local overrides. The package does not
+trigger an observation when it upgrades.
+
+Run `systemctl start brewmdm.service` to request one observation. A successful start returns
+and the unit becomes inactive. Inactive after a successful start is normal. If the start
+fails, use `systemctl status brewmdm.service` and `journalctl -u brewmdm.service` to distinguish
+unit startup errors from Homebrew errors. The packaged unit does not log the inventory.
+
+If Homebrew is unavailable, check that the default prefix has a working local runtime and
+that the `brewmdm` account can read and traverse the files it needs. A working Homebrew
+command in your own shell does not show that it will work under the service. Do not run the
+service as root or grant its account write access to Homebrew to make the check pass. The
+package does not change Homebrew ownership or permissions.
+
+Before uninstalling, let any in-flight observation finish or stop the unit with
+`systemctl stop brewmdm.service`. After uninstalling, run `systemctl daemon-reload` so the
+manager sees that the packaged unit is gone. Removal leaves the service account and
+administrator-owned systemd overrides in place. Review those overrides before reinstalling
+because they can apply to the new installation too.
 
 Before publishing packages, the release pipeline needs versioned, signed artifacts and
 update feeds, Swift runtime redistribution notices, and an explicit distro support policy.
