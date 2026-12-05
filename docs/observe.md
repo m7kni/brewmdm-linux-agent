@@ -5,6 +5,14 @@ snapshot as one JSON line. On failure, stderr says which evidence was unavailabl
 exits non-zero without reporting an empty inventory. An empty snapshot means that the probes
 succeeded and reported no installed packages. Neither result is a compliance decision.
 
+The default output remains v1 for existing consumers and the packaged service.
+Use `brewmdm observe --format=v2` to capture a snapshot in the control plane's inventory wire
+format. This also reads local outdated-package facts and checks that they match the installed
+inventory. If that evidence is unavailable, the command fails without emitting a snapshot.
+The v2 command still writes only to stdout. Redirect it to a private file if you need to keep it;
+it does not spool snapshots on disk or send them. Do not treat the snapshot as enrolment proof:
+identity and Homebrew prefix come from the device's enrolled session, not its inventory.
+
 The command reads only the default Linux Homebrew installation. It does not search `PATH` for
 Homebrew or take an executable, prefix, package name or extra command from the caller. The host
 must already have a working Homebrew runtime and readable local formula metadata. If Homebrew
