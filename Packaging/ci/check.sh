@@ -19,11 +19,13 @@ tar -cf - -C "$work/input" brewmdm -C "$source/ci" swift-runtime.sh \
         -euo pipefail -c 'cd /work; tar --no-same-owner -xf -; bash swift-runtime.sh' \
     | tar --no-same-owner -xf - -C "$work"
 
-# The base images fetch only distro tooling during setup. Both lifecycle
+# The base images fetch only distro tooling during setup. All lifecycle
 # scenarios then run with no network, on the same native CPU as the build.
-for format in deb rpm; do
-    docker build --iidfile "$work/$format.iid" - < "$source/ci/Dockerfile.$format"
-    image=$(<"$work/$format.iid")
+for venue in deb rpm deb-resolute; do
+    format=${venue%%-*}
+    printf 'Package lifecycle venue: %s\n' "$venue"
+    docker build --iidfile "$work/$venue.iid" - < "$source/ci/Dockerfile.$venue"
+    image=$(<"$work/$venue.iid")
     tar -cf - -C "$work" runtime -C "$work/input" brewmdm \
         -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm.conf deb-postinst brewmdm.spec \
         -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture \

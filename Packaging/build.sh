@@ -32,11 +32,13 @@ case "$format" in
         test "$(dpkg --print-architecture)" = "$deb_arch"
         install -d "$tree/DEBIAN"
         printf 'Package: brewmdm\nVersion: %s\nArchitecture: %s\n' "$version" "$deb_arch" > "$tree/DEBIAN/control"
+        # The observer does not use FoundationXML. Ubuntu 26.04's libxml2-16
+        # has a different SONAME from libxml2, so do not list it as an alternative.
         cat >> "$tree/DEBIAN/control" <<'CONTROL'
 Maintainer: BrewMDM
 Section: admin
 Priority: optional
-Depends: systemd, libc6 (>= 2.35), libgcc-s1, libstdc++6, libatomic1, libcurl4t64, libxml2, ca-certificates, tzdata
+Depends: systemd, libc6 (>= 2.35), libgcc-s1, libstdc++6, libatomic1, libcurl4t64, ca-certificates, tzdata
 Description: BrewMDM local Homebrew observer
  Collects a local Homebrew inventory without enrolling or uploading.
 CONTROL
