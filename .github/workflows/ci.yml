@@ -115,7 +115,7 @@ jobs:
         timeout-minutes: 5
         working-directory: ${{ runner.temp }}/manifest-checkout
         env:
-          SWIFT_MANIFEST_IMAGE: public.ecr.aws/docker/library/swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
+          SWIFT_MANIFEST_IMAGE: docker.io/library/swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
         run: just _ci-manifest
 
   # The Linux venues: the product builds natively on both Linux architectures from the immutable
@@ -136,7 +136,7 @@ jobs:
         include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"arch":"amd64","runner":"ci-fleet-x64-medium","machine":"x86_64"}]' || '[{"arch":"amd64","runner":"ci-fleet-x64-medium","machine":"x86_64"},{"arch":"arm64","runner":"ci-fleet-arm64","machine":"aarch64"}]') }}
     env:
       # The official Jammy variant includes Python 3 via its LLDB packages.
-      SWIFT_IMAGE: public.ecr.aws/docker/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
+      SWIFT_IMAGE: docker.io/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
       EXPECTED_MACHINE: ${{ matrix.machine }}
     steps:
       - name: Check out repository
