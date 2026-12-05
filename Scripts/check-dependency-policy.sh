@@ -32,7 +32,9 @@ agent_core_url='https://github.com/m7kni/brewmdm-agent-core.git'
 test -f "$manifest" || fail "manifest not found: $manifest"
 test -f "$resolved" || fail "resolved file not found: $resolved"
 test -f "$pinning_doc" || fail "pinning document not found: $pinning_doc"
-command -v python3 >/dev/null 2>&1 || fail 'python3 is required to validate Package.resolved'
+# The pinned Swift Jammy image has only its LLDB-provided system Python.
+python=${BREWMDM_POLICY_PYTHON:-python3}
+command -v "$python" >/dev/null 2>&1 || fail "Python interpreter not found: $python"
 
 count=$(grep -Fxc "let protocolRevision = \"$protocol_revision\"" "$manifest" || true)
 test "$count" -eq 1 || fail 'manifest protocolRevision is not the frozen revision'
@@ -56,7 +58,7 @@ if grep -Eq 'path:|branch:|from:|exact:|\.upToNext|\.range' "$manifest"; then
     fail 'manifest contains a path or mutable dependency selector'
 fi
 
-if ! python3 - "$resolved" "$protocol_url" "$protocol_revision" \
+if ! "$python" -I - "$resolved" "$protocol_url" "$protocol_revision" \
     "$agent_core_url" "$agent_core_coordinate" "$agent_core_revision" <<'PY'
 import json
 import sys

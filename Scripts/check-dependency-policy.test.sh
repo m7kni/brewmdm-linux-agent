@@ -6,6 +6,15 @@ checker="$repo_root/Scripts/check-dependency-policy.sh"
 temporary_root=$(mktemp -d "${TMPDIR:-/tmp}/brewmdm-linux-dependency-policy.XXXXXX")
 trap 'rm -rf "$temporary_root"' EXIT
 
+# Hosted checks supply an interpreter; prove the fixtures cannot pass on ambient Python.
+if test -n "${BREWMDM_POLICY_PYTHON:-}"; then
+    mkdir "$temporary_root/bin"
+    printf '%s\n' '#!/bin/sh' 'echo "unexpected ambient python3 in dependency policy" >&2' 'exit 1' \
+        > "$temporary_root/bin/python3"
+    chmod +x "$temporary_root/bin/python3"
+    export PATH="$temporary_root/bin:$PATH"
+fi
+
 copy_fixture() {
     fixture="$temporary_root/$1"
     mkdir -p "$fixture/docs" "$fixture/Scripts"
@@ -28,6 +37,9 @@ run_checker() {
 
 fixture=$(copy_fixture baseline)
 run_checker "$fixture" >/dev/null
+if test -n "${BREWMDM_POLICY_PYTHON:-}"; then
+    echo 'dependency policy passed with ambient python3 blocked'
+fi
 
 expect_failure() {
     name=$1
