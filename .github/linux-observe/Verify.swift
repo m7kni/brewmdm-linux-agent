@@ -8,7 +8,7 @@ func fail(_ message: String, status: Int32 = 1) -> Never {
 }
 
 let args = CommandLine.arguments
-guard args.count == 4, let before = Int64(args[2]), let after = Int64(args[3]), before <= after else {
+guard args.count == 4 || (args.count == 5 && args[4] == "v2"), let before = Int64(args[2]), let after = Int64(args[3]), before <= after else {
     fail("Invalid observation verifier invocation")
 }
 
@@ -19,9 +19,30 @@ do {
         fail("Missing or invalid observation stdout frame", status: 42)
     }
 
-    let snapshot = try HomebrewInventoryConformance.decodeSnapshot(from: frame)
-    guard snapshot.sourceVersions.homebrewVersion == "4.6.0", snapshot.content.casks.isEmpty,
-          snapshot.content.formulae.count == 1, let formula = snapshot.content.formulae.first,
+    let content: HomebrewInventoryContentV1
+    let versions: HomebrewInventorySourceVersionsV1
+    let collectedAt: String
+    if args.count == 5 {
+        let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: frame)
+        let outdated = snapshot.content.outdated
+        guard outdated.formulae.count == 1, let formula = outdated.formulae.first,
+              formula.identity.kind == .formula, formula.identity.tap == "homebrew/core",
+              formula.identity.token == "tree", formula.installedVersions == ["2.2.1"],
+              formula.currentVersion == "2.2.2", outdated.casks.isEmpty,
+              snapshot.content.catalogueMetadata.isEmpty else {
+            fail("Unexpected outdated or catalogue fixture inventory")
+        }
+        content = snapshot.content.installed
+        versions = snapshot.sourceVersions
+        collectedAt = snapshot.collectedAt
+    } else {
+        let snapshot = try HomebrewInventoryConformance.decodeSnapshot(from: frame)
+        content = snapshot.content
+        versions = snapshot.sourceVersions
+        collectedAt = snapshot.collectedAt
+    }
+    guard versions.homebrewVersion == "4.6.0", content.casks.isEmpty,
+          content.formulae.count == 1, let formula = content.formulae.first,
           formula.identity.tap == "homebrew/core", formula.identity.token == "tree",
           formula.installed == [.init(version: "2.2.1", installedOnRequest: true)] else {
         fail("Unexpected observation fixture inventory")
@@ -29,7 +50,7 @@ do {
 
     let clock = ISO8601DateFormatter()
     clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
-    guard let date = clock.date(from: snapshot.collectedAt),
+    guard let date = clock.date(from: collectedAt),
           (before...after).contains(Int64((date.timeIntervalSince1970 * 1_000).rounded())) else {
         fail("Observation collection time outside invocation window")
     }

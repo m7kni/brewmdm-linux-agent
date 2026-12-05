@@ -14,6 +14,9 @@ public enum LinuxAgentCore {
     /// The core's Linux-neutral projection of captured Homebrew metadata.
     public typealias InventorySource = HomebrewInventorySourceV2
 
+    /// The shared in-process retry buffer for a product-supplied enrolled session.
+    package typealias InventoryReporter = HomebrewInventoryReporter
+
     /// The protocol model the inventory projection returns.
     public typealias InventoryContent = HomebrewInventoryContentV1
 }

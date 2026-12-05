@@ -1,14 +1,30 @@
 #if os(Linux)
+import BrewMDMBuild
 import BrewMDMProtocol
 import Foundation
 import Glibc
 
 /// Reads the default Linux Homebrew installation without enrolling or uploading.
 public enum LinuxHomebrewObservation {
+    private static let agentVersion = "0.0.0-dev"
+
     /// Returns a verified snapshot, or throws when the local facts are unavailable.
     public static func collect() throws -> HomebrewInventorySnapshotV1 {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
         return try collect(at: Date(), run: capture)
+    }
+
+    /// Returns validated v2 wire bytes without a trailing newline. Does not send or store them.
+    public static func collectSnapshot() throws -> Data {
+        guard geteuid() != 0 else { throw Unavailable.rootAccount }
+        return try collectSnapshot(at: Date(), run: capture)
+    }
+
+    package static func collectSnapshotLine() throws -> Data {
+        var body = try collectSnapshot()
+        guard body.count < HomebrewInventoryLimits.maximumSnapshotV2EncodedBytes else { throw Unavailable.output }
+        body.append(0x0A)
+        return body
     }
 
     package static func encodeLine(_ snapshot: HomebrewInventorySnapshotV1) throws -> Data {
@@ -21,20 +37,21 @@ public enum LinuxHomebrewObservation {
     }
 
     enum Probe {
-        case version, installed, formulaNames
+        case version, installed, formulaNames, outdated
 
         var arguments: [String] {
             switch self {
             case .version: ["--version"]
             case .installed: ["info", "--json=v2", "--installed"]
             case .formulaNames: ["list", "--formula", "-1"]
+            case .outdated: ["outdated", "--json=v2"]
             }
         }
 
         var maximumBytes: Int {
             switch self {
             case .version: 64 * 1024
-            case .installed: 64 * 1024 * 1024
+            case .installed, .outdated: 64 * 1024 * 1024
             case .formulaNames: HomebrewInventoryLimits.maximumContentEncodedBytes
             }
         }
@@ -66,17 +83,10 @@ public enum LinuxHomebrewObservation {
 
         do {
             let content = try LinuxAgentCore.InventorySource.decodeAndProject(run(.installed))
-            // Homebrew can omit a rack from `info` if its metadata cannot be loaded.
-            // Check against `list`, which can enumerate racks without loading the formula.
-            guard let names = String(data: try run(.formulaNames), encoding: .utf8),
-                  names.split(separator: "\n").map(String.init).sorted() == content.formulae.map(\.identity.token).sorted()
-            else { throw Unavailable.inventory }
-
-            let clock = ISO8601DateFormatter()
-            clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+            try requireCompleteInventory(content, names: run(.formulaNames))
             let snapshot = HomebrewInventorySnapshotV1(
-                collectedAt: clock.string(from: date),
-                agentVersion: "0.0.0-dev",
+                collectedAt: collectionTime(date),
+                agentVersion: agentVersion,
                 sourceVersions: versions,
                 content: content,
                 contentHash: try HomebrewInventoryConformance.contentHash(for: content)
@@ -86,6 +96,46 @@ public enum LinuxHomebrewObservation {
         } catch {
             throw Unavailable.inventory
         }
+    }
+
+    static func collectSnapshot(at date: Date, run: (Probe) throws -> Data) throws -> Data {
+        let versionOutput = try run(.version)
+        do {
+            // Keep the version diagnostic ahead of inventory probes, as for v1.
+            _ = try LinuxAgentCore.InventorySource.parseVersions(versionOutput)
+        } catch {
+            throw Unavailable.version
+        }
+        do {
+            let body = try LinuxAgentCore.InventorySource.encodeSnapshot(
+                installedJSON: run(.installed),
+                outdatedJSON: run(.outdated),
+                versionOutput: versionOutput,
+                collectedAt: collectionTime(date),
+                agentVersion: agentVersion,
+                endpointUpdateVariant: BrewMDMAgentBuild.variant.endpointUpdateVariant
+            )
+            // The pinned encoder already verifies structure and hash. Read back its installed
+            // projection to apply the Linux rack check without projecting the raw input twice.
+            let snapshot = try JSONDecoder().decode(HomebrewInventorySnapshotV2.self, from: body)
+            try requireCompleteInventory(snapshot.content.installed, names: run(.formulaNames))
+            return body
+        } catch {
+            throw Unavailable.inventory
+        }
+    }
+
+    private static func requireCompleteInventory(_ content: HomebrewInventoryContentV1, names: Data) throws {
+        // `info` can omit a rack if metadata fails to load. `list` can enumerate racks without metadata.
+        guard let names = String(data: names, encoding: .utf8),
+              names.split(separator: "\n").map(String.init).sorted() == content.formulae.map(\.identity.token).sorted()
+        else { throw Unavailable.inventory }
+    }
+
+    private static func collectionTime(_ date: Date) -> String {
+        let clock = ISO8601DateFormatter()
+        clock.formatOptions = [.withInternetDateTime, .withFractionalSeconds]
+        return clock.string(from: date)
     }
 
     private static func capture(_ probe: Probe) throws -> Data {
