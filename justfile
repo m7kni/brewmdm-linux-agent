@@ -114,6 +114,18 @@ check-fast: fmt-check lint test policy-check hygiene-check
 
 # CI-only entry points keep each job's executable step to one Just invocation.
 [private]
+_ci-policy-python:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    export UV_PYTHON_INSTALL_DIR="$RUNNER_TEMP/policy-interpreters"
+    version=$(<.python-version)
+    uv venv --no-config --no-project --managed-python --python "$version" "$RUNNER_TEMP/policy-python"
+    python="$RUNNER_TEMP/policy-python/bin/python"
+    actual=$("$python" -I --version)
+    printf 'Policy Python: %s (%s)\n' "$python" "$actual"
+    test "$actual" = "Python $version"
+
+[private]
 _ci-host: fmt-check lint test policy-check hygiene-check
 
 # Run the pinned Swift manifest parser in Docker so the runner needs no Swift toolchain. The checkout
@@ -126,10 +138,14 @@ _ci-manifest:
 # Print the agent-core and protocol commits Package.resolved pins, as GitHub step outputs.
 [private]
 _ci-pins:
-    #!/usr/bin/env -S python3 -I
+    #!/usr/bin/env bash
+    set -euo pipefail
+    exec "$RUNNER_TEMP/policy-python/bin/python" -I - <<'PY'
     import json
     import re
+    import sys
 
+    print(f"Pin reader Python: {sys.executable} ({sys.version.split()[0]})", file=sys.stderr)
     with open("Package.resolved", encoding="utf-8") as handle:
         pins = json.load(handle)["pins"]
     for key, identity in (("core", "brewmdm-agent-core"), ("protocol", "protocol")):
@@ -137,8 +153,10 @@ _ci-pins:
         if len(revisions) != 1 or not re.fullmatch(r"[0-9a-f]{40}", revisions[0]):
             raise SystemExit(f"Package.resolved must pin {identity} to exactly one full commit")
         print(f"{key}={revisions[0]}")
+    PY
 
-# Run the unchanged dependency checker and Swift gate inside the native image. Stdout carries
+# Run the dependency checker and Swift gate inside the native image. The pinned Swift/LLDB
+# base-image Python is independent of the runner-side policy interpreter. Stdout carries
 # only the small proof archive; build and policy logs go to stderr.
 [private]
 _ci-swift:

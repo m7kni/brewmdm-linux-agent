@@ -36,6 +36,27 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
 
+      - name: Assert runner-baked Just is the job image's
+        id: just
+        run: test "$(command -v just)" = /usr/local/bin/just && just --version
+
+      # Make the manifest's clean checkout from the same Git objects before running policy.
+      - name: Prepare the independent manifest checkout
+        id: manifest-source
+        timeout-minutes: 5
+        run: |
+          manifest_checkout="$RUNNER_TEMP/manifest-checkout"
+          git clone --quiet --no-hardlinks --no-tags "$GITHUB_WORKSPACE" "$manifest_checkout"
+          git -C "$manifest_checkout" remote remove origin
+          test "$(git -C "$manifest_checkout" rev-parse HEAD)" = "$GITHUB_SHA"
+
+      - uses: rknightion/.github/.github/actions/setup-uv@19e19a3020965abc8c033b2f9a045e3f520b264c # v1.42.4
+
+      - name: Prepare the managed policy interpreter
+        id: python
+        timeout-minutes: 5
+        run: just _ci-policy-python
+
       - name: Classify pull request paths for docs-only skipping
         id: paths
         if: ${{ github.event_name == 'pull_request' }}
@@ -44,7 +65,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          python3 -I - <<'PY'
+          "$RUNNER_TEMP/policy-python/bin/python" -I - <<'PY'
           import os
           import re
           import subprocess
@@ -89,25 +110,11 @@ jobs:
           )
           PY
 
-      - name: Assert runner-baked Just is the job image's
-        id: just
-        run: test "$(command -v just)" = /usr/local/bin/just && just --version
-
-      # Make the manifest's clean checkout from the same Git objects before running policy.
-      - name: Prepare the independent manifest checkout
-        id: manifest-source
-        timeout-minutes: 5
-        run: |
-          manifest_checkout="$RUNNER_TEMP/manifest-checkout"
-          git clone --quiet --no-hardlinks --no-tags "$GITHUB_WORKSPACE" "$manifest_checkout"
-          git -C "$manifest_checkout" remote remove origin
-          test "$(git -C "$manifest_checkout" rev-parse HEAD)" = "$GITHUB_SHA"
-
       - name: Assert immutable dependency coordinates and equality
         id: policy
-        if: ${{ !cancelled() && steps.just.outcome == 'success' }}
+        if: ${{ !cancelled() && steps.just.outcome == 'success' && steps.python.outcome == 'success' }}
         timeout-minutes: 5
-        run: just _ci-host
+        run: BREWMDM_POLICY_PYTHON="$RUNNER_TEMP/policy-python/bin/python" just _ci-host
 
       - name: Parse dependency-only package manifest
         id: manifest
@@ -154,6 +161,12 @@ jobs:
             x86_64:amd64|aarch64:arm64) ;;
             *) echo 'Docker server does not match the native matrix leg' >&2; exit 1 ;;
           esac
+
+      - uses: rknightion/.github/.github/actions/setup-uv@19e19a3020965abc8c033b2f9a045e3f520b264c # v1.42.4
+
+      - name: Prepare the managed pin reader interpreter
+        timeout-minutes: 5
+        run: just _ci-policy-python
 
       - name: Read the pinned dependency commits
         id: pins
