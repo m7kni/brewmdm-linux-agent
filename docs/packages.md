@@ -3,8 +3,9 @@
 The hosted Linux gate packages the release executable from the offline observation proof
 on amd64 and arm64. It checks that installation and upgrade leave the executable unchanged
 and that the CLI can start with its private Swift libraries, without a Swift toolchain.
-Ubuntu 24.04 and Fedora 44 are test venues, not a distribution support promise. CI does not
-publish its test packages.
+Ubuntu 24.04, Ubuntu 26.04 and Fedora 44 are test venues, not a distribution support promise.
+Fedora 46 is not covered: it rejects the unsigned RPMs that the lifecycle test builds.
+CI does not publish its test packages.
 
 The package provides `brewmdm observe` and an on-demand `brewmdm.service`. Installation
 creates a dedicated system account but does not enable or start the service. A resident
