@@ -21,16 +21,36 @@ tar -cf - -C "$work/input" brewmdm -C "$source/ci" swift-runtime.sh \
 
 # The base images fetch only distro tooling during setup. All lifecycle
 # scenarios then run with no network, on the same native CPU as the build.
+machine=$(uname -m)
 for venue in deb rpm deb-resolute; do
     format=${venue%%-*}
     printf 'Package lifecycle venue: %s\n' "$venue"
     docker build --iidfile "$work/$venue.iid" - < "$source/ci/Dockerfile.$venue"
     image=$(<"$work/$venue.iid")
-    tar -cf - -C "$work" runtime -C "$work/input" brewmdm \
-        -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm.conf deb-postinst brewmdm.spec \
-        -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture \
-        | docker run --rm -i --pull=never --network none --security-opt no-new-privileges \
-            --entrypoint /bin/bash "$image" -euo pipefail -c \
-            'mkdir /work; cd /work; tar --no-same-owner -xf -; exec bash lifecycle.sh "$@"' \
-            package-ci "$format" "$(uname -m)"
+    package=
+    if [[ -n ${BREWMDM_CI_PACKAGE_OUTPUT:-} ]]; then
+        case "$venue:$machine" in
+            deb:x86_64) package=brewmdm_0.0.2_amd64.deb ;;
+            rpm:x86_64) package=brewmdm-0.0.2-1.x86_64.rpm ;;
+        esac
+    fi
+    (
+        if [[ -n "$package" ]]; then
+            mkdir -p -- "$BREWMDM_CI_PACKAGE_OUTPUT"
+            exec > "$BREWMDM_CI_PACKAGE_OUTPUT/$package"
+        fi
+        tar -cf - -C "$work" runtime -C "$work/input" brewmdm \
+            -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm.conf deb-postinst brewmdm.spec \
+            -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture \
+            | docker run --rm -i --pull=never --network none --security-opt no-new-privileges \
+                --entrypoint /bin/bash "$image" -euo pipefail -c '
+                mkdir /work; cd /work; tar --no-same-owner -xf -
+                package=$1; shift
+                if [[ -z "$package" ]]; then exec bash lifecycle.sh "$@"; fi
+                # Keep lifecycle logs separate from the package bytes on stdout.
+                bash lifecycle.sh "$@" >&2
+                test -s "packages/$package"
+                exec cat -- "packages/$package"
+                ' package-ci "$package" "$format" "$machine"
+    )
 done
