@@ -22,6 +22,24 @@ components on its own. The command is not a sandbox for Homebrew: run it against
 installation in a read-only environment with no external network access. See the
 [Linux reader](../Sources/BrewMDMLinuxAgent) for the probes and the typed collection interface.
 
+## Standard Homebrew 7 installs
+
+The observer uses Homebrew's [installed JSON inventory](https://docs.brew.sh/Querying-Brew).
+On a standard Homebrew 7 install, that query can try to populate the API cache and take a
+lock inside the prefix. If the observing account has no usable metadata, the query can fail
+even when the account can list the installed formulae and their versions. Changing the cache
+location alone does not supply the missing metadata or rule out a download lock.
+
+The version list and install receipts are not a substitute for the JSON inventory. They do
+not tell the observer whether a newer version is available. An unlinked keg does not tell it
+whether the formula is keg-only. Both facts are required by the inventory format; v2 also
+requires Homebrew's separate outdated evidence. The observer reports unavailable rather than
+turning incomplete evidence into an empty list or guessing those values.
+
+Successful offline observation of a standard Homebrew 7 install is not yet supported. It
+needs a Homebrew inventory source that provides those facts to a non-owner without fetching
+metadata or taking a write lock. Do not loosen the service restrictions to work around this.
+
 ## Execution boundary
 
 Use a dedicated unprivileged account with only the read and traversal permissions needed for the
