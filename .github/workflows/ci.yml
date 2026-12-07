@@ -207,7 +207,21 @@ jobs:
       # Package the exact release CLI that passed the offline proof above.
       - name: Build and exercise native Debian and RPM packages
         timeout-minutes: 12
+        env:
+          BREWMDM_CI_PACKAGE_OUTPUT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.arch == 'amd64' && format('{0}/linux-witness-packages', runner.temp) || '' }}
         run: just _ci-packages "$RUNNER_TEMP/linux-observe.tar"
+
+      - name: Retain amd64 packages for the systemd witness
+        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.arch == 'amd64' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
+        with:
+          name: linux-amd64-witness-packages
+          path: |
+            ${{ runner.temp }}/linux-witness-packages/brewmdm_0.0.2_amd64.deb
+            ${{ runner.temp }}/linux-witness-packages/brewmdm-0.0.2-1.x86_64.rpm
+          if-no-files-found: error
+          retention-days: 1
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
   # (acceptance evidence, backlog freeze, and the shared pr-metadata job: privacy sweep, actionlint,
