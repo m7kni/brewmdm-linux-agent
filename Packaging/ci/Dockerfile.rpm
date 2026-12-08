@@ -1,4 +1,4 @@
-FROM registry.fedoraproject.org/fedora:44@sha256:cf8ee9c9b81ace2c8f9d8d61508bbced7deba4c98d683b5635633c2f8c796bf7
+FROM registry.fedoraproject.org/fedora:44@sha256:db99246427f7ed618f836363686e0aae7397821493e6cbf35f4edf06348b2683
 # Match the RPM's libcurl requirement without replacing the base image's provider.
 RUN dnf install -y --setopt=install_weak_deps=False \
     ca-certificates libatomic 'libcurl.so.4()(64bit)' libstdc++ libxml2 rpm-build systemd tar tzdata util-linux \
