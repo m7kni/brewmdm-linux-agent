@@ -128,7 +128,7 @@ public enum LinuxHomebrewObservation {
     private static func requireCompleteInventory(_ content: HomebrewInventoryContentV1, names: Data) throws {
         // `info` can omit a rack if metadata fails to load. `list` can enumerate racks without metadata.
         guard let names = String(data: names, encoding: .utf8),
-              names.split(separator: "\n").map(String.init).sorted() == content.formulae.map(\.identity.token).sorted()
+            names.split(separator: "\n").map(String.init).sorted() == content.formulae.map(\.identity.token).sorted()
         else { throw Unavailable.inventory }
     }
 
@@ -165,7 +165,8 @@ public enum LinuxHomebrewObservation {
             try process.run()
             var output = Data()
             while let chunk = try reader.read(upToCount: min(64 * 1024, probe.maximumBytes + 1 - output.count)),
-                  !chunk.isEmpty {
+                !chunk.isEmpty
+            {
                 guard chunk.count <= probe.maximumBytes - output.count else { throw failure }
                 output.append(chunk)
             }

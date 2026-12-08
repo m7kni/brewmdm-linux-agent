@@ -1,0 +1,65 @@
+# SwiftLint configuration aligned with brewmdm-macos-agent.
+# Strict mode promotes every warning to an error; swift-format owns whitespace
+# and layout rules disabled below.
+
+strict: true
+
+excluded:
+  - .build
+  - .private-dependencies
+  - .swiftpm
+  - Packages
+  - docs
+  - backlog
+
+disabled_rules:
+  - closure_parameter_position
+  - opening_brace
+  - trailing_comma
+  - todo
+  - switch_case_alignment
+  - statement_position
+  - vertical_parameter_alignment
+  - control_statement
+  - redundant_discardable_let
+  - multiple_closures_with_trailing_closure
+
+line_length:
+  warning: 190
+  error: 350
+  ignores_comments: true
+  ignores_urls: true
+
+file_length:
+  warning: 1100
+  error: 1900
+
+type_body_length:
+  warning: 750
+  error: 1100
+
+function_body_length:
+  warning: 120
+  error: 200
+
+cyclomatic_complexity:
+  warning: 20
+  error: 30
+
+nesting:
+  type_level: 2
+  function_level: 3
+
+type_name:
+  max_length:
+    warning: 60
+    error: 80
+
+identifier_name:
+  min_length:
+    warning: 2
+  max_length:
+    warning: 60
+    error: 80
+
+reporter: xcode

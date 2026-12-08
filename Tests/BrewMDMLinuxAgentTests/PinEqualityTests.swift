@@ -40,7 +40,7 @@ struct PinEqualityTests {
 
     private static func lockedProtocolRevision() throws -> String {
         let data = try Data(contentsOf: packageRoot.appendingPathComponent("Package.resolved"))
-        let lock = try JSONDecoder().decode(Lock.self, from: data)
+        let lock = try JSONDecoder().decode(PackageLock.self, from: data)
         let pins = lock.pins.filter { $0.identity == "protocol" && $0.location == protocolLocation }
         try #require(pins.count == 1, "Package.resolved must hold exactly one protocol pin at its original URL")
         let revision = pins[0].state.revision
@@ -52,17 +52,18 @@ struct PinEqualityTests {
         value.utf8.count == 40 && value.utf8.allSatisfy { (0x30...0x39).contains($0) || (0x61...0x66).contains($0) }
     }
 
-    private struct Lock: Decodable {
-        struct Pin: Decodable {
-            struct State: Decodable {
-                let revision: String
-            }
+}
 
-            let identity: String
-            let location: String
-            let state: State
+private struct PackageLock: Decodable {
+    struct Pin: Decodable {
+        struct State: Decodable {
+            let revision: String
         }
 
-        let pins: [Pin]
+        let identity: String
+        let location: String
+        let state: State
     }
+
+    let pins: [Pin]
 }
