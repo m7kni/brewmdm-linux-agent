@@ -11,12 +11,14 @@ func observesInstalledFormula() throws {
         case .version: Data("Homebrew 4.6.0\n".utf8)
         case .formulaNames: Data("tree\n".utf8)
         case .outdated: throw LinuxHomebrewObservation.Unavailable.inventory
-        case .installed: Data("""
-            {"formulae":[{"name":"tree","tap":"homebrew/core",
-              "installed":[{"version":"2.2.1","installed_on_request":true}],
-              "linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":false,
-              "license":"GPL-2.0-only"}],"casks":[]}
-            """.utf8)
+        case .installed:
+            Data(
+                """
+                {"formulae":[{"name":"tree","tap":"homebrew/core",
+                  "installed":[{"version":"2.2.1","installed_on_request":true}],
+                  "linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":false,
+                  "license":"GPL-2.0-only"}],"casks":[]}
+                """.utf8)
         }
     }
     let output = try LinuxHomebrewObservation.encodeLine(snapshot)

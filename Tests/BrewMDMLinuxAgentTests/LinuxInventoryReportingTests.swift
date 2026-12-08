@@ -34,16 +34,20 @@ func retainsLinuxInventoryAfterLostReply() async throws {
     #expect(attempts.map(\.deviceID) == [deviceID, deviceID, deviceID])
     #expect(attempts.map(\.body) == [first, second, second])
     let retained = await sink.retained
-    #expect(retained == [deviceID: [
-        "1970-01-01T00:00:00.000Z": first,
-        "1970-01-01T00:01:00.000Z": second,
-    ]])
+    #expect(
+        retained == [
+            deviceID: [
+                "1970-01-01T00:00:00.000Z": first,
+                "1970-01-01T00:01:00.000Z": second,
+            ]
+        ])
     let history = try #require(retained[deviceID])
     let snapshots = try history.keys.sorted().map { key in
         try HomebrewInventoryConformance.decodeSnapshotV2(from: #require(history[key]))
     }
     #expect(snapshots.map { $0.content.installed.formulae.map(\.identity.token) } == [["tree"], ["tree"]])
-    #expect(snapshots.map { $0.content.installed.formulae.flatMap(\.installed).map(\.version) }
+    #expect(
+        snapshots.map { $0.content.installed.formulae.flatMap(\.installed).map(\.version) }
             == [["2.2.1"], ["2.2.2"]])
     #expect(snapshots.map { $0.content.outdated.formulae.map(\.currentVersion) } == [["2.2.4"], ["2.2.4"]])
 }
@@ -52,13 +56,20 @@ private func snapshot(_ seconds: TimeInterval, installed: String) throws -> Data
     try LinuxHomebrewObservation.collectSnapshot(at: Date(timeIntervalSince1970: seconds)) { probe in
         switch probe {
         case .version: Data("Homebrew 4.6.0\n".utf8)
-        case .installed: Data(#"""
-            {"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"\#(installed)","installed_on_request":true}],"linked_keg":"\#(installed)","keg_only":false,"pinned":false,"outdated":true}],"casks":[]}
-            """#.utf8)
+        case .installed:
+            Data(
+                #"""
+                {"formulae":[{"name":"tree","tap":"homebrew/core",
+                  "installed":[{"version":"\#(installed)","installed_on_request":true}],
+                  "linked_keg":"\#(installed)","keg_only":false,"pinned":false,"outdated":true}],
+                  "casks":[]}
+                """#.utf8)
         case .formulaNames: Data("tree\n".utf8)
-        case .outdated: Data(#"""
-            {"formulae":[{"name":"tree","installed_versions":["\#(installed)"],"current_version":"2.2.4","pinned":false,"pinned_version":null}],"casks":[]}
-            """#.utf8)
+        case .outdated:
+            Data(
+                #"""
+                {"formulae":[{"name":"tree","installed_versions":["\#(installed)"],"current_version":"2.2.4","pinned":false,"pinned_version":null}],"casks":[]}
+                """#.utf8)
         }
     }
 }

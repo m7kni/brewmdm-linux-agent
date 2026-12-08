@@ -26,6 +26,8 @@ jobs:
     timeout-minutes: 10
     outputs:
       policy: ${{ steps.policy.outcome }}
+      swiftlint: ${{ steps.swiftlint.outcome }}
+      swift-format: ${{ steps.swift-format.outcome }}
       manifest: ${{ steps.manifest.outcome }}
       docs-only: ${{ steps.paths.outputs.docs-only }}
     steps:
@@ -115,6 +117,23 @@ jobs:
         if: ${{ !cancelled() && steps.just.outcome == 'success' && steps.python.outcome == 'success' }}
         timeout-minutes: 5
         run: BREWMDM_POLICY_PYTHON="$RUNNER_TEMP/policy-python/bin/python" just _ci-host
+
+      - name: Lint Swift sources with SwiftLint
+        id: swiftlint
+        if: ${{ !cancelled() && steps.just.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          SWIFTLINT_IMAGE: ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057
+        run: just _ci-swiftlint
+
+      - name: Check Swift source formatting
+        id: swift-format
+        if: ${{ !cancelled() && steps.just.outcome == 'success' }}
+        timeout-minutes: 5
+        env:
+          # Use swift-format from the existing Linux Swift 6.4.3 toolchain.
+          SWIFT_IMAGE: docker.io/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
+        run: just _ci-swift-format
 
       - name: Parse dependency-only package manifest
         id: manifest
@@ -239,12 +258,16 @@ jobs:
       - name: Verify all jobs passed
         env:
           CHECK: ${{ needs.native-checks.outputs.policy }}
+          SWIFTLINT: ${{ needs.native-checks.outputs.swiftlint }}
+          SWIFT_FORMAT: ${{ needs.native-checks.outputs.swift-format }}
           MANIFEST: ${{ needs.native-checks.outputs.manifest }}
           NATIVE_CHECKS: ${{ needs.native-checks.result }}
           DOCS_ONLY: ${{ github.event_name == 'pull_request' && needs.native-checks.outputs.docs-only == 'true' }}
           LINUX_SWIFT: ${{ needs.linux-swift.result }}
         run: |
           if [ "$CHECK" != "success" ]; then echo "dependency policy did not succeed: $CHECK"; exit 1; fi
+          if [ "$SWIFTLINT" != "success" ]; then echo "SwiftLint did not succeed: $SWIFTLINT"; exit 1; fi
+          if [ "$SWIFT_FORMAT" != "success" ]; then echo "swift-format did not succeed: $SWIFT_FORMAT"; exit 1; fi
           if [ "$MANIFEST" != "success" ]; then echo "manifest did not succeed: $MANIFEST"; exit 1; fi
           if [ "$NATIVE_CHECKS" != "success" ]; then echo "native checks did not succeed: $NATIVE_CHECKS"; exit 1; fi
           case "$LINUX_SWIFT:$DOCS_ONLY" in

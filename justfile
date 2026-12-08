@@ -1,6 +1,13 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 set positional-arguments
 
+# Use the same read-only checks locally and in the hosted tool images.
+swiftlint_image := env('SWIFTLINT_IMAGE', 'ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057')
+swift_format_image := env('SWIFT_IMAGE', 'docker.io/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f')
+swift_lint_paths := 'Sources Tests .github/linux-observe/Verify.swift'
+swiftlint_check := 'swiftlint lint --strict --no-cache --config .swiftlint.yml Sources Tests .github/linux-observe/Verify.swift'
+swift_format_check := 'swift format lint --strict --recursive --configuration .swift-format Sources Tests .github/linux-observe/Verify.swift'
+
 # The Linux Swift gate's steps, shared by `swift-check` and the CI image run. Arguments: the agent-core
 # root, then the protocol root. SwiftPM names a mirrored package after the last component of the
 # mirror URL, so the mirrors are symlinks carrying the canonical identities in Package.resolved.
@@ -51,20 +58,39 @@ setup:
     @if git rev-parse --git-dir >/dev/null 2>&1; then git config core.hooksPath .githooks; fi
     @swift package resolve
 
-# Format the justfile in place; Swift formatting joins when this repo has sources.
+# Format the justfile and Swift sources in place.
 [group('check')]
 fmt:
     @just --fmt
+    @swift format format --in-place --recursive --configuration .swift-format {{ swift_lint_paths }}
 
-# Verify the justfile is formatted; Swift formatting joins when this repo has sources.
+# Verify the justfile is formatted without needing a Swift toolchain.
 [group('check')]
 fmt-check:
     @just --fmt --check
 
-# Report that this bootstrap repository has no configured source linter yet.
+# Check Swift source and test style with SwiftLint and swift-format.
 [group('check')]
+[no-exit-message]
 lint:
-    @echo "no linter configured in this bootstrap repo"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if command -v swiftlint >/dev/null 2>&1; then
+        {{ swiftlint_check }}
+    elif command -v docker >/dev/null 2>&1; then
+        just _ci-swiftlint
+    else
+        echo 'just lint requires swiftlint on PATH or Docker' >&2
+        exit 1
+    fi
+    if swift format --version >/dev/null 2>&1; then
+        {{ swift_format_check }}
+    elif command -v docker >/dev/null 2>&1; then
+        just _ci-swift-format
+    else
+        echo 'just lint requires swift format on PATH or Docker' >&2
+        exit 1
+    fi
 
 # Run the dependency-policy mutation test suite.
 [group('check')]
@@ -108,9 +134,9 @@ privacy:
 [group('check')]
 check: fmt-check lint test policy-check manifest-check hygiene-check
 
-# Run the fast local gate (no Swift): format, lint, policy tests, policy and hygiene checks.
+# Run the fast local gate (no Swift): justfile format, policy tests, policy and hygiene checks.
 [group('check')]
-check-fast: fmt-check lint test policy-check hygiene-check
+check-fast: fmt-check test policy-check hygiene-check
 
 # CI-only entry points keep each job's executable step to one Just invocation.
 [private]
@@ -126,7 +152,16 @@ _ci-policy-python:
     test "$actual" = "Python $version"
 
 [private]
-_ci-host: fmt-check lint test policy-check hygiene-check
+_ci-host: fmt-check test policy-check hygiene-check
+
+# Stream only lint inputs; no runner paths, dependency checkouts or credentials enter the containers.
+[private]
+_ci-swiftlint:
+    @tar -cf - .swiftlint.yml {{ swift_lint_paths }} | docker run --rm -i --network none --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --entrypoint /bin/sh {{ quote(swiftlint_image) }} -ec 'cd "$(mktemp -d)"; tar --no-same-owner -xf -; swiftlint version; exec /bin/sh -ec "$1"' swift-lint {{ quote(swiftlint_check) }}
+
+[private]
+_ci-swift-format:
+    @tar -cf - .swift-format {{ swift_lint_paths }} | docker run --rm -i --network none --user 65534:65534 --cap-drop ALL --security-opt no-new-privileges --entrypoint /bin/sh {{ quote(swift_format_image) }} -ec 'cd "$(mktemp -d)"; tar --no-same-owner -xf -; swift --version; exec /bin/sh -ec "$1"' swift-format-lint {{ quote(swift_format_check) }}
 
 # Run the pinned Swift manifest parser in Docker so the runner needs no Swift toolchain. The checkout
 # goes in over stdin rather than a bind mount: on a CI fleet host the Docker daemon is the host's,
