@@ -28,8 +28,6 @@ Maintainers: the tracker working model is `~/repos/agent-docs/docs/github-tracke
 ## Queue
 
 - The queue is open GitHub issues labelled `ready`. The retired board is historical only.
-- Only the root writes issues and labels, using `gh`. A lane reports its proposed
-  label changes and acceptance evidence.
 - A queue row names `#N`; a legacy id (`BML-0001`) resolves with `just issue <ID>`.
 - Never queue the Dependency Dashboard (#2) or a `blocked`, `needs-owner` or `needs-triage` issue.
 
