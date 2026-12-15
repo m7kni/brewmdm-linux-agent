@@ -15,11 +15,7 @@ formatting and light lint only (`just --fmt --check`, `git diff --check`, `actio
 workflows) may run locally; no tests, no compiles, no typechecks, no full-repo lint, no Swift, Docker
 or packaging gates, and no local-load or concurrency caps (all stay in hosted CI's `ci-success`).
 
-CI waits: auto-merge waits for required checks, so arm and move on. Wait (the run's one `run-drive wait`) only when the next step needs the result: a red proof, an open stacked base, a repair log, a deploy or stage proof of a merged change, or the closing `ci-required:` check.
-
-Red proof runs in hosted CI, started by the root: push the red commit as a scratch draft PR on `<lane branch>-red-never-merge` titled `[never merge]`, open the real PR ready at the same time with `--no-auto`, arm it once the red run fails for the right reason, then close the scratch PR and delete its branch. Local test runs are not a red proof.
-
-Main between landings: before each landing read main's latest required-check state once, never waiting; red main takes only its fix or a listed flake with an open fix issue; at stop check `ci-required:` once on final main.
+Use the shared landing rules for CI waits and main. When red proof is required, run it in hosted CI. Local runs cannot replace it.
 
 Re-sync per run.md plus: dependency repins (agent-core and protocol, in lockstep order).
 
