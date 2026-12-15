@@ -52,7 +52,7 @@ jobs:
           git -C "$manifest_checkout" remote remove origin
           test "$(git -C "$manifest_checkout" rev-parse HEAD)" = "$GITHUB_SHA"
 
-      - uses: rknightion/.github/.github/actions/setup-uv@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
+      - uses: rknightion/.github/.github/actions/setup-uv@6d09b76c0acb57c776d925f8743cf20a99fce8b7 # v1.50.3
 
       - name: Prepare the managed policy interpreter
         id: python
@@ -181,7 +181,7 @@ jobs:
             *) echo 'Docker server does not match the native matrix leg' >&2; exit 1 ;;
           esac
 
-      - uses: rknightion/.github/.github/actions/setup-uv@bc994900bb6491b97b8b2549280077b81e099bd3 # v1.50.2
+      - uses: rknightion/.github/.github/actions/setup-uv@6d09b76c0acb57c776d925f8743cf20a99fce8b7 # v1.50.3
 
       - name: Prepare the managed pin reader interpreter
         timeout-minutes: 5
