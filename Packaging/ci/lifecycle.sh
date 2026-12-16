@@ -67,7 +67,7 @@ read -r executable verb extra <<< "$(awk -F= '$1 == "ExecStart" {print $2}' "$un
 test "$user:$group:$executable:$verb:${extra:-}" = "brewmdm:brewmdm:$cli:observe:"
 observe() {
     setpriv --reuid "$user" --regid "$group" --clear-groups --no-new-privs \
-        timeout --kill-after=2s 30s "$executable" "$verb"
+        timeout --kill-after=2s 30s "$executable" "$verb" "$@"
 }
 if observe >out 2>err; then
     echo 'Missing Homebrew must not be reported as an empty inventory' >&2
@@ -82,6 +82,40 @@ test ! -s err
 test "$(wc -l <out)" -eq 1
 grep -Fq '"formulae":[]' out
 grep -Fq '"contentHash":' out
+
+require_unavailable() {
+    local status=0
+    observe "$@" >out 2>err || status=$?
+    test "$status" -eq 1
+    test ! -s out
+    grep -Fxq 'unavailable: Homebrew inventory could not be read or was incomplete' err
+}
+
+# A non-owner with no API metadata cannot take the Homebrew download lock.
+touch /work/cache-required
+require_unavailable
+
+# The administrator stages metadata, not the service. Keep the cache read-only to its account.
+cache=/var/cache/brewmdm/homebrew/api
+install -d -m 0755 "$cache"
+printf '%s\n' '{"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"2.2.1","installed_on_request":true}],"linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":true,"license":"GPL-2.0-only"}],"casks":[]}' >"$cache/installed.fixture"
+chmod 0444 "$cache/installed.fixture"
+echo 'Observe a non-empty inventory using the staged read-only Homebrew cache'
+observe >out 2>err || { printf 'Prepared Homebrew cache did not yield inventory\n' >&2; exit 1; }
+test ! -s err
+test "$(wc -l <out)" -eq 1
+grep -Fq '"token":"tree"' out
+grep -Fq '"version":"2.2.1"' out
+
+require_unavailable --format=v2
+printf '%s\n' '{"formulae":[{"name":"tree","installed_versions":["2.2.1"],"current_version":"2.2.2","pinned":false,"pinned_version":null}],"casks":[]}' >"$cache/outdated.fixture"
+chmod 0444 "$cache/outdated.fixture"
+observe --format=v2 >out 2>err
+test ! -s err
+test "$(wc -l <out)" -eq 1
+grep -Fq '"token":"tree"' out
+grep -Fq '"currentVersion":"2.2.2"' out
+printf 'Read-only Homebrew cache: missing metadata refused, inventory and outdated evidence observed\n'
 
 case "$format" in
     deb) dpkg --remove brewmdm; dpkg --purge brewmdm ;;

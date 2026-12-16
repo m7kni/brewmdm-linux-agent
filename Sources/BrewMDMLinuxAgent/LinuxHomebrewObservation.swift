@@ -11,13 +11,15 @@ public enum LinuxHomebrewObservation {
     /// Returns a verified snapshot, or throws when the local facts are unavailable.
     public static func collect() throws -> HomebrewInventorySnapshotV1 {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
-        return try collect(at: Date(), run: capture)
+        let environment = probeEnvironment()
+        return try collect(at: Date()) { try capture($0, environment: environment) }
     }
 
     /// Returns validated v2 wire bytes without a trailing newline. Does not send or store them.
     public static func collectSnapshot() throws -> Data {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
-        return try collectSnapshot(at: Date(), run: capture)
+        let environment = probeEnvironment()
+        return try collectSnapshot(at: Date()) { try capture($0, environment: environment) }
     }
 
     package static func collectSnapshotLine() throws -> Data {
@@ -138,7 +140,26 @@ public enum LinuxHomebrewObservation {
         return clock.string(from: date)
     }
 
-    private static func capture(_ probe: Probe) throws -> Data {
+    private static func probeEnvironment() -> [String: String] {
+        var environment = [
+            "HOME": "/nonexistent",
+            "PATH": "/usr/bin:/bin",
+            "LC_ALL": "C.UTF-8",
+            "HOMEBREW_NO_ANALYTICS": "1",
+            "HOMEBREW_NO_ASK": "1",
+            "HOMEBREW_NO_AUTO_UPDATE": "1",
+        ]
+        let cache = "/var/cache/brewmdm/homebrew"
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: "\(cache)/api", isDirectory: &isDirectory), isDirectory.boolValue {
+            environment["HOMEBREW_CACHE"] = cache
+        } else {
+            environment["HOMEBREW_NO_INSTALL_FROM_API"] = "1"
+        }
+        return environment
+    }
+
+    private static func capture(_ probe: Probe, environment: [String: String]) throws -> Data {
         let brew = "/home/linuxbrew/.linuxbrew/bin/brew"
         guard FileManager.default.isExecutableFile(atPath: brew) else { throw Unavailable.homebrew }
         let failure: Unavailable = probe == .version ? .version : .inventory
@@ -149,15 +170,7 @@ public enum LinuxHomebrewObservation {
         process.executableURL = URL(fileURLWithPath: brew)
         process.arguments = probe.arguments
         process.currentDirectoryURL = URL(fileURLWithPath: "/", isDirectory: true)
-        process.environment = [
-            "HOME": "/nonexistent",
-            "PATH": "/usr/bin:/bin",
-            "LC_ALL": "C.UTF-8",
-            "HOMEBREW_NO_ANALYTICS": "1",
-            "HOMEBREW_NO_ASK": "1",
-            "HOMEBREW_NO_AUTO_UPDATE": "1",
-            "HOMEBREW_NO_INSTALL_FROM_API": "1",
-        ]
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice
