@@ -52,10 +52,12 @@ struct LinuxInventoryReportingTests {
         let reporting = makeReporting(sink)
         let upload = Task {
             withUnsafeCurrentTask { $0?.cancel() }
-            return try await reporting.report(at: Date(timeIntervalSince1970: 0), run: { _ in
-                Issue.record("A report cancelled before collection ran a probe")
-                throw LinuxHomebrewObservation.Unavailable.homebrew
-            })
+            return try await reporting.report(
+                at: Date(timeIntervalSince1970: 0),
+                run: { _ in
+                    Issue.record("A report cancelled before collection ran a probe")
+                    throw LinuxHomebrewObservation.Unavailable.homebrew
+                })
         }
         await #expect(throws: CancellationError.self) { try await upload.value }
         #expect(try await reporting.retryPending() == nil)
@@ -159,10 +161,12 @@ struct LinuxInventoryReportingTests {
         let sink = InventoryFixture()
         let reporting = makeReporting(sink)
         await #expect(throws: LinuxHomebrewObservation.Unavailable.inventory) {
-            try await reporting.report(at: Date(timeIntervalSince1970: 0), run: { probe in
-                if case .formulaNames = probe { return Data("tree\nmissing\n".utf8) }
-                return probeOutput(probe, installed: "2.2.1")
-            })
+            try await reporting.report(
+                at: Date(timeIntervalSince1970: 0),
+                run: { probe in
+                    if case .formulaNames = probe { return Data("tree\nmissing\n".utf8) }
+                    return probeOutput(probe, installed: "2.2.1")
+                })
         }
         #expect(try await reporting.retryPending() == nil)
         let unavailable = await sink.attempts
@@ -179,15 +183,19 @@ struct LinuxInventoryReportingTests {
 private let deviceID = UUID(uuid: (0, 0, 0, 0, 0, 0, 64, 0, 128, 0, 0, 0, 0, 0, 0, 1))
 
 private func makeReporting(_ sink: InventoryFixture) -> LinuxInventoryReporting {
-    LinuxInventoryReporting(enrolledDeviceID: deviceID, send: { id, body in
-        try await sink.deliver(deviceID: id, body: body)
-    })
+    LinuxInventoryReporting(
+        enrolledDeviceID: deviceID,
+        send: { id, body in
+            try await sink.deliver(deviceID: id, body: body)
+        })
 }
 
 private func report(_ reporting: LinuxInventoryReporting, at seconds: TimeInterval, installed: String) async throws -> Reporter.Delivery {
-    try await reporting.report(at: Date(timeIntervalSince1970: seconds), run: { probe in
-        probeOutput(probe, installed: installed)
-    })
+    try await reporting.report(
+        at: Date(timeIntervalSince1970: seconds),
+        run: { probe in
+            probeOutput(probe, installed: installed)
+        })
 }
 
 private func probeOutput(_ probe: LinuxHomebrewObservation.Probe, installed: String) -> Data {
