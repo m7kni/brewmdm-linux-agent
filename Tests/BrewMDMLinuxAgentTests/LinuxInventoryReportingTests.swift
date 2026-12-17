@@ -53,7 +53,7 @@ func retainsLinuxInventoryAfterLostReply() async throws {
 }
 
 private func snapshot(_ seconds: TimeInterval, installed: String) throws -> Data {
-    try LinuxHomebrewObservation.collectSnapshot(at: Date(timeIntervalSince1970: seconds), receiptTap: { _, _, _ in "homebrew/core" }) { probe in
+    try LinuxHomebrewObservation.collectSnapshot(at: Date(timeIntervalSince1970: seconds), receiptTap: { _, _, _ in "homebrew/core" }, run: { probe in
         switch probe {
         case .version: Data("Homebrew 4.6.0\n".utf8)
         case .installed, .catalogue:
@@ -72,7 +72,7 @@ private func snapshot(_ seconds: TimeInterval, installed: String) throws -> Data
                 {"formulae":[{"name":"tree","installed_versions":["\#(installed)"],"current_version":"2.2.4","pinned":false,"pinned_version":null}],"casks":[]}
                 """#.utf8)
         }
-    }
+    })
 }
 
 /// Fixture for the device and collection-time replay key. It is not a control-plane test.
