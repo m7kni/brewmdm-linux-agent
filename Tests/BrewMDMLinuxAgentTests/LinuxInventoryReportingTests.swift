@@ -6,75 +6,219 @@ import Testing
 
 private typealias Reporter = LinuxAgentCore.InventoryReporter
 
-@Test("Linux observations retain their original contents and device on reconnect")
-func retainsLinuxInventoryAfterLostReply() async throws {
-    let deviceID = UUID(uuid: (0, 0, 0, 0, 0, 0, 64, 0, 128, 0, 0, 0, 0, 0, 0, 1))
-    let first = try snapshot(0, installed: "2.2.1")
-    let second = try snapshot(60, installed: "2.2.2")
-    let newer = try snapshot(120, installed: "2.2.3")
-    let sink = InventoryFixture(dropReplyFor: second)
-    let reporter = Reporter(enrolledDeviceID: deviceID) { id, body in
-        try await sink.deliver(deviceID: id, body: body)
-    }
+struct LinuxInventoryReportingTests {
+    @Test("Linux observations retain their original contents and device on reconnect")
+    func retainsLinuxInventoryAfterLostReply() async throws {
+        let sink = InventoryFixture([.normal, .disconnectAfterCommit])
+        let reporting = makeReporting(sink)
 
-    let initial = try await reporter.submit(first)
-    #expect(initial == .committed)
-    await #expect(throws: InventoryFixture.Disconnected.self) {
-        try await reporter.submit(second)
-    }
-    await #expect(throws: Reporter.SubmissionError.observationPending) {
-        try await reporter.submit(newer)
-    }
-    let retry = try await reporter.retryPending()
-    #expect(retry == .replayed)
-    let pending = try await reporter.retryPending()
-    #expect(pending == nil)
-
-    let attempts = await sink.attempts
-    #expect(attempts.map(\.deviceID) == [deviceID, deviceID, deviceID])
-    #expect(attempts.map(\.body) == [first, second, second])
-    let retained = await sink.retained
-    #expect(
-        retained == [
-            deviceID: [
-                "1970-01-01T00:00:00.000Z": first,
-                "1970-01-01T00:01:00.000Z": second,
-            ]
-        ])
-    let history = try #require(retained[deviceID])
-    let snapshots = try history.keys.sorted().map { key in
-        try HomebrewInventoryConformance.decodeSnapshotV2(from: #require(history[key]))
-    }
-    #expect(snapshots.map { $0.content.installed.formulae.map(\.identity.token) } == [["tree"], ["tree"]])
-    #expect(
-        snapshots.map { $0.content.installed.formulae.flatMap(\.installed).map(\.version) }
-            == [["2.2.1"], ["2.2.2"]])
-    #expect(snapshots.map { $0.content.outdated.formulae.map(\.currentVersion) } == [["2.2.4"], ["2.2.4"]])
-}
-
-private func snapshot(_ seconds: TimeInterval, installed: String) throws -> Data {
-    try LinuxHomebrewObservation.collectSnapshot(at: Date(timeIntervalSince1970: seconds)) { probe in
-        switch probe {
-        case .version: Data("Homebrew 4.6.0\n".utf8)
-        case .installed:
-            Data(
-                #"""
-                {"formulae":[{"name":"tree","tap":"homebrew/core",
-                  "installed":[{"version":"\#(installed)","installed_on_request":true}],
-                  "linked_keg":"\#(installed)","keg_only":false,"pinned":false,"outdated":true}],
-                  "casks":[]}
-                """#.utf8)
-        case .formulaNames: Data("tree\n".utf8)
-        case .outdated:
-            Data(
-                #"""
-                {"formulae":[{"name":"tree","installed_versions":["\#(installed)"],"current_version":"2.2.4","pinned":false,"pinned_version":null}],"casks":[]}
-                """#.utf8)
+        #expect(try await report(reporting, at: 0, installed: "2.2.1") == .committed)
+        await #expect(throws: InventoryFixture.Disconnected.self) {
+            try await report(reporting, at: 60, installed: "2.2.2")
         }
+        let beforeRetry = await sink.attempts
+        try #require(beforeRetry.count == 2)
+        let first = beforeRetry[0].body
+        let second = beforeRetry[1].body
+        let retained = await sink.retained
+        #expect(
+            retained == [
+                deviceID: [
+                    "1970-01-01T00:00:00.000Z": first,
+                    "1970-01-01T00:01:00.000Z": second,
+                ]
+            ])
+
+        await #expect(throws: Reporter.SubmissionError.observationPending) {
+            try await report(reporting, at: 120, installed: "2.2.3")
+        }
+        #expect(try await reporting.retryPending() == .replayed)
+        #expect(try await reporting.retryPending() == nil)
+
+        let attempts = await sink.attempts
+        #expect(attempts.map(\.deviceID) == [deviceID, deviceID, deviceID])
+        #expect(attempts.map(\.body) == [first, second, second])
+        #expect(attempts.allSatisfy { $0.body.last != 0x0A })
+        let afterReplay = await sink.retained
+        #expect(afterReplay == retained)
+        let snapshots = try [first, second].map { try HomebrewInventoryConformance.decodeSnapshotV2(from: $0) }
+        #expect(snapshots.map { $0.content.installed.formulae.map(\.identity.token) } == [["tree"], ["tree"]])
+        #expect(snapshots.map { $0.content.installed.formulae.flatMap(\.installed).map(\.version) } == [["2.2.1"], ["2.2.2"]])
+        #expect(snapshots.map { $0.content.outdated.formulae.map(\.currentVersion) } == [["2.2.4"], ["2.2.4"]])
+    }
+
+    @Test func cancellationBeforeReportDoesNotCollectOrSend() async throws {
+        let sink = InventoryFixture()
+        let reporting = makeReporting(sink)
+        let upload = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await reporting.report(
+                at: Date(timeIntervalSince1970: 0),
+                run: { _ in
+                    Issue.record("A report cancelled before collection ran a probe")
+                    throw LinuxHomebrewObservation.Unavailable.homebrew
+                })
+        }
+        await #expect(throws: CancellationError.self) { try await upload.value }
+        #expect(try await reporting.retryPending() == nil)
+        let attempts = await sink.attempts
+        #expect(attempts.isEmpty)
+    }
+
+    enum ReplyKnowledge: CaseIterable, Equatable, Sendable {
+        case known, unknown
+    }
+
+    @Test(arguments: ReplyKnowledge.allCases)
+    func cancellationAfterCommitFollowsTheReply(_ knowledge: ReplyKnowledge) async throws {
+        let pause = ReplyPause()
+        let sink = InventoryFixture([.cancelAfterCommit(pause, knowledge)])
+        let reporting = makeReporting(sink)
+        let upload = Task {
+            defer { pause.finish() }
+            return try await report(reporting, at: 0, installed: "2.2.1")
+        }
+
+        // The receiver commits and parks before cancellation. An early exit closes the stream.
+        var arrivals = pause.entered.makeAsyncIterator()
+        let entered = await arrivals.next()
+        try #require(entered != nil)
+        await #expect(throws: Reporter.SubmissionError.uploadInProgress) {
+            try await report(reporting, at: 60, installed: "2.2.2")
+        }
+        await #expect(throws: Reporter.SubmissionError.uploadInProgress) {
+            try await reporting.retryPending()
+        }
+        upload.cancel()
+        await pause.release()
+
+        let committed = await sink.retained
+        let original = try #require(committed[deviceID]?["1970-01-01T00:00:00.000Z"])
+        switch knowledge {
+        case .known:
+            #expect(try await upload.value == .committed)
+        case .unknown:
+            await #expect(throws: CancellationError.self) { try await upload.value }
+            await #expect(throws: Reporter.SubmissionError.observationPending) {
+                try await report(reporting, at: 60, installed: "2.2.2")
+            }
+            #expect(try await reporting.retryPending() == .replayed)
+        }
+        #expect(try await reporting.retryPending() == nil)
+        let attempts = await sink.attempts
+        #expect(attempts.map(\.deviceID) == (knowledge == .known ? [deviceID] : [deviceID, deviceID]))
+        #expect(attempts.map(\.body) == (knowledge == .known ? [original] : [original, original]))
+        let retained = await sink.retained
+        #expect(retained == committed)
+    }
+
+    @Test func cancellationBeforeRetryKeepsOriginalBytes() async throws {
+        let sink = InventoryFixture([.disconnectAfterCommit])
+        let reporting = makeReporting(sink)
+        await #expect(throws: InventoryFixture.Disconnected.self) {
+            try await report(reporting, at: 0, installed: "2.2.1")
+        }
+        let beforeRetry = await sink.attempts
+        try #require(beforeRetry.count == 1)
+        let original = beforeRetry[0].body
+
+        let retry = Task {
+            withUnsafeCurrentTask { $0?.cancel() }
+            return try await reporting.retryPending()
+        }
+        await #expect(throws: CancellationError.self) { try await retry.value }
+        let afterCancellation = await sink.attempts
+        #expect(afterCancellation.map(\.body) == [original])
+        #expect(try await reporting.retryPending() == .replayed)
+        #expect(try await reporting.retryPending() == nil)
+        let attempts = await sink.attempts
+        #expect(attempts.map(\.deviceID) == [deviceID, deviceID])
+        #expect(attempts.map(\.body) == [original, original])
+    }
+
+    @Test func definitiveRefusalClearsPendingReport() async throws {
+        let sink = InventoryFixture([.disconnectBeforeCommit, .refuse])
+        let reporting = makeReporting(sink)
+        await #expect(throws: InventoryFixture.Disconnected.self) {
+            try await report(reporting, at: 0, installed: "2.2.1")
+        }
+        let beforeRetry = await sink.attempts
+        let firstAttempt = try #require(beforeRetry.first)
+        #expect(try await reporting.retryPending() == .refused)
+        #expect(try await reporting.retryPending() == nil)
+        let refused = await sink.retained
+        #expect(refused.isEmpty)
+        #expect(try await report(reporting, at: 60, installed: "2.2.2") == .committed)
+        let attempts = await sink.attempts
+        let later = try #require(attempts.last).body
+        #expect(attempts.map(\.deviceID) == [deviceID, deviceID, deviceID])
+        #expect(attempts.map(\.body) == [firstAttempt.body, firstAttempt.body, later])
+        let retained = await sink.retained
+        #expect(retained == [deviceID: ["1970-01-01T00:01:00.000Z": later]])
+    }
+
+    @Test func unavailableInventoryDoesNotSubmitButCompleteInventoryDoes() async throws {
+        let sink = InventoryFixture()
+        let reporting = makeReporting(sink)
+        await #expect(throws: LinuxHomebrewObservation.Unavailable.inventory) {
+            try await reporting.report(
+                at: Date(timeIntervalSince1970: 0),
+                run: { probe in
+                    if case .formulaNames = probe { return Data("tree\nmissing\n".utf8) }
+                    return probeOutput(probe, installed: "2.2.1")
+                })
+        }
+        #expect(try await reporting.retryPending() == nil)
+        let unavailable = await sink.attempts
+        #expect(unavailable.isEmpty)
+        #expect(try await report(reporting, at: 0, installed: "2.2.1") == .committed)
+        let attempts = await sink.attempts
+        let body = try #require(attempts.first).body
+        #expect(attempts.map(\.deviceID) == [deviceID])
+        let retained = await sink.retained
+        #expect(retained == [deviceID: ["1970-01-01T00:00:00.000Z": body]])
     }
 }
 
-/// Fixture for the device and collection-time replay key. It is not a control-plane test.
+private let deviceID = UUID(uuid: (0, 0, 0, 0, 0, 0, 64, 0, 128, 0, 0, 0, 0, 0, 0, 1))
+
+private func makeReporting(_ sink: InventoryFixture) -> LinuxInventoryReporting {
+    LinuxInventoryReporting(
+        enrolledDeviceID: deviceID,
+        send: { id, body in
+            try await sink.deliver(deviceID: id, body: body)
+        })
+}
+
+private func report(_ reporting: LinuxInventoryReporting, at seconds: TimeInterval, installed: String) async throws -> Reporter.Delivery {
+    try await reporting.report(
+        at: Date(timeIntervalSince1970: seconds),
+        run: { probe in
+            probeOutput(probe, installed: installed)
+        })
+}
+
+private func probeOutput(_ probe: LinuxHomebrewObservation.Probe, installed: String) -> Data {
+    switch probe {
+    case .version: Data("Homebrew 4.6.0\n".utf8)
+    case .installed:
+        Data(
+            #"""
+            {"formulae":[{"name":"tree","tap":"homebrew/core",
+              "installed":[{"version":"\#(installed)","installed_on_request":true}],
+              "linked_keg":"\#(installed)","keg_only":false,"pinned":false,"outdated":true}],
+              "casks":[]}
+            """#.utf8)
+    case .formulaNames: Data("tree\n".utf8)
+    case .outdated:
+        Data(
+            #"""
+            {"formulae":[{"name":"tree","installed_versions":["\#(installed)"],"current_version":"2.2.4","pinned":false,"pinned_version":null}],"casks":[]}
+            """#.utf8)
+    }
+}
+
+/// In-memory receiver keyed by device and collection time. No network or control-plane calls.
 private actor InventoryFixture {
     struct Disconnected: Error {}
     struct Attempt: Sendable {
@@ -82,24 +226,64 @@ private actor InventoryFixture {
         let body: Data
     }
 
-    private let dropReplyFor: Data
+    enum Reply: Sendable {
+        case normal, disconnectBeforeCommit, disconnectAfterCommit, refuse
+        case cancelAfterCommit(ReplyPause, LinuxInventoryReportingTests.ReplyKnowledge)
+    }
+
+    private let replies: [Reply]
     private(set) var attempts: [Attempt] = []
     private(set) var retained: [UUID: [String: Data]] = [:]
 
-    init(dropReplyFor: Data) {
-        self.dropReplyFor = dropReplyFor
+    init(_ replies: [Reply] = []) {
+        self.replies = replies
     }
 
-    func deliver(deviceID: UUID, body: Data) throws -> Reporter.Delivery {
+    func deliver(deviceID: UUID, body: Data) async throws -> Reporter.Delivery {
+        let attempt = attempts.count
         attempts.append(Attempt(deviceID: deviceID, body: body))
+        let reply = attempt < replies.count ? replies[attempt] : .normal
         let observation = try HomebrewInventoryConformance.decodeSnapshotV2(from: body)
         let key = observation.collectedAt
+        if case .disconnectBeforeCommit = reply { throw Disconnected() }
+        if case .refuse = reply { return .refused }
         if let previous = retained[deviceID]?[key] {
             return previous == body ? .replayed : .refused
         }
         retained[deviceID, default: [:]][key] = body
-        if body == dropReplyFor { throw Disconnected() }
+        if case .disconnectAfterCommit = reply { throw Disconnected() }
+        if case .cancelAfterCommit(let pause, let knowledge) = reply {
+            await pause.park()
+            #expect(Task.isCancelled)
+            if knowledge == .unknown { try Task.checkCancellation() }
+        }
         return .committed
     }
+}
+
+private actor ReplyPause {
+    nonisolated let entered: AsyncStream<Void>
+    private nonisolated let arrival: AsyncStream<Void>.Continuation
+    private var parked: CheckedContinuation<Void, Never>?
+
+    init() {
+        let stream = AsyncStream<Void>.makeStream()
+        entered = stream.stream
+        arrival = stream.continuation
+    }
+
+    func park() async {
+        await withCheckedContinuation { continuation in
+            parked = continuation
+            arrival.yield(())
+        }
+    }
+
+    func release() {
+        parked?.resume()
+        parked = nil
+    }
+
+    nonisolated func finish() { arrival.finish() }
 }
 #endif
