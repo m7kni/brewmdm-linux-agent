@@ -67,7 +67,7 @@ read -r executable verb extra <<< "$(awk -F= '$1 == "ExecStart" {print $2}' "$un
 test "$user:$group:$executable:$verb:${extra:-}" = "brewmdm:brewmdm:$cli:observe:"
 observe() {
     setpriv --reuid "$user" --regid "$group" --clear-groups --no-new-privs \
-        timeout --kill-after=2s 30s "$executable" "$verb"
+        timeout --kill-after=2s 30s "$executable" "$verb" "$@"
 }
 if observe >out 2>err; then
     echo 'Missing Homebrew must not be reported as an empty inventory' >&2
@@ -82,6 +82,95 @@ test ! -s err
 test "$(wc -l <out)" -eq 1
 grep -Fq '"formulae":[]' out
 grep -Fq '"contentHash":' out
+
+require_unavailable() {
+    local status=0
+    observe "$@" >out 2>err || status=$?
+    if [[ $status != 1 ]]; then
+        printf 'Expected unavailable (exit 1), got %s\n' "$status" >&2
+        exit 1
+    fi
+    test ! -s out
+    grep -Fxq 'unavailable: Homebrew inventory could not be read or was incomplete' err
+}
+
+# A non-owner with no API metadata cannot take the Homebrew download lock.
+touch /work/cache-required
+require_unavailable
+
+# The administrator stages metadata, not the service. Keep the cache read-only to its account.
+cache=/var/cache/brewmdm/homebrew/api
+cellar=/home/linuxbrew/.linuxbrew/Cellar
+receipt() {
+    local keg=$1 tap=$2
+    install -d -m 0755 "$cellar/$keg"
+    printf '{"source":{"tap":"%s"}}\n' "$tap" >"$cellar/$keg/INSTALL_RECEIPT.json"
+}
+receipt tree/2.2.1 homebrew/core
+install -d -m 0755 "$cache"
+printf '%s\n' '{"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"2.2.1","installed_on_request":true}],"linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":true,"license":"GPL-2.0-only"}],"casks":[]}' >"$cache/installed.fixture"
+chmod 0444 "$cache/installed.fixture"
+install -m 0444 "$cache/installed.fixture" "$cache/catalogue.fixture"
+echo 'Observe a non-empty inventory using the staged read-only Homebrew cache'
+observe >out 2>err || { printf 'Prepared Homebrew cache did not yield inventory\n' >&2; exit 1; }
+test ! -s err
+test "$(wc -l <out)" -eq 1
+grep -Fq '"token":"tree"' out
+grep -Fq '"version":"2.2.1"' out
+
+require_unavailable --format=v2
+printf '%s\n' '{"formulae":[{"name":"tree","installed_versions":["2.2.1"],"current_version":"2.2.2","pinned":false,"pinned_version":null}],"casks":[]}' >"$cache/outdated.fixture"
+chmod 0444 "$cache/outdated.fixture"
+observe --format=v2 >out 2>err
+test ! -s err
+test "$(wc -l <out)" -eq 1
+grep -Fq '"token":"tree"' out
+grep -Fq '"currentVersion":"2.2.2"' out
+printf 'Read-only Homebrew cache: missing metadata refused, inventory and outdated evidence observed\n'
+
+# First prove the installed CLI can resolve both names in one observation.
+sed 's/"outdated":true/"outdated":false/' "$cache/installed.fixture" >partial-catalogue.fixture
+cat >keg.fixture <<'JSON'
+{"formulae":[
+  {"name":"tree","tap":"homebrew/core","installed":[{"version":"2.2.1","installed_on_request":true}],"linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":false,"license":"GPL-2.0-only"},
+  {"name":"hello","tap":"homebrew/core","installed":[{"version":"2.12.2","installed_on_request":true},{"version":"2.12.3","installed_on_request":true}],"linked_keg":"2.12.3","keg_only":false,"pinned":false,"outdated":false}
+],"casks":[]}
+JSON
+install -m 0444 keg.fixture "$cache/installed.fixture"
+printf '%s\n' '{"formulae":[],"casks":[]}' >"$cache/outdated.fixture"
+install -m 0444 keg.fixture "$cache/catalogue.fixture"
+touch /work/two-formulae
+receipt hello/2.12.2 homebrew/core
+receipt hello/2.12.3 homebrew/core
+require_two_formulae() {
+    observe "$@" >out 2>err
+    test ! -s err
+    test "$(wc -l <out)" -eq 1
+    grep -Fq '"token":"tree"' out
+    grep -Fq '"token":"hello"' out
+}
+require_two_formulae
+require_two_formulae --format=v2
+echo 'Two complete qualified formulae match their receipts in both formats'
+
+# The same successful Homebrew responses now describe a namesake for the older keg.
+receipt hello/2.12.2 fixture_owner/retired.tap
+echo 'Require installed receipt tap despite a complete namesake catalogue'
+require_unavailable
+require_unavailable --format=v2
+
+rm "$cellar/hello/2.12.2/INSTALL_RECEIPT.json"
+echo 'Require installed receipt tap when the receipt is missing'
+require_unavailable
+require_unavailable --format=v2
+
+# With the original receipt restored, make only the catalogue incomplete.
+receipt hello/2.12.2 homebrew/core
+install -m 0444 partial-catalogue.fixture "$cache/catalogue.fixture"
+echo 'Require catalogue evidence despite a successful keg fallback'
+require_unavailable
+require_unavailable --format=v2
+echo 'Keg fallback with missing catalogue metadata refused in both formats'
 
 case "$format" in
     deb) dpkg --remove brewmdm; dpkg --purge brewmdm ;;
