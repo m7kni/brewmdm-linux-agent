@@ -1,277 +1,76 @@
-name: CI
+# D85 temporary replacement of ci.yml for the named never-merge draft only.
+# No product checks or required status sentinels are present in this workflow.
+name: D85 Swift format capture only
+run-name: D85 Swift format capture only (fa291ee1)
 
 on:
-  push:
-    branches:
-      - main
-  # No `edited`: the checks that read the live pull request run in pr-metadata.yml under their
-  # own required sentinel, so a title or body edit no longer restarts this workflow.
-  pull_request:
-    types: [opened, reopened, synchronize]
   workflow_dispatch:
 
 permissions:
   contents: read
 
-# A newer revision of a pull request supersedes that pull request's older run. Every other run
-# (a push to main, a manual dispatch) gets its own group, so none is cancelled or replaced.
 concurrency:
-  group: ci-${{ github.event_name }}-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: d85-format-fa291ee1
+  cancel-in-progress: false
 
 jobs:
   native-checks:
-    name: Dependency policy and Swift manifest
+    name: Capture Swift formatting only
+    if: >-
+      github.event_name == 'workflow_dispatch' &&
+      github.repository == 'm7kni/brewmdm-linux-agent' &&
+      github.ref == 'refs/heads/run-20261216-1/l-programme-readiness-d85-capture-never-merge' &&
+      github.run_attempt == '1'
     runs-on: ci-fleet-arm64
     timeout-minutes: 10
-    outputs:
-      policy: ${{ steps.policy.outcome }}
-      swiftlint: ${{ steps.swiftlint.outcome }}
-      swift-format: ${{ steps.swift-format.outcome }}
-      manifest: ${{ steps.manifest.outcome }}
-      docs-only: ${{ steps.paths.outputs.docs-only }}
     steps:
-      - name: Check out repository
+      - name: Check out exact formatter input
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
         with:
+          ref: fa291ee113f31aa08349b24e5ca7d19cfdf3154e
+          fetch-depth: 1
           persist-credentials: false
-          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
 
-      - name: Assert runner-baked Just is the job image's
-        id: just
-        run: test "$(command -v just)" = /usr/local/bin/just && just --version
-
-      # Make the manifest's clean checkout from the same Git objects before running policy.
-      - name: Prepare the independent manifest checkout
-        id: manifest-source
-        timeout-minutes: 5
-        run: |
-          manifest_checkout="$RUNNER_TEMP/manifest-checkout"
-          git clone --quiet --no-hardlinks --no-tags "$GITHUB_WORKSPACE" "$manifest_checkout"
-          git -C "$manifest_checkout" remote remove origin
-          test "$(git -C "$manifest_checkout" rev-parse HEAD)" = "$GITHUB_SHA"
-
-      - uses: rknightion/.github/.github/actions/setup-uv@14e57ecfd3c9af8d72aa93758da3414c589c6568 # v1.50.4
-
-      - name: Prepare the managed policy interpreter
-        id: python
-        timeout-minutes: 5
-        run: just _ci-policy-python
-
-      - name: Classify pull request paths for docs-only skipping
-        id: paths
-        if: ${{ github.event_name == 'pull_request' }}
-        timeout-minutes: 5
-        env:
-          BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
-        run: |
-          "$RUNNER_TEMP/policy-python/bin/python" -I - <<'PY'
-          import os
-          import re
-          import subprocess
-
-          COMMIT = re.compile(r"[0-9a-f]{40}")
-          REGULAR_CHANGE = re.compile(rb":(?:000000|100644) (?:000000|100644) [0-9a-f]+ [0-9a-f]+ [ADM]")
-
-          def git(*args: str) -> bytes:
-              return subprocess.check_output(["git", *args], stderr=subprocess.DEVNULL)
-
-          def docs_only(base: str, head: str) -> bool:
-              if not COMMIT.fullmatch(base) or not COMMIT.fullmatch(head):
-                  return False
-              if git("rev-parse", "--is-shallow-repository").strip() != b"false":
-                  return False
-              merge_base = git("merge-base", "--all", base, head).decode("ascii").strip()
-              if not COMMIT.fullmatch(merge_base):
-                  return False
-              changes = git(
-                  "diff", "--raw", "-z", "--no-renames", "--no-ext-diff",
-                  "--no-textconv", "--no-relative", "--ignore-submodules=none",
-                  merge_base, head, "--",
-              ).split(b"\0")
-              if len(changes) < 3 or changes.pop() or len(changes) % 2:
-                  return False
-              return all(
-                  path.startswith(b"docs/") and REGULAR_CHANGE.fullmatch(record) is not None
-                  for record, path in zip(changes[::2], changes[1::2])
-              )
-
-          try:
-              skip_swift = docs_only(os.getenv("BASE_SHA", ""), os.getenv("HEAD_SHA", ""))
-          except (OSError, subprocess.CalledProcessError, UnicodeError):
-              skip_swift = False
-
-          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-              print(f"docs-only={'true' if skip_swift else 'false'}", file=output)
-          print(
-              "Docs-only diff: skipping Linux Swift build and packaging."
-              if skip_swift
-              else "Linux Swift build required for this pull request."
-          )
-          PY
-
-      - name: Assert immutable dependency coordinates and equality
-        id: policy
-        if: ${{ !cancelled() && steps.just.outcome == 'success' && steps.python.outcome == 'success' }}
-        timeout-minutes: 5
-        run: BREWMDM_POLICY_PYTHON="$RUNNER_TEMP/policy-python/bin/python" just _ci-host
-
-      - name: Lint Swift sources with SwiftLint
-        id: swiftlint
-        if: ${{ !cancelled() && steps.just.outcome == 'success' }}
-        timeout-minutes: 5
-        env:
-          SWIFTLINT_IMAGE: ghcr.io/realm/swiftlint:0.65.1@sha256:f47e083201e47a136cda5ae847595bfe00226c444ca226fa74fa5dc648a9b057
-        run: just _ci-swiftlint
-
-      - name: Check Swift source formatting
+      - name: Capture the pinned Swift formatter output
         id: swift-format
-        if: ${{ !cancelled() && steps.just.outcome == 'success' }}
         timeout-minutes: 5
+        shell: bash
         env:
-          # Use swift-format from the existing Linux Swift 6.4.3 toolchain.
-          SWIFT_IMAGE: docker.io/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
-        run: just _ci-swift-format
-
-      - name: Parse dependency-only package manifest
-        id: manifest
-        if: ${{ !cancelled() && steps.manifest-source.outcome == 'success' }}
-        timeout-minutes: 5
-        working-directory: ${{ runner.temp }}/manifest-checkout
-        env:
-          SWIFT_MANIFEST_IMAGE: docker.io/library/swift:6.3@sha256:f2c50c083788a59d534a26c5d90b54023494a1c7d875aa6ef8c5837b0e08c7aa
-        run: just _ci-manifest
-
-  # The Linux venues: the product builds natively on both Linux architectures from the immutable
-  # agent-core and protocol commits Package.resolved pins. The fleet's runners share the host's Docker
-  # daemon, so this is not a `container:` job: the workspace streams into the pinned Swift image over
-  # stdin (see _ci-swift). The image digest is the multi-architecture index, so each runner pulls its
-  # own native image. The second container receives only the built binaries and synthetic proof
-  # script and runs as a non-root user with no network. Checkout keys are read-only and not persisted.
-  linux-swift:
-    name: Linux Swift build (${{ matrix.arch }})
-    needs: native-checks
-    if: ${{ !cancelled() && needs.native-checks.result == 'success' && (github.event_name != 'pull_request' || needs.native-checks.outputs.docs-only != 'true') }}
-    runs-on: ${{ matrix.runner }}
-    timeout-minutes: 45
-    strategy:
-      fail-fast: false
-      matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"arch":"amd64","runner":"ci-fleet-x64-medium","machine":"x86_64"}]' || '[{"arch":"amd64","runner":"ci-fleet-x64-medium","machine":"x86_64"},{"arch":"arm64","runner":"ci-fleet-arm64","machine":"aarch64"}]') }}
-    env:
-      # The official Jammy variant includes Python 3 via its LLDB packages.
-      SWIFT_IMAGE: docker.io/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
-      EXPECTED_MACHINE: ${{ matrix.machine }}
-    steps:
-      - name: Check out repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 5
-        with:
-          persist-credentials: false
-
-      - name: Assert native architecture and runner-baked tooling
+          SWIFT_IMAGE: docker.io/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2279542f
         run: |
-          test "$(uname -m)" = "$EXPECTED_MACHINE"
-          test "$(command -v just)" = /usr/local/bin/just
-          just --version
-          case "$EXPECTED_MACHINE:$(docker version --format '{{.Server.Arch}}')" in
-            x86_64:amd64|aarch64:arm64) ;;
-            *) echo 'Docker server does not match the native matrix leg' >&2; exit 1 ;;
-          esac
+          set -euo pipefail
+          source=fa291ee113f31aa08349b24e5ca7d19cfdf3154e
+          p1=Tests/BrewMDMLinuxAgentTests/LinuxHomebrewObservationTests.swift
+          p2=Tests/BrewMDMLinuxAgentTests/LinuxInventoryReportingTests.swift
+          test "$(git rev-parse HEAD)" = "$source"
+          for path in .swift-format "$p1" "$p2"; do
+            test -f "$path" && test ! -L "$path" || exit 1
+            test "$(git hash-object --no-filters -- "$path")" = "$(git rev-parse "$source:$path")"
+          done
+          test "$(uname -m)" = aarch64
+          test "$(docker image inspect --format '{{.Os}}/{{.Architecture}}' "$SWIFT_IMAGE")" = linux/arm64
 
-      - uses: rknightion/.github/.github/actions/setup-uv@14e57ecfd3c9af8d72aa93758da3414c589c6568 # v1.50.4
-
-      - name: Prepare the managed pin reader interpreter
-        timeout-minutes: 5
-        run: just _ci-policy-python
-
-      - name: Read the pinned dependency commits
-        id: pins
-        run: just _ci-pins >> "$GITHUB_OUTPUT"
-
-      - name: Check out immutable private protocol dependency
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 5
-        with:
-          repository: m7kni/brewmdm-protocol
-          ref: ${{ steps.pins.outputs.protocol }}
-          fetch-depth: 0
-          path: .private-dependencies/protocol
-          ssh-key: ${{ secrets.BREWMDM_PROTOCOL_DEPLOY_KEY }}
-          ssh-strict: true
-          persist-credentials: false
-
-      - name: Check out immutable private agent-core dependency
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        timeout-minutes: 5
-        with:
-          repository: m7kni/brewmdm-agent-core
-          ref: ${{ steps.pins.outputs.core }}
-          fetch-depth: 0
-          path: .private-dependencies/brewmdm-agent-core
-          ssh-key: ${{ secrets.BREWMDM_AGENT_CORE_DEPLOY_KEY }}
-          ssh-strict: true
-          persist-credentials: false
-
-      - name: Check the locked graph and build inside the Python-capable Swift image
-        timeout-minutes: 20
-        run: just _ci-swift > "$RUNNER_TEMP/linux-observe.tar"
-
-      - name: Prove brewmdm observe as non-root with networking disabled
-        timeout-minutes: 5
-        run: just _ci-observe < "$RUNNER_TEMP/linux-observe.tar"
-
-      # Package the exact release CLI that passed the offline proof above.
-      - name: Build and exercise native Debian and RPM packages
-        timeout-minutes: 12
-        env:
-          BREWMDM_CI_PACKAGE_OUTPUT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.arch == 'amd64' && format('{0}/linux-witness-packages', runner.temp) || '' }}
-        run: just _ci-packages "$RUNNER_TEMP/linux-observe.tar"
-
-      - name: Retain amd64 packages for the systemd witness
-        if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.arch == 'amd64' }}
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        timeout-minutes: 5
-        with:
-          name: linux-amd64-witness-packages
-          path: |
-            ${{ runner.temp }}/linux-witness-packages/brewmdm_0.0.2_amd64.deb
-            ${{ runner.temp }}/linux-witness-packages/brewmdm-0.0.2-1.x86_64.rpm
-          if-no-files-found: error
-          retention-days: 1
-
-  # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
-  # (acceptance evidence, backlog freeze, and the shared pr-metadata job: privacy sweep, actionlint,
-  # zizmor) have their own workflow and their own required sentinel, pr-metadata-success.
-  #
-  # It reads only the results of the jobs it needs and runs plain shell, so it takes the ci-fleet-x64
-  # runners (x86_64; see m7kni/ci-fleet). native-checks runs on the fleet's arm64 pool (ci-fleet-arm64):
-  # its manifest step runs a Swift image that is published for arm64 only.
-  ci-success:
-    needs: [native-checks, linux-swift]
-    if: always()
-    runs-on: ci-fleet-x64-small
-    timeout-minutes: 5
-    steps:
-      - name: Verify all jobs passed
-        env:
-          CHECK: ${{ needs.native-checks.outputs.policy }}
-          SWIFTLINT: ${{ needs.native-checks.outputs.swiftlint }}
-          SWIFT_FORMAT: ${{ needs.native-checks.outputs.swift-format }}
-          MANIFEST: ${{ needs.native-checks.outputs.manifest }}
-          NATIVE_CHECKS: ${{ needs.native-checks.result }}
-          DOCS_ONLY: ${{ github.event_name == 'pull_request' && needs.native-checks.outputs.docs-only == 'true' }}
-          LINUX_SWIFT: ${{ needs.linux-swift.result }}
-        run: |
-          if [ "$CHECK" != "success" ]; then echo "dependency policy did not succeed: $CHECK"; exit 1; fi
-          if [ "$SWIFTLINT" != "success" ]; then echo "SwiftLint did not succeed: $SWIFTLINT"; exit 1; fi
-          if [ "$SWIFT_FORMAT" != "success" ]; then echo "swift-format did not succeed: $SWIFT_FORMAT"; exit 1; fi
-          if [ "$MANIFEST" != "success" ]; then echo "manifest did not succeed: $MANIFEST"; exit 1; fi
-          if [ "$NATIVE_CHECKS" != "success" ]; then echo "native checks did not succeed: $NATIVE_CHECKS"; exit 1; fi
-          case "$LINUX_SWIFT:$DOCS_ONLY" in
-            success:*|skipped:true) ;;
-            *) echo "Linux Swift builds did not succeed: $LINUX_SWIFT (docs-only=$DOCS_ONLY)"; exit 1 ;;
-          esac
-          echo "CI passed."
+          tar -cf - -- .swift-format "$p1" "$p2" |
+            docker run --rm -i --pull=never --network none --user 65534:65534 \
+              --cap-drop ALL --security-opt no-new-privileges --entrypoint /bin/sh "$SWIFT_IMAGE" \
+              -ec 'cd "$(mktemp -d)"; tar --no-same-owner -xf -;
+                version=$(swift --version);
+                printf "%s\n" "$version" | grep -Fq "Swift version 6.4.3 (swift-6.4.3-RELEASE)";
+                exec /bin/sh -eu -c "$1" swift-format-capture "$2" "$3"' \
+              swift-format-capture '
+                swift format format --in-place --configuration .swift-format "$@"
+                for path in "$@"; do
+                  status=0
+                  grep -Eq "::|##\[|^D85 (BEGIN|END|OUTPUT SHA256) " "$path" || status=$?
+                  test "$status" -eq 1 || { printf "Unexpected log control marker or read error\n" >&2; exit 1; }
+                  test "$(tail -c 1 -- "$path" | od -An -tu1 | tr -d "[:space:]")" = 10
+                done
+                for path in "$@"; do
+                  printf "D85 BEGIN %s\n" "$path"
+                  cat -- "$path"
+                  printf "D85 END %s\n" "$path"
+                  printf "D85 OUTPUT SHA256 "
+                  sha256sum -- "$path"
+                done
+              ' "$p1" "$p2"
