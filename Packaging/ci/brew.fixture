@@ -5,16 +5,25 @@ set -eu
 if [ -f /work/cache-required ]; then
     case "$*" in
         '--version') printf '%s\n' 'Homebrew 7.0.19' ;;
-        'list --formula -1') printf '%s\n' 'tree' ;;
-        'info --json=v2 --installed'|'outdated --json=v2')
+        'list --formula -1')
+            if [ -f /work/keg-fallback ]; then printf '%s\n' 'hello'; fi
+            printf '%s\n' 'tree'
+            ;;
+        'info --json=v2 --installed'|'outdated --json=v2'|'info --json=v2 --formula -- '*)
             if [ -n "${HOMEBREW_NO_INSTALL_FROM_API:-}" ] || [ ! -r "${HOMEBREW_CACHE:-/nonexistent}/api/installed.fixture" ]; then
                 echo 'Homebrew API data unavailable: download lock permission denied' >&2
                 exit 1
             fi
             test ! -w "$HOMEBREW_CACHE/api"
-            case "$1" in
-                info) cat "$HOMEBREW_CACHE/api/installed.fixture" ;;
-                outdated) cat "$HOMEBREW_CACHE/api/outdated.fixture" ;;
+            case "$*" in
+                'info --json=v2 --installed') cat "$HOMEBREW_CACHE/api/installed.fixture" ;;
+                'outdated --json=v2') cat "$HOMEBREW_CACHE/api/outdated.fixture" ;;
+                'info --json=v2 --formula -- homebrew/core/tree'|\
+                'info --json=v2 --formula -- homebrew/core/hello homebrew/core/tree'|\
+                'info --json=v2 --formula -- homebrew/core/tree homebrew/core/hello')
+                    cat "$HOMEBREW_CACHE/api/catalogue.fixture"
+                    ;;
+                *) exit 2 ;;
             esac
             ;;
         *) exit 2 ;;

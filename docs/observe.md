@@ -33,8 +33,10 @@ location alone does not supply the missing metadata or rule out a download lock.
 The version list and install receipts are not a substitute for the JSON inventory. They do
 not tell the observer whether a newer version is available. An unlinked keg does not tell it
 whether the formula is keg-only. Both facts are required by the inventory format; v2 also
-requires Homebrew's separate outdated evidence. The observer reports unavailable rather than
-turning incomplete evidence into an empty list or guessing those values.
+requires Homebrew's separate outdated evidence. Even when the installed and outdated queries
+agree, Homebrew may have fallen back to the installed keg recipe. For both formats, the
+observer checks that each installed formula resolves by its tap-qualified name in the local
+catalogue and that its inventory facts agree. Missing or conflicting evidence yields no snapshot.
 
 For a Homebrew 7 installation that uses the API, an administrator can stage a read-only copy
 of Homebrew's API cache for the observer. As the Homebrew owner, outside the observer, use
@@ -42,8 +44,10 @@ of Homebrew's API cache for the observer. As the Homebrew owner, outside the obs
 `brew info --json=v2 --installed` and `brew outdated --json=v2` at the same fresh staging
 directory on the target architecture. Run both with network access while preparing the
 cache, then copy the resulting `api` directory, including its generated files and modification
-times, to `/var/cache/brewmdm/homebrew/api`. Make it readable but not writable by the observing
-account. Do not share the owner's home or grant the observer write access to the prefix.
+times, to `/var/cache/brewmdm/homebrew/api`. Keep the cache, its parent directories and resolved
+link targets under trusted administrator control. Make the cache readable by the observer and
+not writable by untrusted users. Do not share the owner's home or grant the observer write
+access to the prefix.
 
 When that directory exists, the observer points Homebrew at the staged cache and keeps auto-update
 turned off. Use Homebrew's normal API mode; do not set `HOMEBREW_NO_INSTALL_FROM_API` or override

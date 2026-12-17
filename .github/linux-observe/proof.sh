@@ -28,7 +28,10 @@ cat >"$brew" <<'FIXTURE'
 set -eu
 if [ "$#" -eq 1 ] && [ "$1" = '--version' ]; then
     printf '%s\n' 'Homebrew 4.6.0'
-elif [ "$#" -eq 3 ] && [ "$1" = info ] && [ "$2" = '--json=v2' ] && [ "$3" = '--installed' ]; then
+elif { [ "$#" -eq 3 ] && [ "$1" = info ] && [ "$2" = '--json=v2' ] && [ "$3" = '--installed' ]; } ||
+    { [ "$#" -eq 5 ] && [ "$*" = 'info --json=v2 --formula -- homebrew/core/tree' ]; }; then
+    test "${HOMEBREW_NO_INSTALL_FROM_API:-}" = 1
+    test -z "${HOMEBREW_CACHE:-}"
     printf '%s\n' '{"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"2.2.1","installed_on_request":true}],"linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":true,"license":"GPL-2.0-only"}],"casks":[]}'
 elif [ "$#" -eq 3 ] && [ "$1" = list ] && [ "$2" = '--formula' ] && [ "$3" = '-1' ]; then
     printf '%s\n' 'tree'

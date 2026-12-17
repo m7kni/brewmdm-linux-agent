@@ -56,7 +56,7 @@ private func snapshot(_ seconds: TimeInterval, installed: String) throws -> Data
     try LinuxHomebrewObservation.collectSnapshot(at: Date(timeIntervalSince1970: seconds)) { probe in
         switch probe {
         case .version: Data("Homebrew 4.6.0\n".utf8)
-        case .installed:
+        case .installed, .catalogue:
             Data(
                 #"""
                 {"formulae":[{"name":"tree","tap":"homebrew/core",

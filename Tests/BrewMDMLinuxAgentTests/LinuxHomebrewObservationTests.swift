@@ -11,7 +11,7 @@ func observesInstalledFormula() throws {
         case .version: Data("Homebrew 4.6.0\n".utf8)
         case .formulaNames: Data("tree\n".utf8)
         case .outdated: throw LinuxHomebrewObservation.Unavailable.inventory
-        case .installed:
+        case .installed, .catalogue:
             Data(
                 """
                 {"formulae":[{"name":"tree","tap":"homebrew/core",
@@ -42,7 +42,7 @@ func distinguishesEmptyFromIncompleteInventory() throws {
             case .version: Data("Homebrew 4.6.0\n".utf8)
             case .formulaNames: Data(list.utf8)
             case .outdated: throw LinuxHomebrewObservation.Unavailable.inventory
-            case .installed: Data(#"{"formulae":[],"casks":[]}"#.utf8)
+            case .installed, .catalogue: Data(#"{"formulae":[],"casks":[]}"#.utf8)
             }
         }
     }
@@ -62,7 +62,7 @@ func refusesMalformedFacts() {
         try LinuxHomebrewObservation.collect(at: Date()) { probe in
             switch probe {
             case .version: Data("Homebrew 4.6.0\n".utf8)
-            case .formulaNames, .installed, .outdated: Data()
+            case .formulaNames, .installed, .outdated, .catalogue: Data()
             }
         }
     }

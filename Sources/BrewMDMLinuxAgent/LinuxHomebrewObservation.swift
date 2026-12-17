@@ -38,8 +38,9 @@ public enum LinuxHomebrewObservation {
         return data
     }
 
-    enum Probe {
+    enum Probe: Equatable {
         case version, installed, formulaNames, outdated
+        case catalogue([String])
 
         var arguments: [String] {
             switch self {
@@ -47,13 +48,14 @@ public enum LinuxHomebrewObservation {
             case .installed: ["info", "--json=v2", "--installed"]
             case .formulaNames: ["list", "--formula", "-1"]
             case .outdated: ["outdated", "--json=v2"]
+            case .catalogue(let names): ["info", "--json=v2", "--formula", "--"] + names
             }
         }
 
         var maximumBytes: Int {
             switch self {
             case .version: 64 * 1024
-            case .installed, .outdated: 64 * 1024 * 1024
+            case .installed, .outdated, .catalogue: 64 * 1024 * 1024
             case .formulaNames: HomebrewInventoryLimits.maximumContentEncodedBytes
             }
         }
@@ -85,7 +87,7 @@ public enum LinuxHomebrewObservation {
 
         do {
             let content = try LinuxAgentCore.InventorySource.decodeAndProject(run(.installed))
-            try requireCompleteInventory(content, names: run(.formulaNames))
+            try requireCompleteInventory(content, run: run)
             let snapshot = HomebrewInventorySnapshotV1(
                 collectedAt: collectionTime(date),
                 agentVersion: agentVersion,
@@ -117,21 +119,35 @@ public enum LinuxHomebrewObservation {
                 agentVersion: agentVersion,
                 endpointUpdateVariant: BrewMDMAgentBuild.variant.endpointUpdateVariant
             )
-            // The pinned encoder already verifies structure and hash. Read back its installed
-            // projection to apply the Linux rack check without projecting the raw input twice.
+            // Reuse the pinned encoder's installed projection for the Linux completeness checks.
             let snapshot = try JSONDecoder().decode(HomebrewInventorySnapshotV2.self, from: body)
-            try requireCompleteInventory(snapshot.content.installed, names: run(.formulaNames))
+            try requireCompleteInventory(snapshot.content.installed, run: run)
             return body
         } catch {
             throw Unavailable.inventory
         }
     }
 
-    private static func requireCompleteInventory(_ content: HomebrewInventoryContentV1, names: Data) throws {
-        // `info` can omit a rack if metadata fails to load. `list` can enumerate racks without metadata.
-        guard let names = String(data: names, encoding: .utf8),
+    private static func requireCompleteInventory(
+        _ content: HomebrewInventoryContentV1,
+        run: (Probe) throws -> Data
+    ) throws {
+        // `info --installed` can omit a rack. `list` can enumerate racks without metadata.
+        guard content.casks.isEmpty,
+            let names = String(data: try run(.formulaNames), encoding: .utf8),
             names.split(separator: "\n").map(String.init).sorted() == content.formulae.map(\.identity.token).sorted()
         else { throw Unavailable.inventory }
+        guard !content.formulae.isEmpty else { return }
+
+        // The installed query can fall back to the keg recipe. Resolve each tap-qualified name
+        // through Homebrew's named formula query instead, and require the same projected facts.
+        let references = try content.formulae.map { formula in
+            guard let tap = formula.identity.tap else { throw Unavailable.inventory }
+            return HomebrewPackageReferenceV1(kind: .formula, identity: "\(tap)/\(formula.identity.token)")
+        }
+        let qualifiedNames = try canonicalizeHomebrewPackageReferencesV1(references).map(\.identity)
+        let catalogue = try LinuxAgentCore.InventorySource.decodeAndProject(run(.catalogue(qualifiedNames)))
+        guard catalogue == content else { throw Unavailable.inventory }
     }
 
     private static func collectionTime(_ date: Date) -> String {

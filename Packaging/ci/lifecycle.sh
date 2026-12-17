@@ -86,7 +86,10 @@ grep -Fq '"contentHash":' out
 require_unavailable() {
     local status=0
     observe "$@" >out 2>err || status=$?
-    test "$status" -eq 1
+    if [[ $status != 1 ]]; then
+        printf 'Expected unavailable (exit 1), got %s\n' "$status" >&2
+        exit 1
+    fi
     test ! -s out
     grep -Fxq 'unavailable: Homebrew inventory could not be read or was incomplete' err
 }
@@ -100,6 +103,7 @@ cache=/var/cache/brewmdm/homebrew/api
 install -d -m 0755 "$cache"
 printf '%s\n' '{"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"2.2.1","installed_on_request":true}],"linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":true,"license":"GPL-2.0-only"}],"casks":[]}' >"$cache/installed.fixture"
 chmod 0444 "$cache/installed.fixture"
+install -m 0444 "$cache/installed.fixture" "$cache/catalogue.fixture"
 echo 'Observe a non-empty inventory using the staged read-only Homebrew cache'
 observe >out 2>err || { printf 'Prepared Homebrew cache did not yield inventory\n' >&2; exit 1; }
 test ! -s err
@@ -116,6 +120,24 @@ test "$(wc -l <out)" -eq 1
 grep -Fq '"token":"tree"' out
 grep -Fq '"currentVersion":"2.2.2"' out
 printf 'Read-only Homebrew cache: missing metadata refused, inventory and outdated evidence observed\n'
+
+# All three old probes succeed and agree: the installed recipe makes the second keg look current.
+# The named catalogue query also succeeds, but only resolves the first formula.
+sed 's/"outdated":true/"outdated":false/' "$cache/installed.fixture" >catalogue.fixture
+install -m 0444 catalogue.fixture "$cache/catalogue.fixture"
+cat >keg.fixture <<'JSON'
+{"formulae":[
+  {"name":"tree","tap":"homebrew/core","installed":[{"version":"2.2.1","installed_on_request":true}],"linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":false,"license":"GPL-2.0-only"},
+  {"name":"hello","tap":"homebrew/core","installed":[{"version":"2.12.3","installed_on_request":true}],"linked_keg":"2.12.3","keg_only":false,"pinned":false,"outdated":false}
+],"casks":[]}
+JSON
+install -m 0444 keg.fixture "$cache/installed.fixture"
+printf '%s\n' '{"formulae":[],"casks":[]}' >"$cache/outdated.fixture"
+touch /work/keg-fallback
+echo 'Require catalogue evidence despite a successful keg fallback'
+require_unavailable
+require_unavailable --format=v2
+echo 'Keg fallback with missing catalogue metadata refused in both formats'
 
 case "$format" in
     deb) dpkg --remove brewmdm; dpkg --purge brewmdm ;;
