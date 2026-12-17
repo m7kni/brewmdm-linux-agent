@@ -33,12 +33,31 @@ location alone does not supply the missing metadata or rule out a download lock.
 The version list and install receipts are not a substitute for the JSON inventory. They do
 not tell the observer whether a newer version is available. An unlinked keg does not tell it
 whether the formula is keg-only. Both facts are required by the inventory format; v2 also
-requires Homebrew's separate outdated evidence. The observer reports unavailable rather than
-turning incomplete evidence into an empty list or guessing those values.
+requires Homebrew's separate outdated evidence. Even when the installed and outdated queries
+agree, Homebrew may have fallen back to the installed keg recipe or found a namesake in another
+tap. For both formats, the Linux observer reports formulae only. It reads the tap from every
+installed keg's receipt in the default Cellar and checks that the same tap-qualified name
+resolves through Homebrew's local catalogue with matching inventory facts. Missing receipts or
+conflicting evidence yield no snapshot.
 
-Successful offline observation of a standard Homebrew 7 install is not yet supported. It
-needs a Homebrew inventory source that provides those facts to a non-owner without fetching
-metadata or taking a write lock. Do not loosen the service restrictions to work around this.
+For a Homebrew 7 installation that uses the API, an administrator can stage a read-only copy
+of Homebrew's API cache for the observer. As the Homebrew owner, outside the observer, use
+[Homebrew's `HOMEBREW_CACHE` setting](https://docs.brew.sh/Manpage#environment) to point both
+`brew info --json=v2 --installed` and `brew outdated --json=v2` at the same fresh staging
+directory on the target architecture. Run both with network access while preparing the
+cache, then copy the resulting `api` directory, including its generated files and modification
+times, to `/var/cache/brewmdm/homebrew/api`. Keep the cache, its parent directories and resolved
+link targets under trusted administrator control. Make the cache readable by the observer and
+not writable by untrusted users. Do not share the owner's home or grant the observer write
+access to the prefix.
+
+When that directory exists, the observer points Homebrew at the staged cache and keeps auto-update
+turned off. Use Homebrew's normal API mode; do not set `HOMEBREW_NO_INSTALL_FROM_API` or override
+the observer's cache settings in system or prefix configuration. Without a staged cache, the
+observer retains its local-checkout mode. Outdated status is relative to the staged metadata;
+refresh it outside the observer and between observations. An incomplete cache may still cause
+Homebrew to attempt a download; keep the offline and read-only execution boundary in place.
+The packaged service has not yet been shown to succeed with an official Homebrew 7 installation.
 
 ## Execution boundary
 

@@ -54,6 +54,10 @@ struct LinuxInventoryReportingTests {
             withUnsafeCurrentTask { $0?.cancel() }
             return try await reporting.report(
                 at: Date(timeIntervalSince1970: 0),
+                receiptTap: { _, _, _ in
+                    Issue.record("A report cancelled before collection read a receipt")
+                    throw LinuxHomebrewObservation.Unavailable.inventory
+                },
                 run: { _ in
                     Issue.record("A report cancelled before collection ran a probe")
                     throw LinuxHomebrewObservation.Unavailable.homebrew
@@ -163,6 +167,7 @@ struct LinuxInventoryReportingTests {
         await #expect(throws: LinuxHomebrewObservation.Unavailable.inventory) {
             try await reporting.report(
                 at: Date(timeIntervalSince1970: 0),
+                receiptTap: { _, _, _ in "homebrew/core" },
                 run: { probe in
                     if case .formulaNames = probe { return Data("tree\nmissing\n".utf8) }
                     return probeOutput(probe, installed: "2.2.1")
@@ -193,6 +198,7 @@ private func makeReporting(_ sink: InventoryFixture) -> LinuxInventoryReporting 
 private func report(_ reporting: LinuxInventoryReporting, at seconds: TimeInterval, installed: String) async throws -> Reporter.Delivery {
     try await reporting.report(
         at: Date(timeIntervalSince1970: seconds),
+        receiptTap: { _, _, _ in "homebrew/core" },
         run: { probe in
             probeOutput(probe, installed: installed)
         })
@@ -201,7 +207,8 @@ private func report(_ reporting: LinuxInventoryReporting, at seconds: TimeInterv
 private func probeOutput(_ probe: LinuxHomebrewObservation.Probe, installed: String) -> Data {
     switch probe {
     case .version: Data("Homebrew 4.6.0\n".utf8)
-    case .installed:
+    case .cellar: Data("/home/linuxbrew/.linuxbrew/Cellar\n".utf8)
+    case .installed, .catalogue:
         Data(
             #"""
             {"formulae":[{"name":"tree","tap":"homebrew/core",

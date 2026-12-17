@@ -27,7 +27,7 @@ do {
         let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: frame)
         let outdated = snapshot.content.outdated
         guard outdated.formulae.count == 1, let formula = outdated.formulae.first,
-            formula.identity.kind == .formula, formula.identity.tap == "homebrew/core",
+            formula.identity.kind == .formula, formula.identity.tap == "fixture_owner/local.tap",
             formula.identity.token == "tree", formula.installedVersions == ["2.2.1"],
             formula.currentVersion == "2.2.2", outdated.casks.isEmpty,
             snapshot.content.catalogueMetadata.isEmpty
@@ -45,7 +45,7 @@ do {
     }
     guard versions.homebrewVersion == "4.6.0", content.casks.isEmpty,
         content.formulae.count == 1, let formula = content.formulae.first,
-        formula.identity.tap == "homebrew/core", formula.identity.token == "tree",
+        formula.identity.tap == "fixture_owner/local.tap", formula.identity.token == "tree",
         formula.installed == [.init(version: "2.2.1", installedOnRequest: true)]
     else {
         fail("Unexpected observation fixture inventory")
