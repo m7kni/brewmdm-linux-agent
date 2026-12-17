@@ -6,10 +6,11 @@ import Testing
 
 @Test("captures installed formula facts in a conformant JSON snapshot")
 func observesInstalledFormula() throws {
-    let snapshot = try LinuxHomebrewObservation.collect(at: Date(timeIntervalSince1970: 0)) { probe in
+    let snapshot = try LinuxHomebrewObservation.collect(at: Date(timeIntervalSince1970: 0), receiptTap: { _, _, _ in "homebrew/core" }) { probe in
         switch probe {
         case .version: Data("Homebrew 4.6.0\n".utf8)
         case .formulaNames: Data("tree\n".utf8)
+        case .cellar: Data("/home/linuxbrew/.linuxbrew/Cellar\n".utf8)
         case .outdated: throw LinuxHomebrewObservation.Unavailable.inventory
         case .installed, .catalogue:
             Data(
@@ -37,11 +38,11 @@ func observesInstalledFormula() throws {
 @Test("a blank result and a missing formula are not treated the same")
 func distinguishesEmptyFromIncompleteInventory() throws {
     func collect(list: String) throws -> HomebrewInventorySnapshotV1 {
-        try LinuxHomebrewObservation.collect(at: Date(timeIntervalSince1970: 0)) { probe in
+        try LinuxHomebrewObservation.collect(at: Date(timeIntervalSince1970: 0), receiptTap: missingReceipt) { probe in
             switch probe {
             case .version: Data("Homebrew 4.6.0\n".utf8)
             case .formulaNames: Data(list.utf8)
-            case .outdated: throw LinuxHomebrewObservation.Unavailable.inventory
+            case .outdated, .cellar: throw LinuxHomebrewObservation.Unavailable.inventory
             case .installed, .catalogue: Data(#"{"formulae":[],"casks":[]}"#.utf8)
             }
         }
@@ -56,15 +57,19 @@ func distinguishesEmptyFromIncompleteInventory() throws {
 @Test("unreadable version and inventory evidence are reported as unavailable")
 func refusesMalformedFacts() {
     #expect(throws: LinuxHomebrewObservation.Unavailable.version) {
-        try LinuxHomebrewObservation.collect(at: Date()) { _ in Data() }
+        try LinuxHomebrewObservation.collect(at: Date(), receiptTap: missingReceipt) { _ in Data() }
     }
     #expect(throws: LinuxHomebrewObservation.Unavailable.inventory) {
-        try LinuxHomebrewObservation.collect(at: Date()) { probe in
+        try LinuxHomebrewObservation.collect(at: Date(), receiptTap: missingReceipt) { probe in
             switch probe {
             case .version: Data("Homebrew 4.6.0\n".utf8)
-            case .formulaNames, .installed, .outdated, .catalogue: Data()
+            case .formulaNames, .installed, .outdated, .cellar, .catalogue: Data()
             }
         }
     }
+}
+
+private func missingReceipt(_: String, _: String, _: String) throws -> String {
+    throw LinuxHomebrewObservation.Unavailable.inventory
 }
 #endif

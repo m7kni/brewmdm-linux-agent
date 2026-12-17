@@ -53,7 +53,7 @@ func retainsLinuxInventoryAfterLostReply() async throws {
 }
 
 private func snapshot(_ seconds: TimeInterval, installed: String) throws -> Data {
-    try LinuxHomebrewObservation.collectSnapshot(at: Date(timeIntervalSince1970: seconds)) { probe in
+    try LinuxHomebrewObservation.collectSnapshot(at: Date(timeIntervalSince1970: seconds), receiptTap: { _, _, _ in "homebrew/core" }) { probe in
         switch probe {
         case .version: Data("Homebrew 4.6.0\n".utf8)
         case .installed, .catalogue:
@@ -65,6 +65,7 @@ private func snapshot(_ seconds: TimeInterval, installed: String) throws -> Data
                   "casks":[]}
                 """#.utf8)
         case .formulaNames: Data("tree\n".utf8)
+        case .cellar: Data("/home/linuxbrew/.linuxbrew/Cellar\n".utf8)
         case .outdated:
             Data(
                 #"""

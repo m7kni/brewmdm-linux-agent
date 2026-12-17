@@ -34,9 +34,11 @@ The version list and install receipts are not a substitute for the JSON inventor
 not tell the observer whether a newer version is available. An unlinked keg does not tell it
 whether the formula is keg-only. Both facts are required by the inventory format; v2 also
 requires Homebrew's separate outdated evidence. Even when the installed and outdated queries
-agree, Homebrew may have fallen back to the installed keg recipe. For both formats, the
-observer checks that each installed formula resolves by its tap-qualified name in the local
-catalogue and that its inventory facts agree. Missing or conflicting evidence yields no snapshot.
+agree, Homebrew may have fallen back to the installed keg recipe or found a namesake in another
+tap. For both formats, the Linux observer reports formulae only. It reads the tap from every
+installed keg's receipt in the default Cellar and checks that the same tap-qualified name
+resolves through Homebrew's local catalogue with matching inventory facts. Missing receipts or
+conflicting evidence yield no snapshot.
 
 For a Homebrew 7 installation that uses the API, an administrator can stage a read-only copy
 of Homebrew's API cache for the observer. As the Homebrew owner, outside the observer, use
