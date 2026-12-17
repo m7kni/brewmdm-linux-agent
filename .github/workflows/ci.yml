@@ -37,7 +37,7 @@ jobs:
         timeout-minutes: 5
         shell: bash
         env:
-          SWIFT_IMAGE: docker.io/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2279542f
+          SWIFT_IMAGE: docker.io/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
         run: |
           set -euo pipefail
           source=fa291ee113f31aa08349b24e5ca7d19cfdf3154e
