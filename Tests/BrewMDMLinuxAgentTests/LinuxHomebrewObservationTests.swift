@@ -13,7 +13,7 @@ func observesInstalledFormula(tap: String) throws {
           "linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":false,
           "license":"GPL-2.0-only"}],"casks":[]}
         """.utf8)
-    let snapshot = try LinuxHomebrewObservation.collect(at: Date(timeIntervalSince1970: 0), receiptTap: { _, _, _ in tap }) { probe in
+    let snapshot = try LinuxHomebrewObservation.collect(at: Date(timeIntervalSince1970: 0), receiptTap: { _, _, _ in tap }, run: { probe in
         switch probe {
         case .version: Data("Homebrew 4.6.0\n".utf8)
         case .formulaNames: Data("tree\n".utf8)
@@ -22,7 +22,7 @@ func observesInstalledFormula(tap: String) throws {
         case .catalogue(let names) where names == ["\(tap)/tree"]: installed
         case .outdated, .catalogue: throw LinuxHomebrewObservation.Unavailable.inventory
         }
-    }
+    })
     let output = try LinuxHomebrewObservation.encodeLine(snapshot)
     let decoded = try HomebrewInventoryConformance.decodeSnapshot(from: output)
     let formula = try #require(decoded.content.formulae.first)
