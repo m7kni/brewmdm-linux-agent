@@ -7,17 +7,22 @@ import Glibc
 /// Reads the default Linux Homebrew installation without enrolling or uploading.
 public enum LinuxHomebrewObservation {
     private static let agentVersion = "0.0.0-dev"
+    private static let prefix = "/home/linuxbrew/.linuxbrew"
+
+    typealias ReceiptTap = (_ cellar: String, _ formula: String, _ version: String) throws -> String
 
     /// Returns a verified snapshot, or throws when the local facts are unavailable.
     public static func collect() throws -> HomebrewInventorySnapshotV1 {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
-        return try collect(at: Date(), run: capture)
+        let environment = probeEnvironment()
+        return try collect(at: Date(), receiptTap: readReceiptTap) { try capture($0, environment: environment) }
     }
 
     /// Returns validated v2 wire bytes without a trailing newline. Does not send or store them.
     public static func collectSnapshot() throws -> Data {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
-        return try collectSnapshot(at: Date(), run: capture)
+        let environment = probeEnvironment()
+        return try collectSnapshot(at: Date(), receiptTap: readReceiptTap) { try capture($0, environment: environment) }
     }
 
     package static func collectSnapshotLine() throws -> Data {
@@ -36,8 +41,9 @@ public enum LinuxHomebrewObservation {
         return data
     }
 
-    enum Probe {
-        case version, installed, formulaNames, outdated
+    enum Probe: Equatable {
+        case version, installed, formulaNames, outdated, cellar
+        case catalogue([String])
 
         var arguments: [String] {
             switch self {
@@ -45,13 +51,15 @@ public enum LinuxHomebrewObservation {
             case .installed: ["info", "--json=v2", "--installed"]
             case .formulaNames: ["list", "--formula", "-1"]
             case .outdated: ["outdated", "--json=v2"]
+            case .cellar: ["--cellar"]
+            case .catalogue(let names): ["info", "--json=v2", "--formula", "--"] + names
             }
         }
 
         var maximumBytes: Int {
             switch self {
-            case .version: 64 * 1024
-            case .installed, .outdated: 64 * 1024 * 1024
+            case .version, .cellar: 64 * 1024
+            case .installed, .outdated, .catalogue: 64 * 1024 * 1024
             case .formulaNames: HomebrewInventoryLimits.maximumContentEncodedBytes
             }
         }
@@ -71,7 +79,11 @@ public enum LinuxHomebrewObservation {
         }
     }
 
-    static func collect(at date: Date, run: (Probe) throws -> Data) throws -> HomebrewInventorySnapshotV1 {
+    static func collect(
+        at date: Date,
+        receiptTap: ReceiptTap,
+        run: (Probe) throws -> Data
+    ) throws -> HomebrewInventorySnapshotV1 {
         let versions: HomebrewInventorySourceVersionsV1
         do {
             versions = try LinuxAgentCore.InventorySource.parseVersions(run(.version))
@@ -83,7 +95,7 @@ public enum LinuxHomebrewObservation {
 
         do {
             let content = try LinuxAgentCore.InventorySource.decodeAndProject(run(.installed))
-            try requireCompleteInventory(content, names: run(.formulaNames))
+            try requireCompleteInventory(content, receiptTap: receiptTap, run: run)
             let snapshot = HomebrewInventorySnapshotV1(
                 collectedAt: collectionTime(date),
                 agentVersion: agentVersion,
@@ -98,7 +110,7 @@ public enum LinuxHomebrewObservation {
         }
     }
 
-    static func collectSnapshot(at date: Date, run: (Probe) throws -> Data) throws -> Data {
+    static func collectSnapshot(at date: Date, receiptTap: ReceiptTap, run: (Probe) throws -> Data) throws -> Data {
         let versionOutput = try run(.version)
         do {
             // Keep the version diagnostic ahead of inventory probes, as for v1.
@@ -115,21 +127,92 @@ public enum LinuxHomebrewObservation {
                 agentVersion: agentVersion,
                 endpointUpdateVariant: BrewMDMAgentBuild.variant.endpointUpdateVariant
             )
-            // The pinned encoder already verifies structure and hash. Read back its installed
-            // projection to apply the Linux rack check without projecting the raw input twice.
+            // Reuse the pinned encoder's installed projection for the Linux completeness checks.
             let snapshot = try JSONDecoder().decode(HomebrewInventorySnapshotV2.self, from: body)
-            try requireCompleteInventory(snapshot.content.installed, names: run(.formulaNames))
+            try requireCompleteInventory(snapshot.content.installed, receiptTap: receiptTap, run: run)
             return body
         } catch {
             throw Unavailable.inventory
         }
     }
 
-    private static func requireCompleteInventory(_ content: HomebrewInventoryContentV1, names: Data) throws {
-        // `info` can omit a rack if metadata fails to load. `list` can enumerate racks without metadata.
-        guard let names = String(data: names, encoding: .utf8),
+    private static func requireCompleteInventory(
+        _ content: HomebrewInventoryContentV1,
+        receiptTap: ReceiptTap,
+        run: (Probe) throws -> Data
+    ) throws {
+        // `info --installed` can omit a rack. `list` can enumerate racks without metadata.
+        guard content.casks.isEmpty,
+            let names = String(data: try run(.formulaNames), encoding: .utf8),
             names.split(separator: "\n").map(String.init).sorted() == content.formulae.map(\.identity.token).sorted()
         else { throw Unavailable.inventory }
+        guard !content.formulae.isEmpty else { return }
+
+        // Use Homebrew's default Cellar locations only. A namesake from another tap can match
+        // the rack and outdated probes, so confirm each keg's original tap before querying.
+        let location = try run(.cellar)
+        let defaultCellars = ["\(prefix)/Cellar", "\(prefix)/Homebrew/Cellar"]
+        guard let cellar = defaultCellars.first(where: { Data("\($0)\n".utf8) == location }) else { throw Unavailable.inventory }
+        let qualifiedNames = try content.formulae.map { formula in
+            try catalogueName(for: formula, cellar: cellar, receiptTap: receiptTap)
+        }
+        let catalogue = try LinuxAgentCore.InventorySource.decodeAndProject(run(.catalogue(qualifiedNames)))
+        guard catalogue == content else { throw Unavailable.inventory }
+    }
+
+    private static func catalogueName(
+        for formula: HomebrewInventoryFormulaV1,
+        cellar: String,
+        receiptTap: ReceiptTap
+    ) throws -> String {
+        let token = formula.identity.token
+        guard let tap = formula.identity.tap, !formula.installed.isEmpty else { throw Unavailable.inventory }
+        let name = "\(tap)/\(token)"
+        // Older Homebrew accepts '+' in a checkout repository name. Validate the local
+        // components here; the receipt and Homebrew's named lookup still have to agree.
+        guard name.range(of: #"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.+-]+/[A-Za-z0-9_+@.-]+\z"#, options: .regularExpression) != nil,
+            !name.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
+        else { throw Unavailable.inventory }
+        for keg in formula.installed {
+            let version = keg.version
+            guard version != ".", version != "..", !version.utf8.contains(0), !version.contains("/"),
+                try receiptTap(cellar, token, version).utf8.elementsEqual(tap.utf8)
+            else { throw Unavailable.inventory }
+        }
+        return name
+    }
+
+    private static func readReceiptTap(cellar: String, formula: String, version: String) throws -> String {
+        let dirFlags = O_RDONLY | O_DIRECTORY | O_CLOEXEC | O_NOFOLLOW
+        // The administrator may place the Cellar on another filesystem. Do not follow links
+        // from racks, kegs or receipts within that trusted Cellar.
+        let cellarFD = open(cellar, O_RDONLY | O_DIRECTORY | O_CLOEXEC)
+        guard cellarFD >= 0 else { throw Unavailable.inventory }
+        defer { close(cellarFD) }
+        let rackFD = openat(cellarFD, formula, dirFlags)
+        guard rackFD >= 0 else { throw Unavailable.inventory }
+        defer { close(rackFD) }
+        let kegFD = openat(rackFD, version, dirFlags)
+        guard kegFD >= 0 else { throw Unavailable.inventory }
+        defer { close(kegFD) }
+        let receiptFD = openat(kegFD, "INSTALL_RECEIPT.json", O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
+        guard receiptFD >= 0 else { throw Unavailable.inventory }
+        let receipt = FileHandle(fileDescriptor: receiptFD, closeOnDealloc: true)
+        defer { try? receipt.close() }
+
+        let limit = 4 * 1024 * 1024
+        var info = stat()
+        guard fstat(receiptFD, &info) == 0, (info.st_mode & mode_t(S_IFMT)) == mode_t(S_IFREG), info.st_size <= limit
+        else { throw Unavailable.inventory }
+        var data = Data()
+        while let chunk = try receipt.read(upToCount: min(64 * 1024, limit + 1 - data.count)), !chunk.isEmpty {
+            guard chunk.count <= limit - data.count else { throw Unavailable.inventory }
+            data.append(chunk)
+        }
+        guard let document = try JSONSerialization.jsonObject(with: data) as? [String: Any],
+            let source = document["source"] as? [String: Any], let tap = source["tap"] as? String
+        else { throw Unavailable.inventory }
+        return tap
     }
 
     private static func collectionTime(_ date: Date) -> String {
@@ -138,8 +221,27 @@ public enum LinuxHomebrewObservation {
         return clock.string(from: date)
     }
 
-    private static func capture(_ probe: Probe) throws -> Data {
-        let brew = "/home/linuxbrew/.linuxbrew/bin/brew"
+    private static func probeEnvironment() -> [String: String] {
+        var environment = [
+            "HOME": "/nonexistent",
+            "PATH": "/usr/bin:/bin",
+            "LC_ALL": "C.UTF-8",
+            "HOMEBREW_NO_ANALYTICS": "1",
+            "HOMEBREW_NO_ASK": "1",
+            "HOMEBREW_NO_AUTO_UPDATE": "1",
+        ]
+        let cache = "/var/cache/brewmdm/homebrew"
+        var isDirectory: ObjCBool = false
+        if FileManager.default.fileExists(atPath: "\(cache)/api", isDirectory: &isDirectory), isDirectory.boolValue {
+            environment["HOMEBREW_CACHE"] = cache
+        } else {
+            environment["HOMEBREW_NO_INSTALL_FROM_API"] = "1"
+        }
+        return environment
+    }
+
+    private static func capture(_ probe: Probe, environment: [String: String]) throws -> Data {
+        let brew = "\(prefix)/bin/brew"
         guard FileManager.default.isExecutableFile(atPath: brew) else { throw Unavailable.homebrew }
         let failure: Unavailable = probe == .version ? .version : .inventory
         let process = Process()
@@ -149,15 +251,7 @@ public enum LinuxHomebrewObservation {
         process.executableURL = URL(fileURLWithPath: brew)
         process.arguments = probe.arguments
         process.currentDirectoryURL = URL(fileURLWithPath: "/", isDirectory: true)
-        process.environment = [
-            "HOME": "/nonexistent",
-            "PATH": "/usr/bin:/bin",
-            "LC_ALL": "C.UTF-8",
-            "HOMEBREW_NO_ANALYTICS": "1",
-            "HOMEBREW_NO_ASK": "1",
-            "HOMEBREW_NO_AUTO_UPDATE": "1",
-            "HOMEBREW_NO_INSTALL_FROM_API": "1",
-        ]
+        process.environment = environment
         process.standardInput = FileHandle.nullDevice
         process.standardOutput = stdout
         process.standardError = FileHandle.nullDevice

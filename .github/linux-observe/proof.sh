@@ -22,14 +22,20 @@ status=0
 test "$status" -eq 42
 
 echo 'Install the synthetic probe fixture at the fixed prefix'
-mkdir -p "${brew%/*}"
+mkdir -p "${brew%/*}" /home/linuxbrew/.linuxbrew/Cellar/tree/2.2.1
+printf '%s\n' '{"source":{"tap":"fixture_owner/local.tap"}}' >/home/linuxbrew/.linuxbrew/Cellar/tree/2.2.1/INSTALL_RECEIPT.json
 cat >"$brew" <<'FIXTURE'
 #!/bin/sh
 set -eu
 if [ "$#" -eq 1 ] && [ "$1" = '--version' ]; then
     printf '%s\n' 'Homebrew 4.6.0'
-elif [ "$#" -eq 3 ] && [ "$1" = info ] && [ "$2" = '--json=v2' ] && [ "$3" = '--installed' ]; then
-    printf '%s\n' '{"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"2.2.1","installed_on_request":true}],"linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":true,"license":"GPL-2.0-only"}],"casks":[]}'
+elif [ "$#" -eq 1 ] && [ "$1" = '--cellar' ]; then
+    printf '%s\n' '/home/linuxbrew/.linuxbrew/Cellar'
+elif { [ "$#" -eq 3 ] && [ "$1" = info ] && [ "$2" = '--json=v2' ] && [ "$3" = '--installed' ]; } ||
+    { [ "$#" -eq 5 ] && [ "$*" = 'info --json=v2 --formula -- fixture_owner/local.tap/tree' ]; }; then
+    test "${HOMEBREW_NO_INSTALL_FROM_API:-}" = 1
+    test -z "${HOMEBREW_CACHE:-}"
+    printf '%s\n' '{"formulae":[{"name":"tree","tap":"fixture_owner/local.tap","installed":[{"version":"2.2.1","installed_on_request":true}],"linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":true,"license":"GPL-2.0-only"}],"casks":[]}'
 elif [ "$#" -eq 3 ] && [ "$1" = list ] && [ "$2" = '--formula' ] && [ "$3" = '-1' ]; then
     printf '%s\n' 'tree'
 elif [ "$#" -eq 2 ] && [ "$1" = outdated ] && [ "$2" = '--json=v2' ]; then
@@ -61,7 +67,7 @@ test ! -s incomplete.out
 printf '%s\n' 'unavailable: Homebrew inventory could not be read or was incomplete' | cmp - incomplete.err
 
 echo 'Check a conformant v2 snapshot of the same inventory'
-printf '%s\n' '{"formulae":[{"name":"tree","installed_versions":["2.2.1"],"current_version":"2.2.2","pinned":false,"pinned_version":null}],"casks":[]}' >"$outdated"
+printf '%s\n' '{"formulae":[{"name":"fixture_owner/local.tap/tree","installed_versions":["2.2.1"],"current_version":"2.2.2","pinned":false,"pinned_version":null}],"casks":[]}' >"$outdated"
 before=$(date +%s%3N)
 observe --format=v2 >snapshot.out 2>snapshot.err
 after=$(date +%s%3N)
