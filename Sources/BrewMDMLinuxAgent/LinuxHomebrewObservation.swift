@@ -168,8 +168,9 @@ public enum LinuxHomebrewObservation {
         let token = formula.identity.token
         guard let tap = formula.identity.tap, !formula.installed.isEmpty else { throw Unavailable.inventory }
         let name = "\(tap)/\(token)"
-        // Homebrew's tap_constants.rb and package_constants.rb, not the policy identity grammar.
-        guard name.range(of: #"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+/[A-Za-z0-9_+@.-]+\z"#, options: .regularExpression) != nil,
+        // Older Homebrew accepts '+' in a checkout repository name. Validate the local
+        // components here; the receipt and Homebrew's named lookup still have to agree.
+        guard name.range(of: #"\A[A-Za-z0-9_.-]+/[A-Za-z0-9_.+-]+/[A-Za-z0-9_+@.-]+\z"#, options: .regularExpression) != nil,
             !name.split(separator: "/").contains(where: { $0 == "." || $0 == ".." })
         else { throw Unavailable.inventory }
         for keg in formula.installed {
