@@ -1,9 +1,68 @@
-# BrewMDM Linux agent
+# BrewMDM Linux agent - native Swift Homebrew inventory agent for Linux
 
-The Linux agent provides `brewmdm observe`, a one-shot command that prints a local
-Homebrew inventory snapshot. The [Swift package manifest](Package.swift) builds it over
-the locked dependency graph. [Native packages](docs/packages.md) install the command and
-an on-demand systemd service.
+[![CI](https://github.com/m7kni/brewmdm-linux-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/m7kni/brewmdm-linux-agent/actions/workflows/ci.yml)
+[![Swift 6.2](https://img.shields.io/badge/Swift-6.2-003f40?style=flat)](Package.swift)
+[![Linux amd64 | arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-003f40?style=flat)](docs/packages.md)
+[![BrewMDM](https://img.shields.io/badge/BrewMDM-brewmdm.app-003f40?style=flat)](https://brewmdm.app)
+
+Pre-v1 native Swift Linux agent for [BrewMDM](https://brewmdm.app). It provides `brewmdm observe`,
+a headless, read-only CLI and hardened on-demand systemd service that emits a local Homebrew
+formula inventory snapshot as one JSON line. The [Swift package manifest](Package.swift) builds it
+over the locked dependency graph. Enrolment, authenticated reporting, and policy enforcement are
+not yet implemented.
+
+```mermaid
+flowchart LR
+    Brew["Linux Homebrew prefix (read-only)"]
+    Cache["Staged API cache (optional)"]
+    CLI["brewmdm observe (unprivileged Swift CLI)"]
+    Core["brewmdm-agent-core (shared parser)"]
+    Proto["brewmdm-protocol (v1 and v2 schema)"]
+    Out["stdout JSON line (snapshot)"]
+
+    Brew -->|"fixed probes"| CLI
+    Cache -.->|"offline metadata"| CLI
+    CLI --> Core
+    Core --> Proto
+    Proto --> Out
+```
+
+## Status
+
+| Capability | Status | Details |
+| --- | --- | --- |
+| Local Homebrew formula observation | Implemented | `brewmdm observe` (v1 default and `--format=v2`) via fixed read-only probes; see [Observe Homebrew on Linux](docs/observe.md) |
+| Native packages and systemd service | CI-verified (unpublished) | `.deb` and `.rpm` packaging with hardened `brewmdm.service` on amd64 and arm64; see [Native Linux packages](docs/packages.md) |
+| Enrolment and authenticated reporting | Planned | Tracked in [#61](https://github.com/m7kni/brewmdm-linux-agent/issues/61) and [control-plane #235](https://github.com/m7kni/brewmdm-control-plane/issues/235) |
+| Policy enforcement | Planned | Tracked in [#6](https://github.com/m7kni/brewmdm-linux-agent/issues/6); depends on a proven observation path |
+
+## Usage
+
+Run the CLI as an unprivileged user (root is rejected by the observer). Published release packages
+do not exist yet; build and verify locally against checked-out dependencies or via hosted CI.
+
+```sh
+# Emit a v1 Homebrew formula inventory snapshot (one JSON line on stdout)
+brewmdm observe
+
+# Emit the control-plane v2 wire format (includes local outdated-package checks)
+brewmdm observe --format=v2
+```
+
+When installed from a native package, trigger an isolated oneshot observation through systemd:
+
+```sh
+sudo systemctl start brewmdm.service
+systemctl status brewmdm.service
+```
+
+To run the local verification gates from a checkout (see [dependency pinning](docs/dependency-pinning.md)
+for the required core and protocol checkouts):
+
+```sh
+just check-fast
+just swift-check /path/to/brewmdm-agent-core /path/to/brewmdm-protocol
+```
 
 ## What observation means
 
@@ -16,9 +75,9 @@ The parser in the shared dependency is not a Linux collector in this repository.
 
 The initial target is Homebrew under its [standard Linux prefix](https://docs.brew.sh/Homebrew-on-Linux).
 An unavailable observation is not an empty inventory or a compliance pass. Apple-only
-facts do not apply on Linux. Observation does not install or update packages, apply
-policy, or take commands from callers. It does not require a local socket, companion
-app, GUI, or self-update channel.
+facts do not apply on Linux, and the Linux observer reports formulae only. Observation does not
+install or update packages, apply policy, or take commands from callers. It does not require a
+local socket, companion app, GUI, or self-update channel.
 
 Native CI proves offline observation on amd64 and arm64 with synthetic Homebrew. See the
 [dependency pinning contract](docs/dependency-pinning.md) for how protocol and core move together.
@@ -33,3 +92,10 @@ Native CI proves offline observation on amd64 and arm64 with synthetic Homebrew.
 - **Enforcement:** [policy enforcement](https://github.com/m7kni/brewmdm-linux-agent/issues/6)
   is separate and depends on a proven observation path. Local inventory, native
   packaging, and authenticated reporting do not imply that policy can change a host.
+
+## Documentation
+
+- [Observe Homebrew on Linux](docs/observe.md) - execution boundary, Homebrew 7 staged API cache, and failure semantics
+- [Native Linux packages](docs/packages.md) - `.deb` and `.rpm` packaging, systemd unit hardening, and service lifecycle
+- [Dependency pinning](docs/dependency-pinning.md) - immutable lockstep contract across protocol, agent core, and this agent
+- [Contributing](CONTRIBUTING.md) - contributor workflow and pull request checks
