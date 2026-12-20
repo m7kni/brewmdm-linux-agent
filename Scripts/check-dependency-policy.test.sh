@@ -35,6 +35,22 @@ run_checker() {
     )
 }
 
+check_aligned_dependency_pair() (
+    fixture=$(copy_fixture aligned-dependency-pair)
+    # Use the protocol revision embedded by the new immutable core release.
+    # A partial repin must fail through the same policy entry point used in CI.
+    perl -pi -e 's/^(let protocolRevision = ")[0-9a-f]{40}"$/${1}b9f9628880ecf8cb997ad946cd8c864b3a9194be"/' \
+        "$fixture/Package.swift"
+    run_checker "$fixture"
+    echo 'aligned-dependency-pair accepted'
+)
+
+case "${1:-}" in
+    '') check_aligned_dependency_pair ;;
+    aligned-dependency-pair) check_aligned_dependency_pair; exit ;;
+    *) printf 'unknown dependency-policy case: %s\n' "$1" >&2; exit 2 ;;
+esac
+
 fixture=$(copy_fixture baseline)
 run_checker "$fixture" >/dev/null
 if test -n "${BREWMDM_POLICY_PYTHON:-}"; then
