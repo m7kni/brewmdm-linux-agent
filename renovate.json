@@ -3,5 +3,17 @@
   "extends": [
     "local>m7kni/renovate-config"
   ],
-  "prFooter": "Task: none, dependency update"
+  "prFooter": "Task: none, dependency update",
+  "packageRules": [
+    {
+      "description": "Package venue stays on Ubuntu 24.04; digest updates still apply",
+      "matchFileNames": ["Packaging/ci/Dockerfile.deb"],
+      "allowedVersions": "/^24\\.04$/"
+    },
+    {
+      "description": "Package venue stays on Ubuntu 26.04; digest updates still apply",
+      "matchFileNames": ["Packaging/ci/Dockerfile.deb-resolute"],
+      "allowedVersions": "/^26\\.04$/"
+    }
+  ]
 }
