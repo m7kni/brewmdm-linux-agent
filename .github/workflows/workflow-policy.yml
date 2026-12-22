@@ -11,9 +11,15 @@ permissions:
 jobs:
   workflow-policy:
     name: Trusted workflow lint
-    runs-on: ubuntu-24.04
+    runs-on: ${{ github.event.repository.private && 'ci-fleet-x64-small' || 'ubuntu-24.04' }}
     timeout-minutes: 10
     steps:
+      # The hosted images carry Ruby; the private runner image does not.
+      - name: Install Ruby if the runner lacks it
+        run: |
+          command -v ruby >/dev/null && exit 0
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ruby
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -40,10 +46,18 @@ jobs:
             'ac-evidence.yml' => %w[82b4a9f12ec2f2c58d470017861dd7dd0522c7ef 8368f67296b3a94c9cf8f62831c9e3d1564734b2],
             'pr-metadata.yml' => %w[2f92715ca43a2476eede0abc39b891b50b40d89e]
           }.freeze
+          # The only accepted runner values: the private label while the repository is private,
+          # otherwise (public, or the value missing) the named GitHub-hosted image.
+          def route(private_label, hosted_label)
+            '$' + "{{ github.event.repository.private && '#{private_label}' || '#{hosted_label}' }}"
+          end
+          SMALL_RUNNER = route('ci-fleet-x64-small', 'ubuntu-24.04')
+          ARM_RUNNER = route('ci-fleet-arm64', 'ubuntu-24.04-arm')
+          MEDIUM_RUNNER = route('ci-fleet-x64-medium', 'ubuntu-24.04')
           # The only Linux Swift legs, which build natively on each architecture.
           SWIFT_MATRIX = { 'include' => [
-            { 'arch' => 'amd64', 'runner' => 'ubuntu-24.04', 'machine' => 'x86_64' },
-            { 'arch' => 'arm64', 'runner' => 'ubuntu-24.04-arm', 'machine' => 'aarch64' }
+            { 'arch' => 'amd64', 'runner' => MEDIUM_RUNNER, 'machine' => 'x86_64' },
+            { 'arch' => 'arm64', 'runner' => ARM_RUNNER, 'machine' => 'aarch64' }
           ] }.freeze
 
           def git(*args, missing_ok: false)
@@ -175,7 +189,7 @@ jobs:
               when 'linux-swift'
                 return !job.key?('uses') && job['runs-on'] == '$' + '{{ matrix.runner }}' &&
                        job.dig('strategy', 'matrix') == SWIFT_MATRIX
-              when 'native-checks' then return !job.key?('uses') && job['runs-on'] == 'ubuntu-24.04-arm'
+              when 'native-checks' then return !job.key?('uses') && job['runs-on'] == ARM_RUNNER
               end
             end
 
@@ -186,9 +200,9 @@ jobs:
                 callee = workflows[ref.delete_prefix('./')]
                 return callee && events(callee.last).include?('workflow_call')
               end
-              return job.dig('with', 'runs-on') == 'ubuntu-24.04' && audited?(ref)
+              return job.dig('with', 'runs-on') == SMALL_RUNNER && audited?(ref)
             end
-            job['runs-on'] == 'ubuntu-24.04'
+            job['runs-on'] == SMALL_RUNNER
           end
 
           base = ENV.fetch('BASE')
@@ -236,7 +250,7 @@ jobs:
               next unless needs_hosted && !hosted?(path, id, job, workflows)
 
               warn "Workflow job #{id.dump} in #{path.dump}"
-              abort 'Expected an approved GitHub-hosted runner'
+              abort 'Expected the approved runner expression'
             end
           end
           File.binwrite('audit/.github/actionlint.yaml', git('show', "#{base}:.github/actionlint.yaml"))
@@ -270,6 +284,19 @@ jobs:
             self-repository:
               disable: true
           YAML
+
+      - name: Check for pip
+        id: pip
+        run: |
+          if python3 -m pip --version >/dev/null 2>&1; then
+            echo 'available=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Set up Python for zizmor
+        if: ${{ steps.pip.outputs.available != 'true' }}
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: '3.15'
 
       - name: Run enforcing zizmor
         uses: zizmorcore/zizmor-action@1b4550e929643b8b26a62303c6bd64814271a4f1 # v0.9.2
@@ -330,16 +357,25 @@ jobs:
           import tempfile
 
           collector = Path(os.environ['RUNNER_TEMP']) / 'collect-workflow-policy'
+
+          def route(private_label, hosted_label):
+              condition = "{{ github.event.repository.private && '%s' || '%s' }}"
+              return '$' + condition % (private_label, hosted_label)
+
+          small = route('ci-fleet-x64-small', 'ubuntu-24.04')
+          arm = route('ci-fleet-arm64', 'ubuntu-24.04-arm')
+          medium = route('ci-fleet-x64-medium', 'ubuntu-24.04')
+          refused = 'Expected the approved runner expression'
           workflow = '.github/workflows/example.yml'
           ci = '.github/workflows/ci.yml'
           action = 'fixtures/tool/action.yaml'
           caller = '''on: [push, pull_request]
           jobs:
             verify:
-              runs-on: ubuntu-24.04
+              runs-on: SMALL
               steps:
                 - uses: ./fixtures/tool
-          '''
+          '''.replace('SMALL', small)
           manifest = '''name: Fixture
           description: Synthetic composite
           runs:
@@ -351,28 +387,32 @@ jobs:
           special = '''on: pull_request
           jobs:
             native-checks:
-              runs-on: ubuntu-24.04-arm
+              runs-on: ARM
               steps:
                 - run: 'true'
-          '''
-          matrix = '''on: pull_request
+          '''.replace('ARM', arm)
+          matrix = ('''on: pull_request
           jobs:
             linux-swift:
               strategy:
                 matrix:
                   include:
-                    - {arch: amd64, runner: ubuntu-24.04, machine: x86_64}
-                    - {arch: arm64, runner: ubuntu-24.04-arm, machine: aarch64}
+                    - arch: amd64
+                      runner: MEDIUM
+                      machine: x86_64
+                    - arch: arm64
+                      runner: ARM
+                      machine: aarch64
               runs-on: $''' + '''{{ matrix.runner }}
               steps:
                 - run: 'true'
-          '''
+          ''').replace('MEDIUM', medium).replace('ARM', arm)
           # Keep synthetic comments out of the workflow's own waiver scan.
           waiver = '# ' + 'zizmor: ignore[cache-poisoning] synthetic fixture'
           waived_step = f"      - uses: actions/cache@{'1' * 40} # v1.0.0 {waiver}"
           waived = caller.replace('      - uses: ./fixtures/tool', waived_step)
           repinned = waived.replace('1' * 40, '2' * 40).replace('v1.0.0', 'v1.0.1')
-          legacy = caller.replace('[push, pull_request]', 'push').replace('ubuntu-24.04', 'fixture-runner')
+          legacy = caller.replace('[push, pull_request]', 'push').replace(small, 'fixture-runner')
           reused = '''on: pull_request
           jobs:
             verify:
@@ -381,7 +421,7 @@ jobs:
           called = legacy.replace('on: push', 'on: workflow_call')
           unapproved = reused.replace('./.github/workflows/called.yml',
                                        'example/ci/.github/workflows/check.yml@' + '1' * 40)
-          unapproved += '    with:\n      runs-on: ubuntu-24.04\n'
+          unapproved += '    with:\n      runs-on: ' + small + '\n'
 
           # Stand in for the shared workflow hub. Its audited contents are
           # synthetic, so give a copy of the collector their blob ids.
@@ -433,10 +473,10 @@ jobs:
                'Expected exactly one collected local action manifest'),
               ('push-only runner', {workflow: legacy, action: manifest}, {}, None),
               ('extra pull request workflow', {workflow: caller.replace('ubuntu-24.04', 'fixture-runner'),
-                                              action: manifest}, {}, 'Expected an approved GitHub-hosted runner'),
+                                              action: manifest}, {}, refused),
               ('local reusable runner', {workflow: reused, '.github/workflows/called.yml': called,
-                                         action: manifest}, {}, 'Expected an approved GitHub-hosted runner'),
-              ('unapproved remote reusable', {workflow: unapproved}, {}, 'Expected an approved GitHub-hosted runner'),
+                                         action: manifest}, {}, refused),
+              ('unapproved remote reusable', {workflow: unapproved}, {}, refused),
               ('shared workflow repin', {workflow: pinned(audited)}, {workflow: pinned(released)}, None),
               ('shared workflow changed', {workflow: pinned(audited)}, {workflow: pinned(altered)},
                'Shared workflow ac-evidence.yml changed at the pinned commit and needs a new audit'),
@@ -448,13 +488,45 @@ jobs:
                'Could not read the shared workflow hub'),
               ('shared workflow private runner', {workflow: pinned(audited)},
                {workflow: pinned(released).replace('ubuntu-24.04', 'fixture-runner')},
-               'Expected an approved GitHub-hosted runner'),
+               refused),
               ('approved special runner', {ci: special}, {}, None),
-              ('changed special runner', {ci: special.replace('ubuntu-24.04-arm', 'ubuntu-24.04')}, {},
-               'Expected an approved GitHub-hosted runner'),
+              ('changed special runner', {ci: special.replace(arm, 'ubuntu-24.04-arm')}, {},
+               refused),
               ('approved matrix', {ci: matrix}, {}, None),
-              ('changed matrix', {ci: matrix.replace('ubuntu-24.04-arm', 'ubuntu-22.04')}, {},
-               'Expected an approved GitHub-hosted runner'),
+              ('changed matrix', {ci: matrix.replace("'ubuntu-24.04-arm'", "'ubuntu-22.04'")}, {},
+               refused),
+              ('bare private label', {workflow: caller.replace(small, 'ci-fleet-x64-small'), action: manifest}, {},
+               refused),
+              ('bare hosted label', {workflow: caller.replace(small, 'ubuntu-24.04'), action: manifest}, {}, refused),
+              ('swapped halves', {workflow: caller.replace(small, route('ubuntu-24.04', 'ci-fleet-x64-small')),
+                                  action: manifest}, {}, refused),
+              ('negated condition', {workflow: caller.replace('github.event', '!github.event'), action: manifest}, {},
+               refused),
+              ('another private label', {workflow: caller.replace(small, route('ci-fleet-x64', 'ubuntu-24.04')),
+                                         action: manifest}, {}, refused),
+              ('another hosted label', {workflow: caller.replace(small, route('ci-fleet-x64-small', 'ubuntu-latest')),
+                                        action: manifest}, {}, refused),
+              ('runner array', {workflow: caller.replace(small, '[' + '"' + small + '", ci-fleet-x64-small]'),
+                                action: manifest}, {}, refused),
+              ('runner group', {workflow: caller.replace(small, '{group: zoomies-private}'), action: manifest}, {},
+               refused),
+              ('matrix in an ordinary job', {workflow: caller.replace(
+                  'runs-on: ' + small,
+                  'strategy:\n      matrix:\n        runner: [ci-fleet-x64-small]\n'
+                  '    runs-on: $' + '{{ matrix.runner }}'), action: manifest}, {}, refused),
+              ('extra matrix leg', {ci: matrix}, {ci: matrix.replace(
+                  '    runs-on:', '          - arch: other\n            runner: ci-fleet-x64\n'
+                  '            machine: x86_64\n    runs-on:')}, refused),
+              ('extra matrix axis', {ci: matrix}, {ci: matrix.replace(
+                  '        include:', '        runner: [ci-fleet-x64]\n        include:')}, refused),
+              ('bare private matrix leg', {ci: matrix.replace(medium, 'ci-fleet-x64-medium')}, {}, refused),
+              ('swapped matrix halves', {ci: matrix.replace(medium, route('ubuntu-24.04', 'ci-fleet-x64-medium'))},
+               {}, refused),
+              ('wrong pair for the job', {ci: special.replace(arm, small)}, {}, refused),
+              ('bare label to a reusable', {workflow: unapproved.replace(
+                  'example/ci/.github/workflows/check.yml@' + '1' * 40, './.github/workflows/called.yml'),
+                  '.github/workflows/called.yml': called.replace('fixture-runner', 'ci-fleet-x64-small'),
+                  action: manifest}, {}, refused),
               ('waiver dependency repin', {workflow: waived}, {workflow: repinned}, None),
               ('waiver trigger move', {workflow: waived},
                {workflow: waived.replace('[push, pull_request]', 'pull_request_target')},

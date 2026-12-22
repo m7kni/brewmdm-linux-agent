@@ -1,11 +1,17 @@
 # Before accepting public pull requests
 
+While this repository is private, each job runs on a private runner. Once it is public, the same
+expression selects a GitHub-hosted image, as it also does when the value is missing:
+
+`runs-on: ${{ github.event.repository.private && '<private label>' || '<hosted image>' }}`
+
+The private half is removed in the first change after the switch.
+
 Workflow labels are not an access control. A pull request can change its own workflow before any
 check runs. Keep public contributions closed until you verify these settings:
 
 - Allow the standard GitHub-hosted images used by [CI](workflows/ci.yml), the pinned actions and the
-  public shared workflows: Ubuntu x64 and Ubuntu arm64. Check the minutes budget while the repository is
-  private. A waiting Mac or arm64 job is not a pass.
+  public shared workflows: Ubuntu x64 and Ubuntu arm64. A waiting arm64 job is not a pass.
 - Keep private and signing runner access disabled, including repository runners. The private
   documentation hub pulls changes; this repository does not send rebuild requests.
 - Require approval for all outside collaborators. Keep fork tokens read-only, with no secrets or

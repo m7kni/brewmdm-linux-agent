@@ -15,7 +15,7 @@ formatting and light lint only (`just --fmt --check`, `git diff --check`, `actio
 workflows) may run locally; no tests, no compiles, no typechecks, no full-repo lint, no Swift, Docker
 or packaging gates, and no local-load or concurrency caps (all stay in hosted CI's `ci-success`).
 
-Every pull request job runs on a standard GitHub-hosted image (see `.github/hosted-ci.md`); never add a self-hosted label.
+Every pull request job picks its runner with the one expression in `.github/hosted-ci.md`; never add another label.
 Use the shared landing rules for CI waits and main. When red proof is required, run it in hosted CI. Local runs cannot replace it.
 
 Re-sync per run.md plus: dependency repins (agent-core and protocol, in lockstep order).
