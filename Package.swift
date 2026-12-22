@@ -2,7 +2,7 @@
 
 import PackageDescription
 
-let protocolRevision = "b9f9628880ecf8cb997ad946cd8c864b3a9194be"
+let protocolRevision = "7f0642708a1e306bb7ff789448a36340e0367fc6"
 
 let package = Package(
     name: "BrewMDMLinuxAgent",
@@ -16,7 +16,7 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/m7kni/brewmdm-agent-core.git",
-            revision: "v0.1.32"
+            revision: "v0.1.34"
         ),
     ],
     targets: [
