@@ -45,9 +45,46 @@ check_aligned_dependency_pair() (
     echo 'aligned-dependency-pair accepted'
 )
 
+check_linked_worktree_hook() (
+    # A push from a linked worktree hands the hook GIT_DIR, and the fast gate builds fixture
+    # repositories. Push for real, with a stand-in `just` whose check-fast commits to a fixture.
+    # shellcheck disable=SC2046
+    unset $(git rev-parse --local-env-vars)
+    hook_root="$temporary_root/linked-worktree-hook"
+    linked="$hook_root/linked"
+    mkdir -p "$hook_root/bin" "$hook_root/hooks"
+    cp "$repo_root/.githooks/pre-push" "$hook_root/hooks/pre-push"
+    cat >"$hook_root/bin/just" <<'JUST'
+#!/bin/sh
+set -eu
+test "$1" = check-fast || exit 0
+git init -q --template= "$HOOK_FIXTURE"
+git -C "$HOOK_FIXTURE" -c user.name=Fixture -c user.email=fixture@example.invalid \
+    -c commit.gpgsign=false commit -q --allow-empty -m fixture
+JUST
+    chmod +x "$hook_root/bin/just"
+    git init -q --bare --template= "$hook_root/remote"
+    git init -q --template= "$hook_root/source"
+    git -C "$hook_root/source" -c user.name=Fixture -c user.email=fixture@example.invalid \
+        -c commit.gpgsign=false commit -q --allow-empty -m baseline
+    git -C "$hook_root/source" worktree add -q -b linked "$linked"
+    before=$(git -C "$linked" rev-parse HEAD)
+
+    # A leak shows either as a failed push or as fixture commits on the source branch.
+    if ! PATH="$hook_root/bin:$PATH" HOOK_FIXTURE="$hook_root/fixture" \
+        git -C "$linked" -c core.hooksPath="$hook_root/hooks" push -q "$hook_root/remote" linked ||
+        test "$(git -C "$linked" rev-parse HEAD)" != "$before"; then
+        echo 'check-dependency-policy.test: pre-push hook leaked Git variables to the fixture' >&2
+        exit 1
+    fi
+    git -C "$hook_root/fixture" rev-parse -q --verify HEAD >/dev/null
+    echo 'linked-worktree-hook isolated'
+)
+
 case "${1:-}" in
-    '') check_aligned_dependency_pair ;;
+    '') check_aligned_dependency_pair; check_linked_worktree_hook ;;
     aligned-dependency-pair) check_aligned_dependency_pair; exit ;;
+    linked-worktree-hook) check_linked_worktree_hook; exit ;;
     *) printf 'unknown dependency-policy case: %s\n' "$1" >&2; exit 2 ;;
 esac
 
