@@ -8,7 +8,7 @@ enforce (#6), under the control plane's Linux programme (brewmdm-control-plane#2
 ## Contributor rules (vended)
 
 Edit this block in `rknightion/.github`. Project instructions below take precedence, including
-local gates and landing exceptions. In a maintainer's run, follow `LOOP.md`.
+local gates and landing exceptions. In a maintainer's run, follow `LOOP.md` if there is one.
 
 - Work on a branch and open a pull request. Outside contributors use a fork. Only maintainers
   and authorised agents claim, label, land or close work. Use GitHub issues, queue label `ready`.
