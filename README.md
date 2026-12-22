@@ -12,21 +12,7 @@ formula inventory snapshot as one JSON line. The [Swift package manifest](Packag
 over the locked dependency graph. Enrolment, authenticated reporting, and policy enforcement are
 not yet implemented.
 
-```mermaid
-flowchart LR
-    Brew["Linux Homebrew prefix (read-only)"]
-    Cache["Staged API cache (optional)"]
-    CLI["brewmdm observe (unprivileged Swift CLI)"]
-    Core["brewmdm-agent-core (shared parser)"]
-    Proto["brewmdm-protocol (v1 and v2 schema)"]
-    Out["stdout JSON line (snapshot)"]
-
-    Brew -->|"fixed probes"| CLI
-    Cache -.->|"offline metadata"| CLI
-    CLI --> Core
-    Core --> Proto
-    Proto --> Out
-```
+![brewmdm observe data flow. brewmdm observe is an unprivileged Swift command. It runs fixed, read-only probes against the Linux Homebrew installation, which can use an optional staged API cache for offline metadata. The command uses the shared parser in brewmdm-agent-core and the v1 and v2 snapshot schemas in brewmdm-protocol, and the shared parser uses the same protocol package. It writes the inventory snapshot to standard output as one JSON line.](docs/assets/diagrams/observe-flow.svg)
 
 ## Status
 
