@@ -1,11 +1,12 @@
-# BrewMDM Linux agent - native Swift Homebrew inventory agent for Linux
+# BrewMDM Linux agent - Homebrew inventory for Linux machines
 
 [![CI](https://github.com/m7kni/brewmdm-linux-agent/actions/workflows/ci.yml/badge.svg)](https://github.com/m7kni/brewmdm-linux-agent/actions/workflows/ci.yml)
 [![Swift 6.2](https://img.shields.io/badge/Swift-6.2-003f40?style=flat)](Package.swift)
 [![Linux amd64 | arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-003f40?style=flat)](docs/packages.md)
 [![BrewMDM](https://img.shields.io/badge/BrewMDM-brewmdm.app-003f40?style=flat)](https://brewmdm.app)
 
-Pre-v1 native Swift Linux agent for [BrewMDM](https://brewmdm.app). It provides `brewmdm observe`,
+Pre-v1 native Swift Linux agent for [BrewMDM](https://brewmdm.app), the open-source, self-hosted device
+management server. It provides `brewmdm observe`,
 a headless, read-only CLI and hardened on-demand systemd service that emits a local Homebrew
 formula inventory snapshot as one JSON line. The [Swift package manifest](Package.swift) builds it
 over the locked dependency graph. Enrolment, authenticated reporting, and policy enforcement are
@@ -92,6 +93,10 @@ Native CI proves offline observation on amd64 and arm64 with synthetic Homebrew.
 - **Enforcement:** [policy enforcement](https://github.com/m7kni/brewmdm-linux-agent/issues/6)
   is separate and depends on a proven observation path. Local inventory, native
   packaging, and authenticated reporting do not imply that policy can change a host.
+
+## About BrewMDM
+
+[BrewMDM](https://brewmdm.app/) is an open-source, self-hosted MDM for Mac, iPhone and iPad with Homebrew management built in. It is pre-release. See [what is built and what is planned](https://brewmdm.app/features/) and the [other BrewMDM repositories](https://github.com/brewmdm).
 
 ## Documentation
 
