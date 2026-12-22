@@ -46,8 +46,8 @@ coordinates agree. Its mutation tests exercise roots mode with synthetic Git
 checkouts, offline and without credentials.
 
 CI's `linux-swift` job checks out the real agent-core and protocol commits
-that `Package.resolved` pins, using read-only deploy keys that exist only in
-those two checkout steps, and runs `just policy-check` against them. Roots mode
+that `Package.resolved` pins, from their public repositories with no stored
+credential, and runs `just policy-check` against them. Roots mode
 checks both checkout HEADs, the core release coordinate and the embedded
 revision in the immutable core manifest and checked-out copy. The job then
 builds from those checkouts in the pinned Swift image on native amd64 and arm64

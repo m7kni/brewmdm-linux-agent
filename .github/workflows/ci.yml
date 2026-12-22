@@ -22,7 +22,9 @@ concurrency:
 jobs:
   native-checks:
     name: Dependency policy and Swift manifest
-    runs-on: ci-fleet-arm64
+    # Every job takes the private runner while the repository is private, and the named hosted image
+    # once it is public or when the value is missing. The trusted workflow lint holds each pair.
+    runs-on: ${{ github.event.repository.private && 'ci-fleet-arm64' || 'ubuntu-24.04-arm' }}
     timeout-minutes: 10
     outputs:
       policy: ${{ steps.policy.outcome }}
@@ -38,9 +40,9 @@ jobs:
           persist-credentials: false
           fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
 
-      - name: Assert runner-baked Just is the job image's
+      - name: Install just
         id: just
-        run: test "$(command -v just)" = /usr/local/bin/just && just --version
+        uses: rknightion/.github/.github/actions/setup-just@571c0bfab1c6e088a482cfcaa6d4a36737136b8e # v1.54.1
 
       # Make the manifest's clean checkout from the same Git objects before running policy.
       - name: Prepare the independent manifest checkout
@@ -145,11 +147,11 @@ jobs:
         run: just _ci-manifest
 
   # The Linux venues: the product builds natively on both Linux architectures from the immutable
-  # agent-core and protocol commits Package.resolved pins. The fleet's runners share the host's Docker
-  # daemon, so this is not a `container:` job: the workspace streams into the pinned Swift image over
-  # stdin (see _ci-swift). The image digest is the multi-architecture index, so each runner pulls its
-  # own native image. The second container receives only the built binaries and synthetic proof
-  # script and runs as a non-root user with no network. Checkout keys are read-only and not persisted.
+  # agent-core and protocol commits Package.resolved pins, on x64 and arm64 runners.
+  # This is not a `container:` job: the workspace streams into the pinned Swift image over stdin (see
+  # _ci-swift). The image digest is the multi-architecture index, so each runner pulls its own native
+  # image. The second container receives only the built binaries and synthetic proof script and runs as
+  # a non-root user with no network. The dependency checkouts persist no credentials.
   linux-swift:
     name: Linux Swift build (${{ matrix.arch }})
     needs: native-checks
@@ -159,7 +161,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(github.event_name == 'pull_request' && '[{"arch":"amd64","runner":"ci-fleet-x64-medium","machine":"x86_64"}]' || '[{"arch":"amd64","runner":"ci-fleet-x64-medium","machine":"x86_64"},{"arch":"arm64","runner":"ci-fleet-arm64","machine":"aarch64"}]') }}
+        include:
+          - arch: amd64
+            runner: ${{ github.event.repository.private && 'ci-fleet-x64-medium' || 'ubuntu-24.04' }}
+            machine: x86_64
+          - arch: arm64
+            runner: ${{ github.event.repository.private && 'ci-fleet-arm64' || 'ubuntu-24.04-arm' }}
+            machine: aarch64
     env:
       # The official Jammy variant includes Python 3 via its LLDB packages.
       SWIFT_IMAGE: docker.io/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
@@ -171,10 +179,12 @@ jobs:
         with:
           persist-credentials: false
 
-      - name: Assert native architecture and runner-baked tooling
+      - name: Install just
+        uses: rknightion/.github/.github/actions/setup-just@571c0bfab1c6e088a482cfcaa6d4a36737136b8e # v1.54.1
+
+      - name: Assert native architecture
         run: |
           test "$(uname -m)" = "$EXPECTED_MACHINE"
-          test "$(command -v just)" = /usr/local/bin/just
           just --version
           case "$EXPECTED_MACHINE:$(docker version --format '{{.Server.Arch}}')" in
             x86_64:amd64|aarch64:arm64) ;;
@@ -191,7 +201,7 @@ jobs:
         id: pins
         run: just _ci-pins >> "$GITHUB_OUTPUT"
 
-      - name: Check out immutable private protocol dependency
+      - name: Check out immutable protocol dependency
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
         with:
@@ -199,11 +209,9 @@ jobs:
           ref: ${{ steps.pins.outputs.protocol }}
           fetch-depth: 0
           path: .private-dependencies/protocol
-          ssh-key: ${{ secrets.BREWMDM_PROTOCOL_DEPLOY_KEY }}
-          ssh-strict: true
           persist-credentials: false
 
-      - name: Check out immutable private agent-core dependency
+      - name: Check out immutable agent-core dependency
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
         with:
@@ -211,8 +219,6 @@ jobs:
           ref: ${{ steps.pins.outputs.core }}
           fetch-depth: 0
           path: .private-dependencies/brewmdm-agent-core
-          ssh-key: ${{ secrets.BREWMDM_AGENT_CORE_DEPLOY_KEY }}
-          ssh-strict: true
           persist-credentials: false
 
       - name: Check the locked graph and build inside the Python-capable Swift image
@@ -246,13 +252,12 @@ jobs:
   # (acceptance evidence, backlog freeze, and the shared pr-metadata job: privacy sweep, actionlint,
   # zizmor) have their own workflow and their own required sentinel, pr-metadata-success.
   #
-  # It reads only the results of the jobs it needs and runs plain shell, so it takes the ci-fleet-x64
-  # runners (x86_64; see m7kni/ci-fleet). native-checks runs on the fleet's arm64 pool (ci-fleet-arm64):
+  # It reads only the results of the jobs it needs and runs plain shell. native-checks runs on arm64:
   # its manifest step runs a Swift image that is published for arm64 only.
   ci-success:
     needs: [native-checks, linux-swift]
     if: always()
-    runs-on: ci-fleet-x64-small
+    runs-on: ${{ github.event.repository.private && 'ci-fleet-x64-small' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     steps:
       - name: Verify all jobs passed

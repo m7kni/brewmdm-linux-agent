@@ -20,9 +20,50 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  hosted-routes:
+    name: Verify pull request runner routes
+    runs-on: ${{ github.event.repository.private && 'ci-fleet-x64-small' || 'ubuntu-24.04' }}
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The hosted images carry Ruby; the private runner image does not.
+      - name: Install Ruby if the runner lacks it
+        run: |
+          command -v ruby >/dev/null && exit 0
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends ruby
+      - name: Check direct, matrix and reusable runner selections
+        run: |
+          ruby -ryaml - <<'RUBY'
+          def route(private_label, hosted_label)
+            '$' + "{{ github.event.repository.private && '#{private_label}' || '#{hosted_label}' }}"
+          end
+          small = route('ci-fleet-x64-small', 'ubuntu-24.04')
+          arm = route('ci-fleet-arm64', 'ubuntu-24.04-arm')
+          medium = route('ci-fleet-x64-medium', 'ubuntu-24.04')
+          %w[ci pr-metadata workflow-policy].each do |workflow|
+            jobs = YAML.safe_load_file(".github/workflows/#{workflow}.yml").fetch('jobs')
+            jobs.each do |id, job|
+              label = job.key?('uses') ? job.fetch('with').fetch('runs-on') : job.fetch('runs-on')
+              case id
+              when 'linux-swift'
+                matrix = job.fetch('strategy').fetch('matrix')
+                expected = [{'arch'=>'amd64', 'runner'=>medium, 'machine'=>'x86_64'},
+                            {'arch'=>'arm64', 'runner'=>arm, 'machine'=>'aarch64'}]
+                ok = label == '$' + '{{ matrix.runner }}' && matrix == {'include'=>expected}
+              when 'native-checks' then ok = label == arm
+              else ok = label == small
+              end
+              abort "#{workflow}/#{id}: expected the approved runner expression" unless ok
+            end
+          end
+          RUBY
+
   # Every pull request closes issues with an evidence row per acceptance
-  # criterion, or says "Task: none, <reason>" (private repository, no outside
-  # contributors). Renovate's prFooter supplies that line on dependency PRs.
+  # criterion, references an issue or says "Task: none, <reason>".
+  # Renovate's prFooter supplies that line on dependency PRs.
   # The job id stays ac-evidence: the tracker reads the check run named
   # "ac-evidence / Acceptance evidence".
   ac-evidence:
@@ -33,8 +74,7 @@ jobs:
     uses: rknightion/.github/.github/workflows/ac-evidence.yml@571c0bfab1c6e088a482cfcaa6d4a36737136b8e # v1.54.1
     with:
       enforce-all-prs: true
-      runs-on: ci-fleet-x64-small
-      harden: false
+      runs-on: ${{ github.event.repository.private && 'ci-fleet-x64-small' || 'ubuntu-24.04' }}
 
   # The shared pr-metadata job runs the privacy sweep, actionlint
   # where enabled, and zizmor (enforce); any finding fails the pull request.
@@ -45,8 +85,7 @@ jobs:
       pull-requests: read
     uses: rknightion/.github/.github/workflows/pr-metadata.yml@571c0bfab1c6e088a482cfcaa6d4a36737136b8e # v1.54.1
     with:
-      runs-on: ci-fleet-x64-small
-      harden: false
+      runs-on: ${{ github.event.repository.private && 'ci-fleet-x64-small' || 'ubuntu-24.04' }}
       check-backlog: false
       check-acceptance: false
       check-privacy: true
@@ -60,20 +99,21 @@ jobs:
   # few-second job of its own cost a runner start) and still fails this check.
   pr-metadata-success:
     name: pr-metadata-success
-    needs: [ac-evidence, pr-metadata]
+    needs: [hosted-routes, ac-evidence, pr-metadata]
     if: always()
-    runs-on: ci-fleet-x64-small
+    runs-on: ${{ github.event.repository.private && 'ci-fleet-x64-small' || 'ubuntu-24.04' }}
     timeout-minutes: 5
     permissions:
       pull-requests: read
     steps:
       - name: Require every job to succeed
         env:
+          ROUTES: ${{ needs.hosted-routes.result }}
           EVIDENCE: ${{ needs.ac-evidence.result }}
           METADATA: ${{ needs.pr-metadata.result }}
         run: |
-          if [ "$EVIDENCE" != "success" ] || [ "$METADATA" != "success" ]; then
-            echo "evidence=$EVIDENCE metadata=$METADATA (all must succeed)"
+          if [ "$ROUTES" != "success" ] || [ "$EVIDENCE" != "success" ] || [ "$METADATA" != "success" ]; then
+            echo "routes=$ROUTES evidence=$EVIDENCE metadata=$METADATA (all must succeed)"
             exit 1
           fi
 
