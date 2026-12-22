@@ -1,0 +1,84 @@
+{
+  "title": "brewmdm observe data flow",
+  "description": "brewmdm observe is an unprivileged Swift command. It runs fixed, read-only probes against the Linux Homebrew installation, which can use an optional staged API cache for offline metadata. The command uses the shared parser in brewmdm-agent-core and the v1 and v2 snapshot schemas in brewmdm-protocol, and the shared parser uses the same protocol package. It writes the inventory snapshot to standard output as one JSON line.",
+  "size": [480, 486],
+  "boxes": [
+    {
+      "id": "cache",
+      "kind": "plain",
+      "label": "Staged API cache",
+      "detail": "optional",
+      "box": [20, 20, 200, 60]
+    },
+    {
+      "id": "brew",
+      "kind": "plain",
+      "label": "Linux Homebrew",
+      "detail": "read-only use",
+      "box": [20, 146, 200, 60]
+    },
+    {
+      "id": "cli",
+      "kind": "core",
+      "label": "brewmdm observe",
+      "detail": "unprivileged command",
+      "box": [20, 276, 200, 62]
+    },
+    {
+      "id": "out",
+      "kind": "accent",
+      "label": "Standard output",
+      "detail": "one JSON line",
+      "box": [20, 404, 200, 62]
+    },
+    {
+      "id": "core",
+      "kind": "core",
+      "label": "brewmdm-agent-core",
+      "detail": "shared parser",
+      "box": [262, 276, 200, 62]
+    },
+    {
+      "id": "proto",
+      "kind": "trust",
+      "label": "brewmdm-protocol",
+      "detail": "v1 and v2 snapshots",
+      "box": [262, 404, 200, 62]
+    }
+  ],
+  "arrows": [
+    {
+      "from": "cache.bottom",
+      "to": "brew.top",
+      "label": "Offline metadata",
+      "at": [120, 113],
+      "kind": "dashed"
+    },
+    {
+      "from": "cli.top",
+      "to": "brew.bottom",
+      "label": "Fixed probes",
+      "at": [120, 241]
+    },
+    {
+      "from": "cli.right@0.35",
+      "to": "core.left@0.35"
+    },
+    {
+      "from": "cli.right@0.75",
+      "to": "proto.left",
+      "via": 241
+    },
+    {
+      "from": "core.bottom",
+      "to": "proto.top"
+    },
+    {
+      "from": "cli.bottom",
+      "to": "out.top",
+      "label": "Inventory snapshot",
+      "at": [120, 371],
+      "kind": "main"
+    }
+  ]
+}

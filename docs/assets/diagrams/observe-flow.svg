@@ -1,0 +1,85 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="480" height="486" viewBox="0 0 480 486" role="img" aria-labelledby="title description">
+<!-- Generated from source/ by brewmdm-docs scripts/render_diagram.py; do not edit.
+     Embedded font: subset of Space Grotesk, (c) 2020 The Space Grotesk Project
+     Authors, SIL Open Font License 1.1, https://openfontlicense.org -->
+<title id="title">brewmdm observe data flow</title>
+<desc id="description">brewmdm observe is an unprivileged Swift command. It runs fixed, read-only probes against the Linux Homebrew installation, which can use an optional staged API cache for offline metadata. The command uses the shared parser in brewmdm-agent-core and the v1 and v2 snapshot schemas in brewmdm-protocol, and the shared parser uses the same protocol package. It writes the inventory snapshot to standard output as one JSON line.</desc>
+<style>@font-face{font-family:"Space Grotesk";font-weight:400 600;src:url(data:font/woff2;base64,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) format("woff2")}
+svg{--ground:#f2f7f7;--rule:#d0e2e2;--card:#fff;--ink:#102e2e;--soft:#405d5d;--line:#667f79;
+--main:#00645c;--teal:#003f40;--on:#fff;--onsoft:#d6efeb;--mint:#d3f3ec;--amber:#fff0d6;--amberline:#b4792b}
+@media (prefers-color-scheme:dark){svg{--ground:#07191c;--rule:#25484b;--card:#1b3439;--ink:#f6fcf3;
+--soft:#b4cdc8;--line:#7b9993;--main:#65e6cb;--teal:#8cebd2;--on:#003532;--onsoft:#003532;
+--mint:#143d3d;--amber:#462f16;--amberline:#ffbf47}}
+text{font-family:"Space Grotesk",system-ui,sans-serif;fill:var(--ink);text-anchor:middle}
+.t{font-size:15px;font-weight:600}.s{font-size:13px;font-weight:600}.d{font-size:13px;fill:var(--soft)}.l{font-size:13px}
+.f{font-size:13px;font-weight:600;text-anchor:start;fill:var(--soft)}
+.ground{fill:var(--ground);stroke:var(--rule)}
+.frame{fill:none;stroke:var(--line);stroke-width:1.5}
+.box{fill:var(--card);stroke:var(--line);stroke-width:1.25}
+.accent .box{fill:var(--mint);stroke:var(--main)}.core .box{fill:var(--teal);stroke:var(--teal)}
+.core .t,.core .s{fill:var(--on)}.core .d{fill:var(--onsoft)}
+.trust .box{fill:var(--amber);stroke:var(--amberline)}
+.store .box{stroke:var(--main);stroke-width:2.5}
+.start{fill:var(--ink)}.life{stroke:var(--line);stroke-dasharray:3 5}
+.e{fill:none;stroke:var(--line);stroke-width:1.75}.e.main{stroke:var(--main);stroke-width:2.5}
+.e.trust{stroke:var(--amberline)}.e.dashed{stroke-dasharray:6 5}
+.h{fill:none;stroke:var(--ground);stroke-width:7}
+.m{fill:var(--line)}.m.main{fill:var(--main)}.m.trust{fill:var(--amberline)}
+.mask{fill:var(--ground)}
+</style>
+<defs>
+<marker id="plain" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path class="m plain" d="M0 0 10 5 0 10z"/></marker>
+<marker id="main" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path class="m main" d="M0 0 10 5 0 10z"/></marker>
+<marker id="trust" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path class="m trust" d="M0 0 10 5 0 10z"/></marker>
+<marker id="dashed" viewBox="0 0 10 10" refX="9" refY="5" markerUnits="userSpaceOnUse" markerWidth="11" markerHeight="11" orient="auto-start-reverse"><path class="m dashed" d="M0 0 10 5 0 10z"/></marker>
+</defs>
+<rect class="ground" x=".5" y=".5" width="479" height="485" rx="16"/>
+<path class="h" d="M120 80L120 146"/>
+<path class="e dashed" d="M120 80L120 146" marker-end="url(#dashed)"/>
+<path class="h" d="M120 276L120 206"/>
+<path class="e plain" d="M120 276L120 206" marker-end="url(#plain)"/>
+<path class="h" d="M220 297.7L262 297.7"/>
+<path class="e plain" d="M220 297.7L262 297.7" marker-end="url(#plain)"/>
+<path class="h" d="M220 322.5L233 322.5Q241 322.5 241 330.5L241 427Q241 435 249 435L262 435"/>
+<path class="e plain" d="M220 322.5L233 322.5Q241 322.5 241 330.5L241 427Q241 435 249 435L262 435" marker-end="url(#plain)"/>
+<path class="h" d="M362 338L362 404"/>
+<path class="e plain" d="M362 338L362 404" marker-end="url(#plain)"/>
+<path class="h" d="M120 338L120 404"/>
+<path class="e main" d="M120 338L120 404" marker-end="url(#main)"/>
+<g class="plain">
+<rect class="box" x="20" y="20" width="200" height="60" rx="12"/>
+<text class="t" x="120" y="47">Staged API cache</text>
+<text class="d" x="120" y="63">optional</text>
+</g>
+<g class="plain">
+<rect class="box" x="20" y="146" width="200" height="60" rx="12"/>
+<text class="t" x="120" y="173">Linux Homebrew</text>
+<text class="d" x="120" y="189">read-only use</text>
+</g>
+<g class="core">
+<rect class="box" x="20" y="276" width="200" height="62" rx="12"/>
+<text class="t" x="120" y="304">brewmdm observe</text>
+<text class="d" x="120" y="320">unprivileged command</text>
+</g>
+<g class="accent">
+<rect class="box" x="20" y="404" width="200" height="62" rx="12"/>
+<text class="t" x="120" y="432">Standard output</text>
+<text class="d" x="120" y="448">one JSON line</text>
+</g>
+<g class="core">
+<rect class="box" x="262" y="276" width="200" height="62" rx="12"/>
+<text class="t" x="362" y="304">brewmdm-agent-core</text>
+<text class="d" x="362" y="320">shared parser</text>
+</g>
+<g class="trust">
+<rect class="box" x="262" y="404" width="200" height="62" rx="12"/>
+<text class="t" x="362" y="432">brewmdm-protocol</text>
+<text class="d" x="362" y="448">v1 and v2 snapshots</text>
+</g>
+<rect class="mask" x="62.4" y="103" width="115.1" height="20" rx="4"/>
+<text class="l" x="120" y="117">Offline metadata</text>
+<rect class="mask" x="75.4" y="231" width="89.3" height="20" rx="4"/>
+<text class="l" x="120" y="245">Fixed probes</text>
+<rect class="mask" x="54.2" y="361" width="131.7" height="20" rx="4"/>
+<text class="l" x="120" y="375">Inventory snapshot</text>
+</svg>
