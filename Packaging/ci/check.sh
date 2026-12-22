@@ -27,6 +27,22 @@ for venue in deb rpm deb-resolute; do
     printf 'Package lifecycle venue: %s\n' "$venue"
     docker build --iidfile "$work/$venue.iid" - < "$source/ci/Dockerfile.$venue"
     image=$(<"$work/$venue.iid")
+    # Each Debian venue covers its own release; a base-image bump must not merge them.
+    case "$venue" in
+        deb) release=24.04 ;;
+        deb-resolute) release=26.04 ;;
+        *) release= ;;
+    esac
+    if [[ -n "$release" ]]; then
+        docker run --rm --pull=never --network none --read-only --user 65534:65534 \
+            --cap-drop ALL --security-opt no-new-privileges --entrypoint /bin/bash "$image" -euo pipefail -c '
+            . /etc/os-release
+            if [[ "$ID $VERSION_ID" != "ubuntu $1" ]]; then
+                echo "package venue must be Ubuntu $1, image is $PRETTY_NAME" >&2
+                exit 1
+            fi
+            ' venue "$release"
+    fi
     package=
     if [[ -n ${BREWMDM_CI_PACKAGE_OUTPUT:-} ]]; then
         case "$venue:$machine" in
