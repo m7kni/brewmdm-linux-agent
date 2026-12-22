@@ -40,7 +40,7 @@ jobs:
 
       - name: Install just
         id: just
-        uses: rknightion/.github/.github/actions/setup-just@571c0bfab1c6e088a482cfcaa6d4a36737136b8e # v1.54.1
+        uses: rknightion/.github/.github/actions/setup-just@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
 
       # Make the manifest's clean checkout from the same Git objects before running policy.
       - name: Prepare the independent manifest checkout
@@ -52,7 +52,7 @@ jobs:
           git -C "$manifest_checkout" remote remove origin
           test "$(git -C "$manifest_checkout" rev-parse HEAD)" = "$GITHUB_SHA"
 
-      - uses: rknightion/.github/.github/actions/setup-uv@571c0bfab1c6e088a482cfcaa6d4a36737136b8e # v1.54.1
+      - uses: rknightion/.github/.github/actions/setup-uv@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
 
       - name: Prepare the managed policy interpreter
         id: python
@@ -178,7 +178,7 @@ jobs:
           persist-credentials: false
 
       - name: Install just
-        uses: rknightion/.github/.github/actions/setup-just@571c0bfab1c6e088a482cfcaa6d4a36737136b8e # v1.54.1
+        uses: rknightion/.github/.github/actions/setup-just@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
 
       - name: Assert native architecture
         run: |
@@ -189,7 +189,7 @@ jobs:
             *) echo 'Docker server does not match the native matrix leg' >&2; exit 1 ;;
           esac
 
-      - uses: rknightion/.github/.github/actions/setup-uv@571c0bfab1c6e088a482cfcaa6d4a36737136b8e # v1.54.1
+      - uses: rknightion/.github/.github/actions/setup-uv@5b30492761809aa9e6392295241874e1daa6dea8 # v1.54.2
 
       - name: Prepare the managed pin reader interpreter
         timeout-minutes: 5
