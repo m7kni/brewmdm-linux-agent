@@ -83,8 +83,12 @@ package struct EnrolmentCommand {
         let request = EnrolmentRequest(token: try readToken(options["--token-file"]), deviceName: name)
 
         // A command that was killed leaves its service running, with the settings it read when it started.
-        guard serviceHasEnded() else {
-            throw Problem(text: "The agent service is still working. Wait for it to end, then check brewmdm status.")
+        switch serviceState() {
+        case "inactive", "failed": break
+        case nil:
+            throw Problem(
+                text: "The state of the agent service is unknown, so no enrolment was started. See systemctl status \(Self.unit).")
+        default: throw Problem(text: "The agent service is still working. Wait for it to end, then check brewmdm status.")
         }
         try write(settings, as: AgentSettings.name, in: settingsDirectory, directoryMode: 0o755, mode: 0o644)
         // An interruption here would not stop the service. It would only leave the token in its file.
@@ -157,9 +161,13 @@ package struct EnrolmentCommand {
         try? writeBytes(Data(), as: EnrolmentRequest.name, in: requestDirectory, directoryMode: 0o700, mode: 0o600)
     }
 
-    private func serviceHasEnded() -> Bool {
-        let state = manage(["show", Self.unit, "--property=ActiveState"]).output.trimmingCharacters(in: .whitespacesAndNewlines)
-        return ["ActiveState=inactive", "ActiveState=failed"].contains(state)
+    /// Nil when the service manager gives no answer.
+    private func serviceState() -> String? {
+        let name = "ActiveState="
+        let answer = manage(["show", Self.unit, "--property=ActiveState"])
+        let line = answer.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard answer.status == 0, line.hasPrefix(name), line != name else { return nil }
+        return String(line.dropFirst(name.count))
     }
 
     private func startService() throws -> String {

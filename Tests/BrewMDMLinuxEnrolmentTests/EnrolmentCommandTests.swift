@@ -17,7 +17,8 @@ struct EnrolmentCommandTests {
         /// What the service found when it started.
         var seenRequest: Data?
         var calls = [String]()
-        var serviceState = "inactive"
+        /// Nil when the service manager does not answer.
+        var serviceState: String? = "inactive"
         var onStart: () -> Void = {}
 
         init(name: String = UUID().uuidString) throws {
@@ -43,7 +44,10 @@ struct EnrolmentCommandTests {
             command.store = LinuxBindingStore(directory: root + "/state", isPersistent: { _ in true })
             command.tokenInput = open(file, O_RDONLY | O_CLOEXEC)
             command.manage = { [self] arguments in
-                if arguments.contains("--property=ActiveState") { return (0, "ActiveState=\(serviceState)\n") }
+                if arguments.contains("--property=ActiveState") {
+                    guard let state = serviceState else { return (1, "") }
+                    return (0, "ActiveState=\(state)\n")
+                }
                 calls.append(arguments[0])
                 switch arguments[0] {
                 case "start":
@@ -199,12 +203,16 @@ struct EnrolmentCommandTests {
         #expect(try host.command(token: testToken, exit: 0).run(["enrol"] + arguments) == 0)
     }
 
-    @Test("The service of a killed command must end first", arguments: ["activating", "active", "deactivating", ""])
-    func waitsForTheService(_ state: String) throws {
+    @Test("The service of a killed command must end first", arguments: ["activating", "active", "deactivating", "", nil] as [String?])
+    func waitsForTheService(_ state: String?) throws {
         let host = try Host()
         defer { host.remove() }
         host.serviceState = state
-        #expect(try host.command(token: testToken, exit: 0).run(["enrol"] + arguments) == 1)
+        let command = try host.command(token: testToken, exit: 0)
+        let error = #expect(throws: EnrolmentCommand.Problem.self) { try command.enrol(arguments) }
+        let isKnown = state?.isEmpty == false
+        #expect(error?.text.contains(isKnown ? "is still working" : "is unknown") == true)
+        #expect(error?.status == 1)
         #expect(host.calls.isEmpty)
         #expect(access(host.settingsFile, F_OK) != 0)
         host.serviceState = "failed"

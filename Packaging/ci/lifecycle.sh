@@ -49,8 +49,12 @@ assert_installed() {
     test "$(stat -c '%U:%G %a %s' /run/brewmdm-enrolment/request.json)" = 'root:root 600 0'
     # Only the daemon talks to a server. Fedora's library makes the loader print a warning in any
     # program that links the network runtime, and observation must print nothing.
-    if ldd /usr/lib/brewmdm/brewmdm | grep -E 'libFoundationNetworking|libcurl'; then
-        echo 'The command line program links the network library' >&2
+    for program in brewmdm brewmdm-signer brewmdm-agent; do
+        LD_LIBRARY_PATH=/usr/lib/brewmdm ldd "/usr/lib/brewmdm/$program" >"$program.libraries"
+    done
+    grep -q libFoundationNetworking brewmdm-agent.libraries
+    if grep -E 'libFoundationNetworking|libcurl' brewmdm.libraries brewmdm-signer.libraries; then
+        echo 'A program other than the daemon links the network library' >&2
         exit 1
     fi
     systemd-analyze verify "$unit" "$signer_unit" "$agent_unit"
@@ -64,11 +68,13 @@ assert_installed() {
     grep -Fxq 'The signer is not ready: it takes no arguments.' signer.err
     test ! -e /var/lib/brewmdm-identity
     test "$(id -u brewmdm)" -ne 0
-    # Outside its service the daemon cannot check the signer, so it does nothing.
+    # Its private libraries resolve too, and it refuses to start like this. Several of its rules apply
+    # here, so this shows none of them by itself: enrol-proof.sh does that.
     status=0
     LD_LIBRARY_PATH=/usr/lib/brewmdm setpriv --reuid brewmdm --regid brewmdm --clear-groups \
         /usr/lib/brewmdm/brewmdm-agent </dev/null 2>agent.err || status=$?
     test "$status" -eq 18
+    grep -Fxq 'The agent could not start safely, so it did nothing.' agent.err
     status=0
     "$cli" status 2>agent.err || status=$?
     test "$status" -eq 1

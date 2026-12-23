@@ -104,7 +104,10 @@ for _ in $(seq 50); do
     if [[ $(systemctl show "$signer" -p ActiveState --value) == active ]]; then break; fi
     sleep 0.2
 done
+test "$(systemctl show "$signer" -p ActiveState --value)" = active
 test "$(systemctl show "$signer" -p MainPID --value)" != "$before"
+# The daemon stopped with its signer. A weaker dependency would only start it again with the next one.
+test "$(steps)" = claim
 no_enrolment
 
 echo '== One enrolment runs at a time, and a killed command leaves no lock'
@@ -137,7 +140,8 @@ systemctl stop "$daemon"
 program=/usr/lib/brewmdm/brewmdm-agent
 # Like the service manager, chroot drops root's capabilities before it starts the program. setpriv keeps
 # them until then, so the kernel would let the program be read and the daemon would refuse to run.
-outside=(env -i LD_LIBRARY_PATH=/usr/lib/brewmdm chroot --userspec=brewmdm:brewmdm --groups= /)
+# The path is looked up here, because env clears PATH before it looks for a command.
+outside=(env -i LD_LIBRARY_PATH=/usr/lib/brewmdm "$(command -v chroot)" --userspec=brewmdm:brewmdm --groups= /)
 # It has settings and no enrolment, so it waits for a request on its standard input, which stays open here.
 mkfifo "$work/request"
 exec 9<>"$work/request"
