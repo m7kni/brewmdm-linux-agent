@@ -21,6 +21,12 @@ sudoers=/etc/sudoers.d/brewmdm-proof-install
 trap 'rm -rf -- "$work" "$sudoers"' EXIT
 cd /
 
+# As the account that owns Homebrew, without the runner's own settings: its XDG_CONFIG_HOME names a
+# directory that this account cannot write.
+as_linuxbrew() {
+    sudo -u linuxbrew env -i HOME=/home/linuxbrew PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 "$@"
+}
+
 echo '== Install Homebrew with the official installer, as its own account'
 # The runner image ships a Homebrew. Move it aside so that this one is a fresh install.
 if [[ -e /home/linuxbrew ]]; then mv /home/linuxbrew /home/linuxbrew.image; fi
@@ -33,10 +39,10 @@ chmod 0755 "$work"
 chmod 0644 "$work/install.sh"
 echo 'linuxbrew ALL=(ALL) NOPASSWD:ALL' >"$sudoers"
 chmod 0440 "$sudoers"
-sudo -u linuxbrew -H env NONINTERACTIVE=1 bash "$work/install.sh"
+as_linuxbrew NONINTERACTIVE=1 bash "$work/install.sh"
 rm "$sudoers"
-sudo -u linuxbrew -H "$brew" install hello
-version=$(sudo -u linuxbrew -H "$brew" --version | head -n 1)
+as_linuxbrew "$brew" install hello
+version=$(as_linuxbrew "$brew" --version | head -n 1)
 echo "$version"
 [[ $version =~ ^Homebrew\ ([0-9]+)\. ]]
 ((BASH_REMATCH[1] >= 7))
