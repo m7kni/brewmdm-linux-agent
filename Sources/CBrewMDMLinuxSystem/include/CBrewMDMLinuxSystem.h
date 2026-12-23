@@ -31,6 +31,10 @@ uint64_t brewmdm_boot_ticks(void);
 // Sends READY=1 to the service manager.
 int brewmdm_notify_ready(void);
 
+// Keeps this process's memory out of crash images, whatever the machine does with them, and away from
+// debuggers of its own account.
+int brewmdm_protect_memory(void);
+
 // Leaves this thread able to open only procfs for reading and files in the two directories.
 int brewmdm_restrict_files(const char *state_directory, const char *runtime_directory);
 // Refuses new programs, outgoing connections and access to other processes, on every thread. With

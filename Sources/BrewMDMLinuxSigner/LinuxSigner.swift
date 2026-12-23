@@ -20,7 +20,8 @@ package enum LinuxSigner {
             let daemon = SignerHost.account(daemonAccount, in: accounts)
         else { throw SignerFailure.account }
 
-        guard brewmdm_restrict_files(stateDirectory, runtimeDirectory) == 0, brewmdm_restrict_calls(0) == 0,
+        // A limit on core files does not stop a kernel that hands them to a program.
+        guard brewmdm_protect_memory() == 0, brewmdm_restrict_files(stateDirectory, runtimeDirectory) == 0, brewmdm_restrict_calls(0) == 0,
             let status = SignerFiles.text("/proc/self/status"), SignerHost.isConfined(status: status)
         else { throw SignerFailure.confinement }
         guard SignerHost.hasHostView() else { throw SignerFailure.hostView }

@@ -1,4 +1,5 @@
 #if os(Linux)
+@testable import BrewMDMLinuxSigner
 import CBrewMDMLinuxSystem
 import Foundation
 import Glibc
@@ -14,6 +15,18 @@ private func isRefused(_ result: Int, by reason: Int32) -> Bool { result == -1 &
 /// The rules last for the life of a process, so each test applies them in a child of its own.
 @Suite("The rules the signer puts on itself")
 struct SignerConfinementTests {
+    @Test("The memory rule applies, and the process can still read the records that the signer checks")
+    func protectsMemory() async {
+        await #expect(processExitsWith: .success) {
+            check(brewmdm_protect_memory() == 0, 10)
+            check((try? FileManager.default.destinationOfSymbolicLink(atPath: "/proc/self/ns/pid")) != nil, 11)
+            for name in ["status", "stat", "cgroup", "mountinfo"] {
+                check(SignerFiles.text("/proc/self/\(name)")?.isEmpty == false, 12)
+            }
+            exit(EXIT_SUCCESS)
+        }
+    }
+
     @Test("Only procfs and its own two directories can be opened")
     func limitsFiles() async {
         await #expect(processExitsWith: .success) {

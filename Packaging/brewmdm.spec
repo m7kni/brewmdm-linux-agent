@@ -25,6 +25,11 @@ cp -a "%{agent_payload}/." "%{buildroot}/"
 
 %post
 systemd-sysusers brewmdm.conf
+if [ -d /run/systemd/system ]; then
+    systemctl daemon-reload
+    # A signer that cannot become ready says why in the journal, and must not stop the installation.
+    systemctl try-restart brewmdm-signer.service || :
+fi
 # First installation only, so that an upgrade keeps an administrator's choice.
 if [ "$1" -eq 1 ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi
 

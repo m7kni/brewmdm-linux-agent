@@ -155,6 +155,11 @@ int brewmdm_notify_ready(void) {
     return sent == (ssize_t)(sizeof(message) - 1) ? 0 : -1;
 }
 
+int brewmdm_protect_memory(void) {
+    if (prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0) return -1;
+    return prctl(PR_GET_DUMPABLE, 0, 0, 0, 0) == 0 ? 0 : -1;
+}
+
 static int allow_beneath(int ruleset, const char *path, uint64_t access) {
     struct landlock_path_beneath_attr rule = {.allowed_access = access};
     rule.parent_fd = open(path, O_PATH | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
