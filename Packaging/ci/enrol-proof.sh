@@ -82,11 +82,13 @@ reported() {
     done
     same "$(systemctl show "$daemon" -p ActiveState --value)" inactive
 }
+# The first line is the answer. The second says what the command cannot know.
+is_enrolled() { same "$(brewmdm status | head -n 1)" 'This device is enrolled.'; }
 # The status of an enrolled device, which must not start the daemon.
 status_is_local() {
     local before
     before=$(systemctl show "$daemon" -p InvocationID -p ExecMainStartTimestampMonotonic)
-    same "$(brewmdm status)" 'This device is enrolled.'
+    is_enrolled
     same "$(systemctl show "$daemon" -p InvocationID -p ExecMainStartTimestampMonotonic)" "$before"
 }
 packages() { python3 -c 'import json, sys; print(*[name for line in open(sys.argv[1]) for name in json.loads(line).get("packages", [])])' "$log"; }
@@ -344,6 +346,17 @@ status_is_local
 fails 'This device already has an enrolment.' enrol 1
 quiet
 
+echo '== A device key that the signer would refuse is reported'
+private=/var/lib/brewmdm-identity/device-key.v1
+mv "$private" /root/device-key.v1
+fails 'the files of its device key are missing or changed' brewmdm status
+mv /root/device-key.v1 "$private"
+chmod 0640 "$private"
+fails 'the files of its device key are missing or changed' brewmdm status
+chmod 0600 "$private"
+status_is_local
+quiet
+
 echo '== A changed enrolment is reported and kept'
 cp --preserve=all "$binding" "$work/binding"
 byte=X
@@ -360,7 +373,7 @@ fails 'This device already has an enrolment.' enrol 1
 same "$(sha256sum "$binding")" "$changed"
 quiet
 cp --preserve=all "$work/binding" "$binding"
-same "$(brewmdm status)" 'This device is enrolled.'
+is_enrolled
 
 echo '== The signer refuses the daemon when it starts outside its service'
 status=0

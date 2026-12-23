@@ -17,9 +17,20 @@ package struct EnrolmentCommand {
     private static let unit = "brewmdm-agent.service"
     private static let tokenFileLimit = 1024
     private static let lockName = "lock"
-    /// Where the signer keeps the public half of the device key.
+    /// The signer's two files, which hold the halves of the device key.
     static let publicKeyName = "device-key.public.v1"
+    static let privateKeyName = "device-key.v1"
     private static let publicPointBytes = 65
+    private static let privateKeyBytes = 32
+
+    /// The status of an enrolled device, with what the command cannot know.
+    static let enrolledStatus = """
+        \(AgentOutcome.enrolled.explanation)
+        This is what the files on this machine say. It does not show that the device key works, or that the server still knows the device.
+        """
+    static let unusableKey = Problem(
+        text: "This device has an enrolment, but the files of its device key are missing or changed, so the key service cannot start "
+            + "with them. See journalctl -u brewmdm-signer.service and \"The device key signer\" in the package guide.")
 
     private static let endedStates: Set = ["inactive", "failed"]
     private static let stillWorking = Problem(
@@ -68,6 +79,7 @@ package struct EnrolmentCommand {
         guard !store.isEmpty else { throw Problem(text: AgentOutcome.notEnrolled.explanation) }
         // Asked first, so that an enrolment which is being stored now is not taken for a damaged one.
         let state = serviceState()
+        guard !hasUnusableKey() else { throw Self.unusableKey }
         do {
             try checkEnrolment()
         } catch {
@@ -76,7 +88,29 @@ package struct EnrolmentCommand {
             }
             throw Self.stillWorking
         }
-        return AgentOutcome.enrolled.explanation
+        return Self.enrolledStatus
+    }
+
+    /// Whether the signer would refuse its files for a reason that shows without opening them. The private
+    /// half is not opened, so a right-looking file with wrong content is not found here.
+    private func hasUnusableKey() -> Bool {
+        let directory = AgentFiles.openDirectory(identityDirectory)
+        // Without files the signer makes a new key. The enrolment does not belong to that one, which is
+        // for the check of the enrolment to say.
+        guard directory >= 0 else { return errno != ENOENT }
+        defer { close(directory) }
+        guard let names = try? FileManager.default.contentsOfDirectory(atPath: identityDirectory) else { return true }
+        if names.isEmpty { return false }
+        var status = stat()
+        guard Set(names) == [Self.publicKeyName, Self.privateKeyName], fstat(directory, &status) == 0, status.st_uid == 0,
+            status.st_mode & 0o7777 == 0o700
+        else { return true }
+        let mode = mode_t(S_IFREG) | 0o600
+        return [(Self.publicKeyName, Self.publicPointBytes), (Self.privateKeyName, Self.privateKeyBytes)].contains { name, size in
+            var file = stat()
+            return fstatat(directory, name, &file, AT_SYMLINK_NOFOLLOW) != 0 || file.st_mode != mode
+                || file.st_uid != 0 || file.st_nlink != 1 || file.st_size != size
+        }
     }
 
     /// The same check as the daemon's, against the public key that the signer keeps.
