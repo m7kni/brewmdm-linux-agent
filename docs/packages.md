@@ -11,7 +11,9 @@ The package provides `brewmdm observe` and an on-demand `brewmdm.service`. Insta
 creates a dedicated system account but does not enable or start the service. A resident
 process would have nothing to do: this version has no enrolment, reporting, policy
 execution, or self-update. The service has a start timeout, can read but not write the
-Homebrew installation, and cannot access the network. It discards inventory rather
+Homebrew installation, and cannot access the network: it has a private network with loopback
+only, and may open loopback sockets because the Swift runtime needs them to watch the commands it
+runs. It discards inventory rather
 than writing device data to the journal. Use the CLI as an unprivileged user if you need
 the snapshot. See [observation prerequisites](observe.md) for the Homebrew trust boundary.
 

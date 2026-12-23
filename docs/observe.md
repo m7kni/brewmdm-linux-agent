@@ -40,23 +40,39 @@ installed keg's receipt in the default Cellar and checks that the same tap-quali
 resolves through Homebrew's local catalogue with matching inventory facts. Missing receipts or
 conflicting evidence yield no snapshot.
 
-For a Homebrew 7 installation that uses the API, an administrator can stage a read-only copy
-of Homebrew's API cache for the observer. As the Homebrew owner, outside the observer, use
-[Homebrew's `HOMEBREW_CACHE` setting](https://docs.brew.sh/Manpage#environment) to point both
-`brew info --json=v2 --installed` and `brew outdated --json=v2` at the same fresh staging
-directory on the target architecture. Run both with network access while preparing the
-cache, then copy the resulting `api` directory, including its generated files and modification
-times, to `/var/cache/brewmdm/homebrew/api`. Keep the cache, its parent directories and resolved
-link targets under trusted administrator control. Make the cache readable by the observer and
-not writable by untrusted users. Do not share the owner's home or grant the observer write
-access to the prefix.
+For a Homebrew 7 installation that uses the API, an administrator stages a read-only copy of
+Homebrew's API cache for the observer. This is Homebrew's signed formula metadata, so the
+observer can read it offline without the owner's home or any write access to the prefix.
 
-When that directory exists, the observer points Homebrew at the staged cache and keeps auto-update
-turned off. Use Homebrew's normal API mode; do not set `HOMEBREW_NO_INSTALL_FROM_API` or override
-the observer's cache settings in system or prefix configuration. Without a staged cache, the
-observer retains its local-checkout mode. Outdated status is relative to the staged metadata;
-refresh it outside the observer and between observations. An incomplete cache may still cause
-Homebrew to attempt a download; keep the offline and read-only execution boundary in place.
+Prepare it as the Homebrew owner, outside the observer, with network access. Point
+[`HOMEBREW_CACHE`](https://docs.brew.sh/Manpage#environment) at a fresh staging directory on the
+target architecture, run both inventory queries, then install only the resulting `api` directory:
+
+```sh
+brew=/home/linuxbrew/.linuxbrew/bin/brew
+owner=$(stat -c %U /home/linuxbrew/.linuxbrew)
+stage=$(mktemp -d)
+sudo chown "$owner" "$stage"
+as_owner() { sudo -u "$owner" -H env HOMEBREW_CACHE="$stage" HOMEBREW_NO_AUTO_UPDATE=1 "$brew" "$@"; }
+(cd / && as_owner info --json=v2 --installed >/dev/null && as_owner outdated --json=v2 >/dev/null)
+sudo rm -rf /var/cache/brewmdm/homebrew/api
+sudo install -d -m 0755 /var/cache/brewmdm /var/cache/brewmdm/homebrew
+sudo cp -R --preserve=timestamps "$stage/api" /var/cache/brewmdm/homebrew/api
+sudo chmod -R u=rwX,go=rX /var/cache/brewmdm/homebrew/api
+sudo rm -rf "$stage"
+```
+
+Keep the cache, its parent directories and resolved link targets under trusted administrator
+control.
+
+When `/var/cache/brewmdm/homebrew/api` exists, the observer points Homebrew at the staged cache.
+It keeps auto-update off, and turns off Homebrew's Ruby load cache, which would otherwise need to
+write inside the cache directory. Use Homebrew's normal API mode; do not set
+`HOMEBREW_NO_INSTALL_FROM_API` or override the observer's cache settings in system or prefix
+configuration. Without a staged cache, the observer retains its local-checkout mode. Outdated
+status is relative to the staged metadata; refresh it outside the observer and between
+observations. An incomplete cache may still cause Homebrew to attempt a download; keep the offline
+and read-only execution boundary in place.
 The packaged service has not yet been shown to succeed with an official Homebrew 7 installation.
 
 ## Execution boundary
