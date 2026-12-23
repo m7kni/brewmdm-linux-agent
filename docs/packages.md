@@ -11,8 +11,12 @@ On amd64 the gate also installs the Debian package on the hosted runner, beside 
 from the official installer, and starts `brewmdm.service` under systemd. It fails if the unit's
 private network did not apply. No other distribution or architecture is covered by that run.
 
-The package provides `brewmdm observe` and an on-demand `brewmdm.service`. Installation
-creates a dedicated system account but does not enable or start the service. A resident
+The package provides `brewmdm observe`, an on-demand `brewmdm.service`, and a timer that
+refreshes [Homebrew's metadata](observe.md#standard-homebrew-7-installs) as the Homebrew owner.
+The first installation turns that timer on when Homebrew is present; an upgrade leaves it as the
+administrator set it, and removal turns it off. The cached metadata in `/var/cache/brewmdm` stays
+and can be deleted. Installation creates a dedicated system account but does not enable or start
+the observation service. A resident
 process would have nothing to do: this version has no enrolment, reporting, policy
 execution, or self-update. The service has a start timeout, can read but not write the
 Homebrew installation, and cannot access the network: it has a private network with loopback

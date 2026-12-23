@@ -128,6 +128,33 @@ grep -Fq '"token":"tree"' out
 grep -Fq '"currentVersion":"2.2.2"' out
 printf 'Read-only Homebrew cache: missing metadata refused, inventory and outdated evidence observed\n'
 
+# Metadata past its age limit is refused. A fresh download time is accepted again.
+metadata=$cache/internal/packages.fixture.jws.json
+install -d -m 0755 "$cache/internal"
+printf 'fixture\n' >"$metadata"
+chmod 0444 "$metadata"
+touch -d '8 days ago' "$metadata"
+for format_arg in '' --format=v2; do
+    status=0
+    observe ${format_arg:+"$format_arg"} >out 2>err || status=$?
+    test "$status" -eq 1
+    test ! -s out
+    grep -Fxq 'unavailable: staged Homebrew metadata is more than seven days old' err
+done
+touch -d '6 days ago' "$metadata"
+observe >out 2>err
+test ! -s err
+touch "$metadata"
+echo 'Stale Homebrew metadata refused, recent metadata accepted'
+
+# The refresh follows the prefix owner and goes with the package.
+chown nobody /home/linuxbrew/.linuxbrew
+/usr/lib/brewmdm/brewmdm-refresh-timer enable
+owner=nobody
+wanted=/etc/systemd/system/timers.target.wants/brewmdm-refresh@$owner.timer
+test -L "$wanted"
+systemd-analyze verify "brewmdm-refresh@$owner.service" "brewmdm-refresh@$owner.timer"
+
 # First prove the installed CLI can resolve both names in one observation.
 sed 's/"outdated":true/"outdated":false/' "$cache/installed.fixture" >partial-catalogue.fixture
 cat >keg.fixture <<'JSON'
@@ -181,6 +208,8 @@ test ! -L "$cli"
 test ! -e "$unit"
 test ! -e "$sysusers"
 test ! -e /usr/lib/brewmdm
+test ! -L "$wanted"
+test ! -e '/usr/lib/systemd/system/brewmdm-refresh@.timer'
 cmp local.conf.fixture "$settings"
 test "$(id -u brewmdm)" = "$uid"
 printf '%s %s: install, upgrade, offline observation and removal passed\n' "$format" "$machine"

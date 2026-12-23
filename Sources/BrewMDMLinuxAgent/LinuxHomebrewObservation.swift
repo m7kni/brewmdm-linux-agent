@@ -8,12 +8,16 @@ import Glibc
 public enum LinuxHomebrewObservation {
     private static let agentVersion = "0.0.0-dev"
     private static let prefix = "/home/linuxbrew/.linuxbrew"
+    private static let stagedCache = "/var/cache/brewmdm/homebrew"
+    // Homebrew's own default age limit for its API metadata.
+    private static let maximumMetadataAge: TimeInterval = 7 * 24 * 60 * 60
 
     typealias ReceiptTap = (_ cellar: String, _ formula: String, _ version: String) throws -> String
 
     /// Returns a verified snapshot, or throws when the local facts are unavailable.
     public static func collect() throws -> HomebrewInventorySnapshotV1 {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
+        try requireFreshMetadata(at: Date())
         let environment = probeEnvironment()
         return try collect(at: Date(), receiptTap: readReceiptTap) { try capture($0, environment: environment) }
     }
@@ -21,6 +25,7 @@ public enum LinuxHomebrewObservation {
     /// Returns validated v2 wire bytes without a trailing newline. Does not send or store them.
     public static func collectSnapshot() throws -> Data {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
+        try requireFreshMetadata(at: Date())
         let environment = probeEnvironment()
         return try collectSnapshot(at: Date(), receiptTap: readReceiptTap) { try capture($0, environment: environment) }
     }
@@ -66,12 +71,13 @@ public enum LinuxHomebrewObservation {
     }
 
     enum Unavailable: Error, Equatable, CustomStringConvertible {
-        case rootAccount, homebrew, version, inventory, output
+        case rootAccount, homebrew, staleMetadata, version, inventory, output
 
         var description: String {
             switch self {
             case .rootAccount: "observation must run as an unprivileged account"
             case .homebrew: "Homebrew is not executable at the default Linux prefix"
+            case .staleMetadata: "staged Homebrew metadata is more than seven days old"
             case .version: "Homebrew version could not be read"
             case .inventory: "Homebrew inventory could not be read or was incomplete"
             case .output: "inventory did not fit the snapshot wire limits"
@@ -232,7 +238,7 @@ public enum LinuxHomebrewObservation {
             // Homebrew's Ruby load cache writes under its cache directory, which the observer cannot.
             "HOMEBREW_NO_BOOTSNAP": "1",
         ]
-        let cache = "/var/cache/brewmdm/homebrew"
+        let cache = stagedCache
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: "\(cache)/api", isDirectory: &isDirectory), isDirectory.boolValue {
             environment["HOMEBREW_CACHE"] = cache
@@ -240,6 +246,18 @@ public enum LinuxHomebrewObservation {
             environment["HOMEBREW_NO_INSTALL_FROM_API"] = "1"
         }
         return environment
+    }
+
+    // Old metadata would report outdated formulae as current. Homebrew keeps the download time as
+    // the file's modification time. Without the file, the probes decide.
+    private static func requireFreshMetadata(at date: Date) throws {
+        let directory = "\(stagedCache)/api/internal"
+        let files = FileManager.default
+        let newest = ((try? files.contentsOfDirectory(atPath: directory)) ?? [])
+            .filter { $0.hasPrefix("packages.") && $0.hasSuffix(".jws.json") }
+            .compactMap { (try? files.attributesOfItem(atPath: "\(directory)/\($0)"))?[.modificationDate] as? Date }
+            .max()
+        if let newest, date.timeIntervalSince(newest) > maximumMetadataAge { throw Unavailable.staleMetadata }
     }
 
     private static func capture(_ probe: Probe, environment: [String: String]) throws -> Data {

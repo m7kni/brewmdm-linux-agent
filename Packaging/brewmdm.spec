@@ -25,9 +25,16 @@ cp -a "%{agent_payload}/." "%{buildroot}/"
 
 %post
 systemd-sysusers brewmdm.conf
+# First installation only, so that an upgrade keeps an administrator's choice.
+if [ "$1" -eq 1 ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi
+
+%preun
+if [ "$1" -eq 0 ]; then /usr/lib/brewmdm/brewmdm-refresh-timer disable; fi
 
 %files
 /usr/bin/brewmdm
 /usr/lib/brewmdm
 /usr/lib/systemd/system/brewmdm.service
+/usr/lib/systemd/system/brewmdm-refresh@.service
+/usr/lib/systemd/system/brewmdm-refresh@.timer
 /usr/lib/sysusers.d/brewmdm.conf

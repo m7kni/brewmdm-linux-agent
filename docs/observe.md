@@ -40,41 +40,42 @@ installed keg's receipt in the default Cellar and checks that the same tap-quali
 resolves through Homebrew's local catalogue with matching inventory facts. Missing receipts or
 conflicting evidence yield no snapshot.
 
-For a Homebrew 7 installation that uses the API, an administrator stages a read-only copy of
-Homebrew's API cache for the observer. This is Homebrew's signed formula metadata, so the
-observer can read it offline without the owner's home or any write access to the prefix.
+A Homebrew 7 installation that uses the API needs Homebrew's signed formula metadata. The
+[native package](packages.md) keeps a copy for the observer, so that the observer can read it
+offline without the owner's home or any write access to the prefix.
 
-Prepare it as the Homebrew owner, outside the observer, with network access. Point
-[`HOMEBREW_CACHE`](https://docs.brew.sh/Manpage#environment) at a fresh staging directory on the
-target architecture, run both inventory queries, then install only the resulting `api` directory:
+The `brewmdm-refresh@` timer, instantiated with the name of the account that owns the Homebrew
+prefix, runs twice a day. Its service runs as that account, never as root, and is separate from the observer.
+It asks Homebrew for the installed and outdated JSON with an empty
+[`HOMEBREW_CACHE`](https://docs.brew.sh/Manpage#environment), which downloads current metadata
+without updating Homebrew or any package, and then switches
+`/var/cache/brewmdm/homebrew/api` to the result. If the download fails, the previous metadata
+stays. It needs network access to Homebrew's API, directly or through the settings in Homebrew's
+[environment files](https://docs.brew.sh/Manpage#environment).
+
+The first installation of the package turns the timer on and fetches the metadata, when Homebrew
+is already there. If Homebrew was installed afterwards, or its owner changes, turn it on:
 
 ```sh
-brew=/home/linuxbrew/.linuxbrew/bin/brew
 owner=$(stat -c %U /home/linuxbrew/.linuxbrew)
-stage=$(mktemp -d)
-sudo chown "$owner" "$stage"
-as_owner() { sudo -u "$owner" -H env HOMEBREW_CACHE="$stage" HOMEBREW_NO_AUTO_UPDATE=1 "$brew" "$@"; }
-(cd / && as_owner info --json=v2 --installed >/dev/null && as_owner outdated --json=v2 >/dev/null)
-sudo rm -rf /var/cache/brewmdm/homebrew/api
-sudo install -d -m 0755 /var/cache/brewmdm /var/cache/brewmdm/homebrew
-sudo cp -R --preserve=timestamps "$stage/api" /var/cache/brewmdm/homebrew/api
-sudo chmod -R u=rwX,go=rX /var/cache/brewmdm/homebrew/api
-sudo rm -rf "$stage"
+sudo systemctl enable --now "brewmdm-refresh@$owner.timer"
+sudo systemctl start "brewmdm-refresh@$owner.service"
 ```
 
-Keep the cache, its parent directories and resolved link targets under trusted administrator
-control.
+When the metadata is more than seven days old, the observer exits with
+`unavailable: staged Homebrew metadata is more than seven days old` and reports no inventory,
+because formulae with newer releases could otherwise be reported as current. Seven days is
+Homebrew's own default limit for this metadata. Check the refresh with
+`systemctl status "brewmdm-refresh@$owner.service"`.
 
-When `/var/cache/brewmdm/homebrew/api` exists, the observer points Homebrew at the staged cache.
-It keeps auto-update off, and turns off Homebrew's Ruby load cache, which would otherwise need to
-write inside the cache directory. Use Homebrew's normal API mode; do not set
+When `/var/cache/brewmdm/homebrew/api` exists, the observer points Homebrew at it. It keeps
+auto-update off, and turns off Homebrew's Ruby load cache, which would otherwise need to write
+inside the cache directory. Use Homebrew's normal API mode; do not set
 `HOMEBREW_NO_INSTALL_FROM_API` or override the observer's cache settings in system or prefix
-configuration. Without a staged cache, the observer retains its local-checkout mode. Outdated
-status is relative to the staged metadata; refresh it outside the observer and between
-observations. An incomplete cache may still cause Homebrew to attempt a download; keep the offline
-and read-only execution boundary in place.
-Hosted CI runs these commands and starts the packaged service against a fresh install from
-Homebrew's official installer on Ubuntu 24.04 amd64.
+configuration. Without a cache, the observer retains its local-checkout mode. Outdated status is
+relative to the cached metadata. Third-party taps are read from their local checkouts, which the
+refresh does not update. Hosted CI runs the refresh and the packaged service against a fresh
+install from Homebrew's official installer on Ubuntu 24.04 amd64.
 
 ## Execution boundary
 

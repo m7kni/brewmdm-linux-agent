@@ -2,4 +2,6 @@
 set -eu
 if [ "$1" = configure ]; then
     systemd-sysusers brewmdm.conf
+    # First installation only, so that an upgrade keeps an administrator's choice.
+    if [ -z "${2:-}" ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi
 fi

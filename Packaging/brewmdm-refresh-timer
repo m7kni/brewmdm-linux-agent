@@ -1,0 +1,32 @@
+#!/bin/sh
+# Turn the metadata refresh on for the Homebrew owner, or off again. Called by the package scripts.
+set -eu
+prefix=/home/linuxbrew/.linuxbrew
+booted() { [ -d /run/systemd/system ]; }
+
+case ${1:-} in
+    enable)
+        owner=$(stat -c %U "$prefix" 2>/dev/null || true)
+        case $owner in
+            '' | root | UNKNOWN) exit 0 ;;
+        esac
+        systemctl enable "brewmdm-refresh@$owner.timer"
+        if booted; then
+            systemctl daemon-reload
+            systemctl start "brewmdm-refresh@$owner.timer"
+            systemctl start --no-block "brewmdm-refresh@$owner.service"
+        fi
+        ;;
+    disable)
+        # An instance can run without being enabled, so stop by pattern, timers first.
+        if booted; then
+            systemctl stop 'brewmdm-refresh@*.timer'
+            systemctl stop 'brewmdm-refresh@*.service'
+        fi
+        for link in /etc/systemd/system/timers.target.wants/brewmdm-refresh@*.timer; do
+            [ -L "$link" ] || continue
+            systemctl disable "${link##*/}"
+        done
+        ;;
+    *) exit 2 ;;
+esac
