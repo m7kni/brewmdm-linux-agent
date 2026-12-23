@@ -6,6 +6,12 @@
   "prFooter": "Task: none, dependency update",
   "packageRules": [
     {
+      "description": "Hosted runner labels move by hand, with the workflow policy. The policy, actionlint and the route check in pr-metadata.yml accept ubuntu-24.04 labels only, and the packaged systemd proof runs on that host. Package venue images are held by the rules below.",
+      "matchDatasources": ["github-runners"],
+      "matchPackageNames": ["ubuntu"],
+      "enabled": false
+    },
+    {
       "description": "Package venue stays on Ubuntu 24.04; digest updates still apply",
       "matchFileNames": ["Packaging/ci/Dockerfile.deb"],
       "allowedVersions": "/^24\\.04$/"
