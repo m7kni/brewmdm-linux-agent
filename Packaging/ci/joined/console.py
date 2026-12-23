@@ -41,6 +41,7 @@ FACT_NAMES = (
     "Distribution version",
     "Kernel",
     "Architecture",
+    "AppArmor",
     "Serial number",
     "Apple security posture",
 )

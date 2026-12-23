@@ -67,7 +67,7 @@ struct LinuxReportTests {
 
     @Test("The agent sends what the server's own test accepts")
     func sendsTheSharedMessages() async throws {
-        let (machine, server) = try await enrolledMachine()
+        let (machine, server) = try await enrolledMachine(security: LinuxKernelSecurity())
         defer { machine.remove() }
         await server.loseNextFactsAnswer()
         // The control plane posts a copy of this file to its real routes. A change here needs a new copy there.
@@ -132,9 +132,78 @@ struct LinuxReportTests {
         #expect(try await machine.start(EnrolmentServer()) == .enrolled)
     }
 
-    private func enrolledMachine() async throws -> (Machine, ReportServer) {
+    @Test("A report carries the kernel's active security settings, or unknown without a host view")
+    func reportsKernelSecurity() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        #expect(try await machine.report(observation(minute: 0, homebrew: "7.0.0"), to: server) == .enrolled)
+        let body = try #require(await server.facts.first)
+        guard case .linux(let record) = try DeviceFactsProtocolV3.decode(body) else { throw AgentOutcome.unusableObservation }
+        let security = record.security
+        #expect(security.uefiSecureBoot == .unknown)
+        #expect(security.rootVolumeEncryption == .unknown)
+        // The Swift image has no securityfs. The native service can see the host's active modules.
+        let list = try? String(contentsOfFile: "/sys/kernel/security/lsm", encoding: .utf8)
+        if let list {
+            let names = list.split { $0 == "," || $0 == "\n" }
+            if !names.contains("selinux") { #expect(security.selinux == .notActive) }
+            if !names.contains("apparmor") {
+                #expect(security.appArmor == .notActive)
+            } else if (try? String(contentsOfFile: "/sys/module/apparmor/parameters/enabled", encoding: .utf8)) == "Y\n" {
+                #expect(security.appArmor == .enabled)
+            }
+            if let modes = try? String(contentsOfFile: "/sys/kernel/security/lockdown", encoding: .utf8) {
+                #expect(modes.contains("[\(security.kernelLockdown.rawValue)]"))
+            }
+        } else {
+            #expect(security.appArmor == .unknown)
+            #expect(security.selinux == .unknown)
+            #expect(security.kernelLockdown == .unknown)
+        }
+    }
+
+    @Test("SELinux and AppArmor require their own active module and a readable setting")
+    func securityEvidence() async throws {
+        let input = LinuxKernelSecurity(modules: "lockdown,capability,selinux", modes: "none [integrity] confidentiality\n", enforcing: "0", enabled: "Y")
+        let (machine, server) = try await enrolledMachine(security: input)
+        defer { machine.remove() }
+        #expect(try await machine.report(observation(minute: 0, homebrew: "7.0.0"), to: server) == .enrolled)
+        let body = try #require(await server.facts.first)
+        guard case .linux(let record) = try DeviceFactsProtocolV3.decode(body) else { throw AgentOutcome.unusableObservation }
+        #expect(record.security.selinux == .permissive)
+        #expect(record.security.appArmor == .notActive)
+        #expect(record.security.kernelLockdown == .integrity)
+
+        let active = LinuxKernelSecurity(modules: "capability,apparmor,lockdown\n", modes: "none integrity [confidentiality]", enforcing: "1", enabled: "Y\n")
+        #expect(active.appArmor == .enabled)
+        #expect(active.selinux == .notActive)
+        #expect(active.lockdown == .confidentiality)
+        let enforced = LinuxKernelSecurity(modules: "capability,selinux", enforcing: "1\n")
+        #expect(enforced.selinux == .enforcing)
+        #expect(enforced.lockdown == .none)
+        #expect(LinuxKernelSecurity(modules: "capability,lockdown", modes: "[none] integrity confidentiality").lockdown == .none)
+    }
+
+    @Test("Unreadable or malformed evidence cannot turn into an inactive module")
+    func unknownSecurity() {
+        for list in [nil, "", "selinux", "capability,", "capability,,yama", "capability,apparmor\nother", "capability,capability"] {
+            let state = LinuxKernelSecurity(modules: list, enforcing: "1", enabled: "Y")
+            #expect(state.appArmor == .unknown)
+            #expect(state.selinux == .unknown)
+            #expect(state.lockdown == .unknown)
+        }
+        for value in [nil, "", "N", "2", "Y\nY", "0\n1", "none", "[none] [integrity] confidentiality"] {
+            let state = LinuxKernelSecurity(modules: "capability,lockdown,apparmor,selinux", modes: value, enforcing: value, enabled: value)
+            #expect(state.appArmor == .unknown)
+            #expect(state.selinux == .unknown)
+            #expect(state.lockdown == .unknown)
+        }
+    }
+
+    private func enrolledMachine(security: LinuxKernelSecurity? = nil) async throws -> (Machine, ReportServer) {
         let key = P256.Signing.PrivateKey()
-        let machine = try Machine(key: key.rawRepresentation)
+        var machine = try Machine(key: key.rawRepresentation)
+        machine.security = security
         do {
             let device = try await machine.open(EnrolmentServer(), request: testRequest)
             return (machine, ReportServer(device: device, publicKey: key.publicKey.x963Representation))
@@ -214,6 +283,7 @@ extension Machine {
         var facts = LinuxDeviceFacts()
         facts.releaseFiles = [root + "/os-release"]
         facts.kernel = LinuxDeviceFacts.Kernel(release: "6.8.0-31-generic", machine: "x86_64")
+        if let security { facts.readSecurity = { security } }
         try Data("ID=ubuntu\nVERSION_ID=\"24.04\"\n".utf8).write(to: URL(fileURLWithPath: root + "/os-release"))
         do {
             try await LinuxReport(

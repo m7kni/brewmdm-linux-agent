@@ -15,6 +15,7 @@ struct LinuxDeviceFacts {
         var machine: String
     }
 
+    var readSecurity: () -> LinuxKernelSecurity = LinuxKernelSecurity.read
     var releaseFiles = ["/etc/os-release", "/usr/lib/os-release"]
     var kernel: Kernel? = Self.runningKernel()
 
@@ -39,12 +40,15 @@ struct LinuxDeviceFacts {
         let runtime: [String: Any] = [
             "uptimeSeconds": NSNull(), "lastBootAt": NSNull(), "locale": NSNull(), "timeZone": NSNull(),
         ]
-        let security = ["uefiSecureBoot", "kernelLockdown", "selinux", "appArmor", "rootVolumeEncryption"]
+        let security = readSecurity()
         let record: [String: Any] = [
             "hashRevision": "brewmdm.device-facts/v3", "platform": DeviceFactsPlatformV3.linux.rawValue,
             "collectedAt": ISO8601DateFormatter().string(from: date), "operatingSystem": operatingSystem,
             "hardware": hardware, "runtime": runtime,
-            "security": Dictionary(uniqueKeysWithValues: security.map { ($0, "unknown") }),
+            "security": [
+                "uefiSecureBoot": "unknown", "kernelLockdown": security.lockdown.rawValue,
+                "selinux": security.selinux.rawValue, "appArmor": security.appArmor.rawValue, "rootVolumeEncryption": "unknown",
+            ],
         ]
         guard let bytes = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
             (try? DeviceFactsProtocolV3.decode(bytes)) != nil

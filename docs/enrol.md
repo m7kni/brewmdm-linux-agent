@@ -45,6 +45,11 @@ takes its place, so a machine that was offline catches up with one current repor
 Every start of `brewmdm-agent.service` on an enrolled device sends the last observation. The start that enrols
 the device sends none.
 
+The device inventory also shows the kernel lockdown mode and the state of SELinux and AppArmor.
+**Not active** means the kernel's list of active security modules excludes that module. **Unknown**
+means the agent lacks enough evidence. AppArmor can be enabled without enforcing a profile.
+These observations do not decide compliance.
+
 To report now, run `sudo systemctl start brewmdm-report.service`. If the console shows no report, look at
 `journalctl -u brewmdm-report.service -u brewmdm-agent.service`. To stop the reports, run
 `sudo systemctl mask --now brewmdm-report.timer`.

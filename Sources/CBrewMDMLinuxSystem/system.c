@@ -9,6 +9,7 @@
 #include <linux/audit.h>
 #include <linux/filter.h>
 #include <linux/landlock.h>
+#include <linux/magic.h>
 #include <linux/seccomp.h>
 #include <poll.h>
 #include <stdio.h>
@@ -113,6 +114,11 @@ int brewmdm_rename_without_replacing(int directory, const char *from, const char
 int brewmdm_is_procfs(const char *path) {
     struct statfs information;
     return statfs(path, &information) == 0 && (unsigned long)information.f_type == 0x9fa0UL;
+}
+
+int brewmdm_has_securityfs(void) {
+    struct statfs information;
+    return statfs("/sys/kernel/security", &information) == 0 && information.f_type == SECURITYFS_MAGIC;
 }
 
 int brewmdm_is_persistent_filesystem(int descriptor) {
