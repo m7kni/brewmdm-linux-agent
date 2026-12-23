@@ -7,9 +7,9 @@ Ubuntu 24.04, Ubuntu 26.04 and Fedora 44 are test venues, not a distribution sup
 Fedora 46 is not covered: it rejects the unsigned RPMs that the lifecycle test builds.
 CI does not publish its test packages.
 
-On amd64 the gate also installs the Debian package on the hosted runner, beside a fresh Homebrew
-from the official installer, and starts `brewmdm.service` under systemd. It fails if the unit's
-private network did not apply. No other distribution or architecture is covered by that run.
+On amd64 and arm64 the gate also installs the Debian package on the hosted Ubuntu 24.04 runner,
+beside a fresh Homebrew from the official installer, and starts `brewmdm.service` under systemd. It
+fails if the unit's private network did not apply. No other distribution is covered by that run.
 
 The package provides `brewmdm observe`, an on-demand `brewmdm.service`, and a timer that
 refreshes [Homebrew's metadata](observe.md#standard-homebrew-7-installs) as the Homebrew owner.
@@ -53,7 +53,7 @@ it again: it then makes a new key. On an enrolled device that deletes its identi
 the original files, with their owner and mode, if you have them. If you do not,
 [start again](enrol.md#start-again).
 
-On amd64 the gate starts the packaged signer under systemd, with a client in the daemon's place. It then enrols the packaged agent with a stand-in server and checks its first report, a report that
+The same run starts the packaged signer under systemd, with a client in the daemon's place. It then enrols the packaged agent with a stand-in server and checks its first report, a report that
 fails offline, and the report after the server is back.
 
 ## Operate the service

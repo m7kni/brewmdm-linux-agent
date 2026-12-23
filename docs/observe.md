@@ -75,7 +75,7 @@ inside the cache directory. Use Homebrew's normal API mode; do not set
 configuration. Without a cache, the observer retains its local-checkout mode. Outdated status is
 relative to the cached metadata. Third-party taps are read from their local checkouts, which the
 refresh does not update. Hosted CI runs the refresh and the packaged service against a fresh
-install from Homebrew's official installer on Ubuntu 24.04 amd64.
+install from Homebrew's official installer on Ubuntu 24.04, amd64 and arm64.
 
 ## Execution boundary
 
