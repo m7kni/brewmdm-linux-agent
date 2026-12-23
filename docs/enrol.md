@@ -21,8 +21,8 @@ sudo brewmdm status
 - Only one enrolment runs at a time. A second command is refused and changes nothing.
 
 `brewmdm status` checks that the stored enrolment belongs to this device's key and to the server in the
-settings. It does not contact the server, so it cannot tell you that the device was retired there. If a
-report is being sent, the command waits for it and also tells you if the report failed.
+settings. It reads files only. It does not contact the server, so it cannot tell you that the device was
+retired there, or that a [report](#reports) failed.
 
 ## Reports
 
@@ -38,6 +38,9 @@ A device reports as soon as it is enrolled and then once an hour, at a minute of
 When the server does not answer, the agent repeats the same observation a few times, waiting longer each
 time. The server stores a repeated observation once. If no attempt succeeds, the next hour's observation
 takes its place, so a machine that was offline catches up with one current report.
+
+Every start of `brewmdm-agent.service` on an enrolled device sends the last observation. The start that enrols
+the device sends none.
 
 To report now, run `sudo systemctl start brewmdm-report.service`. If the console shows no report, look at
 `journalctl -u brewmdm-report.service -u brewmdm-agent.service`. To stop the reports, run

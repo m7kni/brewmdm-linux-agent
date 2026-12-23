@@ -11,7 +11,7 @@ import Glibc
 /// until an answer comes or the shared client gives up. The server keeps one observation for each
 /// collection time, so a repeat adds nothing. The next observation replaces one that was never sent.
 struct LinuxReport {
-    /// The service manager names this unit to the daemon only when its observation started the daemon.
+    /// Makes the observation. When it succeeds, the service manager starts the daemon.
     static let service = "brewmdm-report.service"
     static let directory = "/run/brewmdm-report"
     static let name = "snapshot.json"

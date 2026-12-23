@@ -29,10 +29,11 @@ package enum LinuxAgentService {
             inputs: AgentInputs(), store: LinuxBindingStore(), key: LinuxSignerClient(),
             transport: { transport($0) })
         do {
-            let (device, origin) = try await enrolment.run()
-            // An administrator's command only asks for the enrolment. It must not wait for a report.
-            if ProcessInfo.processInfo.environment["MONITOR_UNIT"] == LinuxReport.service {
-                try await LinuxReport(key: LinuxSignerClient(), transport: transport(origin)).send(for: device)
+            let enrolled = try await enrolment.run()
+            // The start that enrols has nothing to report yet, and its command must not wait for a report.
+            // Every later start is for a report: no command starts the service of an enrolled device.
+            if !enrolled.isNew {
+                try await LinuxReport(key: LinuxSignerClient(), transport: transport(enrolled.origin)).send(for: enrolled.device)
             }
             return .enrolled
         } catch {

@@ -80,6 +80,12 @@ struct Machine {
     func open(
         _ server: EnrolmentServer, request: EnrolmentRequest? = nil, trustsSigner: Bool = true
     ) async throws -> DeviceEnrollmentBindingV5 {
+        try await run(server, request: request, trustsSigner: trustsSigner).device
+    }
+
+    func run(
+        _ server: EnrolmentServer, request: EnrolmentRequest?, trustsSigner: Bool = true
+    ) async throws -> LinuxEnrolment.Enrolled {
         let file = root + "/request"
         try (request.map { try JSONEncoder().encode($0) } ?? Data()).write(to: URL(fileURLWithPath: file))
         let descriptor = Glibc.open(file, O_RDONLY)
@@ -89,7 +95,7 @@ struct Machine {
             inputs: AgentInputs(settingsDirectory: root + "/settings", settingsOwner: geteuid(), request: descriptor),
             store: store, key: LinuxSignerClient(socketPath: signer.path, trusts: { _ in trustsSigner }),
             transport: { _ in server }, unixSeconds: { now }, pause: { _ in })
-        return try await enrolment.run().device
+        return try await enrolment.run()
     }
 
     func remove() {

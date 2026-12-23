@@ -3,8 +3,10 @@ import BrewMDMLinuxSigner
 import Foundation
 import Glibc
 
-/// `brewmdm enrol` and `brewmdm status`. Root runs them, and the service does the work: only the
-/// service may use the device key.
+/// `brewmdm enrol` and `brewmdm status`. Root runs them.
+///
+/// The service enrols, because only it may use the device key. `status` reads what is stored and starts
+/// nothing: a start of the service of an enrolled device sends a report.
 package struct EnrolmentCommand {
     package static let usage = """
         Usage: brewmdm observe
@@ -15,6 +17,13 @@ package struct EnrolmentCommand {
     private static let unit = "brewmdm-agent.service"
     private static let tokenFileLimit = 1024
     private static let lockName = "lock"
+    /// Where the signer keeps the public half of the device key.
+    static let publicKeyName = "device-key.public.v1"
+    private static let publicPointBytes = 65
+
+    private static let endedStates: Set = ["inactive", "failed"]
+    private static let stillWorking = Problem(
+        text: "The agent service is still working. Wait for it to end, then check brewmdm status.")
 
     /// Something to tell the administrator, with the exit status that goes with it.
     struct Problem: Error, Equatable {
@@ -25,7 +34,9 @@ package struct EnrolmentCommand {
 
     var settingsDirectory = AgentSettings.directory
     var requestDirectory = EnrolmentRequest.directory
-    var store = LinuxBindingStore()
+    /// The daemon's account owns the enrolment.
+    var store = LinuxBindingStore(owner: getpwnam("brewmdm")?.pointee.pw_uid ?? uid_t.max)
+    var identityDirectory = "/var/lib/brewmdm-identity"
     var tokenInput: Int32 = STDIN_FILENO
     /// Runs the service manager's tool and returns its exit status and output.
     var manage: ([String]) -> (status: Int32, output: String) = EnrolmentCommand.systemctl
@@ -55,7 +66,32 @@ package struct EnrolmentCommand {
     func status() throws -> String {
         guard geteuid() == 0 else { throw Problem(text: "Run this command as root.") }
         guard !store.isEmpty else { throw Problem(text: AgentOutcome.notEnrolled.explanation) }
-        return try startService()
+        // Asked first, so that an enrolment which is being stored now is not taken for a damaged one.
+        let state = serviceState()
+        do {
+            try checkEnrolment()
+        } catch {
+            guard error == .damagedEnrolment, let state, !Self.endedStates.contains(state) else {
+                throw Problem(text: error.explanation)
+            }
+            throw Self.stillWorking
+        }
+        return AgentOutcome.enrolled.explanation
+    }
+
+    /// The same check as the daemon's, against the public key that the signer keeps.
+    private func checkEnrolment() throws(AgentOutcome) {
+        guard let record = try store.read() else { throw .notEnrolled }
+        guard let settings = try AgentInputs(settingsDirectory: settingsDirectory).readSettings() else { throw .unusableSettings }
+        let origin = try settings.origin()
+        let directory = AgentFiles.openDirectory(identityDirectory)
+        guard directory >= 0 else { throw .damagedEnrolment }
+        defer { close(directory) }
+        guard
+            let publicPoint = try? AgentFiles.read(
+                Self.publicKeyName, in: directory, owner: 0, forbidden: 0o7177, limit: Self.publicPointBytes)
+        else { throw .damagedEnrolment }
+        _ = try LinuxEnrolment.open(record, publicPoint: publicPoint, origin: origin)
     }
 
     func enrol(_ arguments: [String]) throws -> String {
@@ -83,13 +119,11 @@ package struct EnrolmentCommand {
         let request = EnrolmentRequest(token: try readToken(options["--token-file"]), deviceName: name)
 
         // A command that was killed leaves its service running, with the settings it read when it started.
-        switch serviceState() {
-        case "inactive", "failed": break
-        case nil:
+        guard let state = serviceState() else {
             throw Problem(
                 text: "The state of the agent service is unknown, so no enrolment was started. See systemctl status \(Self.unit).")
-        default: throw Problem(text: "The agent service is still working. Wait for it to end, then check brewmdm status.")
         }
+        guard Self.endedStates.contains(state) else { throw Self.stillWorking }
         try write(settings, as: AgentSettings.name, in: settingsDirectory, directoryMode: 0o755, mode: 0o644)
         // An interruption here would not stop the service. It would only leave the token in its file.
         for number in [SIGINT, SIGTERM, SIGHUP] { signal(number, SIG_IGN) }

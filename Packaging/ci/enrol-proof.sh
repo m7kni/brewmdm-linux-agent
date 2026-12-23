@@ -55,6 +55,13 @@ reported() {
     done
     test "$(systemctl show "$daemon" -p ActiveState --value)" = inactive
 }
+# The status of an enrolled device, which must not start the daemon.
+status_is_local() {
+    local before
+    before=$(systemctl show "$daemon" -p InvocationID -p ExecMainStartTimestampMonotonic)
+    test "$(brewmdm status)" = 'This device is enrolled.'
+    test "$(systemctl show "$daemon" -p InvocationID -p ExecMainStartTimestampMonotonic)" = "$before"
+}
 packages() { python3 -c 'import json, sys; print(*[name for line in open(sys.argv[1]) for name in json.loads(line).get("packages", [])])' "$log"; }
 no_enrolment() {
     test ! -e "$binding"
@@ -224,13 +231,21 @@ test ! -s "$log"
 # The package's timer runs already. From here only this script asks for a report.
 test "$(systemctl is-active brewmdm-report.timer)" = active
 systemctl stop brewmdm-report.timer
+# Hold the first report at its beginning, to look at the device before it has an observation.
+hold=/run/systemd/system/brewmdm-report.service.d
+mkdir -p "$hold"
+cat >"$hold/proof.conf" <<EOF
+[Service]
+ExecStartPre=/bin/sh -c 'until test -e /run/brewmdm-proof-go; do sleep 0.2; done'
+EOF
+systemctl daemon-reload
 
 echo '== A token enrols the device, although the answer to the completion is lost once'
 : >"$log"
 cursor=$(journalctl -n 0 --show-cursor | sed -n 's/^-- cursor: //p')
 test "$(enrol 1)" = 'This device is enrolled.'
 enrolled='claim proof challenge completion-lost completion-repeated'
-[[ $(steps) == "$enrolled"* ]]
+test "$(steps)" = "$enrolled"
 grep -Fq '"version": 3, "platform": "linux"' "$log"
 test "$(stat -c '%U %a %h' "$binding")" = 'brewmdm 600 1'
 test "$(stat -c '%U %a' /var/lib/brewmdm)" = 'brewmdm 700'
@@ -241,8 +256,19 @@ if grep -Fq "$(token 1)" <<<"$(journalctl --after-cursor="$cursor" --no-pager)";
     exit 1
 fi
 
+echo '== Before the first report, the status starts no service and sends nothing'
+test "$(systemctl show "$daemon" -p ExecMainStatus --value)" = 0
+status_is_local
+test "$(steps)" = "$enrolled"
+# The enrolment asked for the first report, which has observed nothing yet.
+test "$(systemctl show brewmdm-report.service -p ActiveState --value)" = activating
+test "$(stat -c '%s' "$observation")" = 0
+
 echo '== The enrolment starts the first report, which is stored once although its answer is lost'
+touch /run/brewmdm-proof-go
 reported
+rm -r "$hold" /run/brewmdm-proof-go
+systemctl daemon-reload
 test "$(steps)" = "$enrolled reader-10 reader-9 session inventory-lost inventory-repeated"
 [[ " $(packages) " == *' hello '* ]]
 test "$(stat -c '%U:%G %a' "$observation")" = 'root:brewmdm 640'
@@ -250,6 +276,12 @@ if runuser -u nobody -- cat "$observation" >/dev/null 2>&1; then
     echo 'Every account can read the observation' >&2
     exit 1
 fi
+
+echo '== With an older observation, the status sends nothing either'
+test -s "$observation"
+: >"$log"
+status_is_local
+test ! -s "$log"
 
 echo '== Offline, a report fails and the device stays enrolled'
 systemctl stop brewmdm-enrol-server.service
@@ -260,20 +292,22 @@ for _ in $(seq 240); do
     sleep 0.5
 done
 test "$(systemctl show "$daemon" -p ExecMainStatus --value)" = 20
-test "$(brewmdm status)" = 'This device is enrolled.'
+status_is_local
 
-echo '== Online again, the same device reports the change once'
+echo '== Online again, with a new signer process, the same device reports the change once'
 serve
+systemctl restart "$signer"
 systemctl start brewmdm-report.service
 reported
 test "$(steps)" = 'reader-10 reader-9 session inventory-lost inventory-repeated'
 [[ " $(packages) " != *' hello '* ]]
 
-echo '== A later start opens the stored enrolment without the server'
+echo '== The status does not need the signer, and the enrolment is kept'
 : >"$log"
-test "$(brewmdm status)" = 'This device is enrolled.'
-systemctl restart "$signer"
-test "$(brewmdm status)" = 'This device is enrolled.'
+systemctl stop "$signer"
+status_is_local
+systemctl start "$signer"
+status_is_local
 fails 'This device already has an enrolment.' enrol 1
 test ! -s "$log"
 
@@ -282,6 +316,11 @@ cp --preserve=all "$binding" "$work/binding"
 printf 'X' | dd of="$binding" bs=1 seek=40 conv=notrunc status=none
 changed=$(sha256sum "$binding")
 fails 'The stored enrolment is damaged' brewmdm status
+if systemctl start "$daemon"; then
+    echo 'The daemon used a changed enrolment' >&2
+    exit 1
+fi
+test "$(systemctl show "$daemon" -p ExecMainStatus --value)" = 16
 fails 'This device already has an enrolment.' enrol 1
 test "$(sha256sum "$binding")" = "$changed"
 test ! -s "$log"

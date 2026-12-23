@@ -9,6 +9,13 @@ import Foundation
 /// The server does not give a completed enrolment to a new process, so one run repeats each step for
 /// as long as an answer may still come.
 struct LinuxEnrolment {
+    struct Enrolled {
+        let device: DeviceEnrollmentBindingV5
+        let origin: EnrollmentOrigin
+        /// Whether this run made the enrolment. A request left by an interrupted command does not count.
+        let isNew: Bool
+    }
+
     private static let claimWaits: [Duration] = [.seconds(1), .seconds(2), .seconds(4), .seconds(8)]
     private static let completionWaits = claimWaits + [.seconds(15), .seconds(30), .seconds(30), .seconds(30), .seconds(30)]
 
@@ -21,13 +28,14 @@ struct LinuxEnrolment {
 
     /// Returns only when this device has a verified enrolment. Every other outcome is thrown.
     @discardableResult
-    func run() async throws(AgentOutcome) -> (device: DeviceEnrollmentBindingV5, origin: EnrollmentOrigin) {
+    func run() async throws(AgentOutcome) -> Enrolled {
         let record = try store.read()
         let settings = try inputs.readSettings()
         if let record {
             // The record alone cannot say which server it should name.
             guard let settings else { throw .unusableSettings }
-            return try await verify(record, origin: try settings.origin())
+            let origin = try settings.origin()
+            return Enrolled(device: try Self.open(record, publicPoint: try await publicPoint(), origin: origin), origin: origin, isNew: false)
         }
         guard let settings, let request = try inputs.readRequest() else { throw .notEnrolled }
         let origin = try settings.origin()
@@ -35,17 +43,17 @@ struct LinuxEnrolment {
         try store.create(binding)
         // Report only what a later start will find.
         guard let stored = try store.read() else { throw .enrolmentNotStored }
-        return try await verify(stored, origin: origin)
+        return Enrolled(device: try Self.open(stored, publicPoint: try await publicPoint(), origin: origin), origin: origin, isNew: true)
     }
 
-    private func verify(
-        _ record: Data, origin: EnrollmentOrigin
-    ) async throws(AgentOutcome) -> (device: DeviceEnrollmentBindingV5, origin: EnrollmentOrigin) {
-        let publicKey = DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(try await publicPoint())
+    /// Opens a stored record, which must belong to this device key and this server.
+    static func open(
+        _ record: Data, publicPoint: Data, origin: EnrollmentOrigin
+    ) throws(AgentOutcome) -> DeviceEnrollmentBindingV5 {
+        let publicKey = DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(publicPoint)
         do {
             let context = try EnrollmentDeclaredCustody.linuxRootSigner.bindingContext(origin: origin)
-            let device = try DeviceEnrollmentBindingProtocolV5.openRecord(record, publicKey: publicKey, context: context)
-            return (device, origin)
+            return try DeviceEnrollmentBindingProtocolV5.openRecord(record, publicKey: publicKey, context: context)
         } catch {
             throw .damagedEnrolment
         }
