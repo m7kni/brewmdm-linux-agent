@@ -14,6 +14,7 @@ package struct EnrolmentCommand {
         """
     private static let unit = "brewmdm-agent.service"
     private static let tokenFileLimit = 1024
+    private static let lockName = "lock"
 
     /// Something to tell the administrator, with the exit status that goes with it.
     struct Problem: Error, Equatable {
@@ -68,6 +69,9 @@ package struct EnrolmentCommand {
         }
         guard let server = options["--server"] else { throw Problem.usage }
         guard geteuid() == 0 else { throw Problem(text: "Run this command as root.") }
+        // Held until the request is cleared, so that the settings always belong to the enrolment that runs.
+        let lock = try takeLock()
+        defer { close(lock) }
         guard store.isEmpty else {
             throw Problem(text: "This device already has an enrolment. Check it with brewmdm status.")
         }
@@ -78,12 +82,32 @@ package struct EnrolmentCommand {
         }
         let request = EnrolmentRequest(token: try readToken(options["--token-file"]), deviceName: name)
 
+        // A command that was killed leaves its service running, with the settings it read when it started.
+        guard serviceHasEnded() else {
+            throw Problem(text: "The agent service is still working. Wait for it to end, then check brewmdm status.")
+        }
         try write(settings, as: AgentSettings.name, in: settingsDirectory, directoryMode: 0o755, mode: 0o644)
         // An interruption here would not stop the service. It would only leave the token in its file.
         for number in [SIGINT, SIGTERM, SIGHUP] { signal(number, SIG_IGN) }
         defer { clearRequest() }
         try write(request, as: EnrolmentRequest.name, in: requestDirectory, directoryMode: 0o700, mode: 0o600)
         return try startService()
+    }
+
+    /// Lets one enrolment run on this machine. The kernel frees the lock when the command ends, however it
+    /// ends, and no program that the command starts inherits it. The file itself means nothing.
+    private func takeLock() throws -> Int32 {
+        let problem = Problem(text: "\(requestDirectory)/\(Self.lockName) cannot be used.")
+        guard let directory = Self.openDirectory(requestDirectory, mode: 0o700) else { throw problem }
+        defer { close(directory) }
+        let descriptor = openat(directory, Self.lockName, O_RDWR | O_CREAT | O_NOFOLLOW | O_CLOEXEC, 0o600)
+        guard descriptor >= 0 else { throw problem }
+        guard flock(descriptor, LOCK_EX | LOCK_NB) == 0 else {
+            let isHeld = errno == EWOULDBLOCK
+            close(descriptor)
+            throw isHeld ? Problem(text: "Another enrolment is running on this machine. This command changed nothing.") : problem
+        }
+        return descriptor
     }
 
     /// The token is never an argument, because every account can read those.
@@ -111,21 +135,31 @@ package struct EnrolmentCommand {
 
     private func writeBytes(_ bytes: Data, as name: String, in path: String, directoryMode: mode_t, mode: mode_t) throws {
         let problem = Problem(text: "\(path)/\(name) cannot be written.")
-        if mkdir(path, directoryMode) == 0 {
-            // The mask of root's shell must not decide who can read the settings.
-            guard chmod(path, directoryMode) == 0 else { throw problem }
-        } else {
-            guard errno == EEXIST else { throw problem }
-        }
-        let directory = AgentFiles.openDirectory(path)
-        guard directory >= 0 else { throw problem }
+        guard let directory = Self.openDirectory(path, mode: directoryMode) else { throw problem }
         defer { close(directory) }
         guard AgentFiles.publish(bytes, as: name, in: directory, mode: mode, replacing: true) else { throw problem }
+    }
+
+    /// Makes the directory if there is none.
+    private static func openDirectory(_ path: String, mode: mode_t) -> Int32? {
+        if mkdir(path, mode) == 0 {
+            // The mask of root's shell must not decide who can read the settings.
+            guard chmod(path, mode) == 0 else { return nil }
+        } else {
+            guard errno == EEXIST else { return nil }
+        }
+        let directory = AgentFiles.openDirectory(path)
+        return directory >= 0 ? directory : nil
     }
 
     /// The file stays, empty, because the service opens it at every start.
     private func clearRequest() {
         try? writeBytes(Data(), as: EnrolmentRequest.name, in: requestDirectory, directoryMode: 0o700, mode: 0o600)
+    }
+
+    private func serviceHasEnded() -> Bool {
+        let state = manage(["show", Self.unit, "--property=ActiveState"]).output.trimmingCharacters(in: .whitespacesAndNewlines)
+        return ["ActiveState=inactive", "ActiveState=failed"].contains(state)
     }
 
     private func startService() throws -> String {

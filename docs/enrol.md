@@ -18,6 +18,7 @@ sudo brewmdm status
 - The device takes the machine's host name unless you give `--name`.
 - The command waits while the agent service enrols. If the server does not answer, the service tries again
   for several minutes, so do not restart the machine during that time.
+- Only one enrolment runs at a time. A second command is refused and changes nothing.
 
 `brewmdm status` checks that the stored enrolment belongs to this device's key and to the server in the
 settings. It does not contact the server, so it cannot tell you that the device was retired there.

@@ -1,5 +1,6 @@
 #if os(Linux)
 @testable import BrewMDMLinuxEnrolment
+import BrewMDMLinuxSigner
 import BrewMDMProtocol
 import Foundation
 import Glibc
@@ -10,16 +11,27 @@ import Testing
 @Suite("The enrol and status commands")
 struct EnrolmentCommandTests {
     private final class Host {
-        let root = NSTemporaryDirectory() + "/brewmdm-command-\(UUID().uuidString)"
+        let root: String
         var requestFile: String { root + "/request/request.json" }
         var settingsFile: String { root + "/settings/agent.json" }
         /// What the service found when it started.
         var seenRequest: Data?
         var calls = [String]()
+        var serviceState = "inactive"
+        var onStart: () -> Void = {}
 
-        init() throws {
+        init(name: String = UUID().uuidString) throws {
+            root = NSTemporaryDirectory() + "/brewmdm-command-\(name)"
             try #require(geteuid() == 0)
-            try #require(mkdir(root, 0o700) == 0)
+            try #require(mkdir(root, 0o700) == 0 || errno == EEXIST)
+        }
+
+        /// Whether a command holds the lock now. Asking changes nothing.
+        var isLocked: Bool {
+            let descriptor = open(root + "/request/lock", O_RDWR | O_CLOEXEC)
+            guard descriptor >= 0 else { return false }
+            defer { close(descriptor) }
+            return flock(descriptor, LOCK_EX | LOCK_NB) != 0
         }
 
         func command(token: String, exit status: Int32) throws -> EnrolmentCommand {
@@ -31,10 +43,12 @@ struct EnrolmentCommandTests {
             command.store = LinuxBindingStore(directory: root + "/state", isPersistent: { _ in true })
             command.tokenInput = open(file, O_RDONLY | O_CLOEXEC)
             command.manage = { [self] arguments in
+                if arguments.contains("--property=ActiveState") { return (0, "ActiveState=\(serviceState)\n") }
                 calls.append(arguments[0])
                 switch arguments[0] {
                 case "start":
                     seenRequest = try? Data(contentsOf: URL(fileURLWithPath: requestFile))
+                    onStart()
                     return (status == 0 ? 0 : 1, "")
                 case "show":
                     return (0, status < 0 ? "Result=success\nExecMainStatus=0\n" : "Result=exit-code\nExecMainStatus=\(status)\n")
@@ -106,6 +120,95 @@ struct EnrolmentCommandTests {
             #expect(try host.command(token: testToken, exit: 0).run(["enrol"] + wrong) == 2)
         }
         #expect(host.calls.isEmpty)
+    }
+
+    /// Carries a command to another thread. The test waits for that thread before it reads the result.
+    private final class Background: @unchecked Sendable {
+        private let work: () -> Int32
+        private let ended = DispatchSemaphore(value: 0)
+        private var status: Int32 = -1
+
+        init(_ work: @escaping () -> Int32) {
+            self.work = work
+            Thread.detachNewThread { [self] in
+                status = self.work()
+                ended.signal()
+            }
+        }
+
+        func result() -> Int32? { ended.wait(timeout: .now() + 20) == .success ? status : nil }
+    }
+
+    @Test("A second command is refused while the first waits for its token, and changes nothing")
+    func runsOneAtATime() throws {
+        let host = try Host()
+        defer { host.remove() }
+        let fifo = host.root + "/fifo"
+        try #require(mkfifo(fifo, 0o600) == 0)
+        let command = try host.command(token: testToken, exit: 0)
+        let running = Background { command.run(["enrol"] + arguments + ["--token-file", fifo]) }
+        // This opens only once the command is at its token. Looking at the lock earlier could take it.
+        var token: Int32 = -1
+        for _ in 0..<500 where token < 0 {
+            usleep(10_000)
+            token = open(fifo, O_WRONLY | O_NONBLOCK | O_CLOEXEC)
+        }
+        try #require(token >= 0)
+        #expect(host.isLocked)
+
+        let other = try Host()
+        defer { other.remove() }
+        var second = try other.command(token: testToken, exit: 0)
+        second.settingsDirectory = host.root + "/settings"
+        second.requestDirectory = host.root + "/request"
+        second.store = command.store
+        #expect(
+            throws: EnrolmentCommand.Problem(text: "Another enrolment is running on this machine. This command changed nothing.")
+        ) { try second.enrol(["--server", "https://other.example.com", "--name", "Other host"]) }
+        #expect(other.calls.isEmpty)
+        #expect(access(host.settingsFile, F_OK) != 0)
+        #expect(access(host.requestFile, F_OK) != 0)
+        #expect(second.run(["status"]) == 1)
+        #expect(other.calls.isEmpty)
+
+        #expect(SignerFiles.write(Data(testToken.utf8), to: token))
+        close(token)
+        #expect(running.result() == 0)
+        let settings = try JSONDecoder().decode(AgentSettings.self, from: Data(contentsOf: URL(fileURLWithPath: host.settingsFile)))
+        #expect(settings == AgentSettings(server: "https://mdm.example.com"))
+        let seen = try JSONDecoder().decode(EnrolmentRequest.self, from: #require(host.seenRequest))
+        #expect(seen.deviceName == "Build host")
+        #expect(!host.isLocked)
+    }
+
+    @Test("A command that was killed leaves no lock, only its file")
+    func releasesTheLockOfAKilledCommand() async throws {
+        // The child finds the same directory by the number of its parent.
+        let host = try Host(name: "killed-\(getpid())")
+        defer { host.remove() }
+        await #expect(processExitsWith: .signal(SIGKILL)) {
+            let host = try Host(name: "killed-\(getppid())")
+            host.onStart = {
+                // Without the lock this ends in another way, and the test fails.
+                if host.isLocked { kill(getpid(), SIGKILL) }
+            }
+            _ = try host.command(token: testToken, exit: 0).run(["enrol", "--server", "https://mdm.example.com", "--name", "Build host"])
+        }
+        #expect(access(host.root + "/request/lock", F_OK) == 0)
+        #expect(!host.isLocked)
+        #expect(try host.command(token: testToken, exit: 0).run(["enrol"] + arguments) == 0)
+    }
+
+    @Test("The service of a killed command must end first", arguments: ["activating", "active", "deactivating", ""])
+    func waitsForTheService(_ state: String) throws {
+        let host = try Host()
+        defer { host.remove() }
+        host.serviceState = state
+        #expect(try host.command(token: testToken, exit: 0).run(["enrol"] + arguments) == 1)
+        #expect(host.calls.isEmpty)
+        #expect(access(host.settingsFile, F_OK) != 0)
+        host.serviceState = "failed"
+        #expect(try host.command(token: testToken, exit: 0).run(["enrol"] + arguments) == 0)
     }
 
     @Test("The status of a device without an enrolment needs no service")
