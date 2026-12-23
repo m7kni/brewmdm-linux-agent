@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Run the packaged signer under a real systemd. Called by systemd-proof.sh, with the package installed.
-# The agent has no daemon yet, so a client stands in for it, in a service with the daemon's name.
+# A client stands in for the daemon, in a service with the daemon's name, because the daemon asks only
+# for what an enrolment needs.
 set -Eeuo pipefail
 if [[ ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted || $(id -u) != 0 ]]; then
     echo 'signer-proof.sh changes the whole machine: run it only as root on a disposable GitHub-hosted runner' >&2
@@ -65,14 +66,14 @@ run_daemon() {
     log "$daemon"
 }
 
+mv "$program" /root/brewmdm-agent
 echo '== Without the daemon program the signer is not ready and makes no key'
 not_ready "the daemon's launch settings are not safe"
 test -z "$(ls -A "$state")"
 
 echo '== It becomes ready, and signs only the published purposes for the daemon service'
 stat -c '%U %a %n' / /usr /usr/lib /usr/lib/brewmdm
-printf 'stand-in\n' >"$program"
-chmod 0711 "$program"
+mv /root/brewmdm-agent "$program"
 start_signer
 test "$(systemctl show "$signer" -p ActiveState --value)" = active
 daemon_unit oneshot "sign $vectors"
@@ -207,6 +208,6 @@ run_daemon | tee /tmp/signer-third
 cmp <(grep '^key=' /tmp/signer-first) <(grep '^key=' /tmp/signer-third)
 
 systemctl stop "$signer"
-rm "$unit" "$program" "$client" "$vectors" /tmp/signer-first /tmp/signer-second /tmp/signer-third
+rm "$unit" "$client" "$vectors" /tmp/signer-first /tmp/signer-second /tmp/signer-third
 systemctl daemon-reload
 echo 'signer proof passed'

@@ -27,6 +27,19 @@ struct SignerConfinementTests {
         }
     }
 
+    @Test("The daemon's own rule refuses programs and still allows connections")
+    func refusesPrograms() async {
+        await #expect(processExitsWith: .success) {
+            let path = NSTemporaryDirectory() + "/daemon-calls-\(getpid())"
+            check(brewmdm_listen(path) >= 0, 10)
+            check(brewmdm_refuse_programs() == 0, 11)
+            var arguments: [UnsafeMutablePointer<CChar>?] = [strdup("false"), nil]
+            check(isRefused(Int(execv("/bin/false", &arguments)), by: EPERM), 12)
+            check(brewmdm_connect(path) >= 0, 13)
+            exit(EXIT_SUCCESS)
+        }
+    }
+
     @Test("Only procfs and its own two directories can be opened")
     func limitsFiles() async {
         await #expect(processExitsWith: .success) {

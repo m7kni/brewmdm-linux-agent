@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Package lifecycle failed at line $LINENO" >&2; cat err agent.err >&2 2>/dev/null || true' ERR
 cd /work
 
 format=$1
@@ -7,6 +8,7 @@ machine=$2
 test "$(uname -m)" = "$machine"
 unit=/usr/lib/systemd/system/brewmdm.service
 signer_unit=/usr/lib/systemd/system/brewmdm-signer.service
+agent_unit=/usr/lib/systemd/system/brewmdm-agent.service
 sysusers=/usr/lib/sysusers.d/brewmdm.conf
 cli=/usr/bin/brewmdm
 
@@ -42,9 +44,23 @@ assert_installed() {
         exit 1
     fi
     cmp brewmdm-signer /usr/lib/brewmdm/brewmdm-signer
-    systemd-analyze verify "$unit" "$signer_unit"
+    cmp brewmdm-agent /usr/lib/brewmdm/brewmdm-agent
+    test "$(stat -c '%U:%G %a' /usr/lib/brewmdm/brewmdm-agent)" = 'root:root 711'
+    test "$(stat -c '%U:%G %a %s' /run/brewmdm-enrolment/request.json)" = 'root:root 600 0'
+    # Only the daemon talks to a server. Fedora's library makes the loader print a warning in any
+    # program that links the network runtime, and observation must print nothing.
+    for program in brewmdm brewmdm-signer brewmdm-agent; do
+        LD_LIBRARY_PATH=/usr/lib/brewmdm ldd "/usr/lib/brewmdm/$program" >"$program.libraries"
+    done
+    grep -q libFoundationNetworking brewmdm-agent.libraries
+    if grep -E 'libFoundationNetworking|libcurl' brewmdm.libraries brewmdm-signer.libraries; then
+        echo 'A program other than the daemon links the network library' >&2
+        exit 1
+    fi
+    systemd-analyze verify "$unit" "$signer_unit" "$agent_unit"
     test "$(systemctl --root=/ is-enabled brewmdm.service)" = static
     test "$(systemctl --root=/ is-enabled brewmdm-signer.service)" = static
+    test "$(systemctl --root=/ is-enabled brewmdm-agent.service)" = static
     # Its private libraries resolve, and it refuses to be used as a command.
     status=0
     LD_LIBRARY_PATH=/usr/lib/brewmdm /usr/lib/brewmdm/brewmdm-signer status 2>signer.err || status=$?
@@ -52,6 +68,17 @@ assert_installed() {
     grep -Fxq 'The signer is not ready: it takes no arguments.' signer.err
     test ! -e /var/lib/brewmdm-identity
     test "$(id -u brewmdm)" -ne 0
+    # Its private libraries resolve too, and it refuses to start like this. Several of its rules apply
+    # here, so this shows none of them by itself: enrol-proof.sh does that.
+    status=0
+    LD_LIBRARY_PATH=/usr/lib/brewmdm setpriv --reuid brewmdm --regid brewmdm --clear-groups \
+        /usr/lib/brewmdm/brewmdm-agent </dev/null 2>agent.err || status=$?
+    test "$status" -eq 18
+    grep -Fxq 'The agent could not start safely, so it did nothing.' agent.err
+    status=0
+    "$cli" status 2>agent.err || status=$?
+    test "$status" -eq 1
+    grep -Fxq 'This device is not enrolled.' agent.err
 }
 
 install_version 0.0.1
@@ -216,6 +243,7 @@ test ! -e "$cli"
 test ! -L "$cli"
 test ! -e "$unit"
 test ! -e "$signer_unit"
+test ! -e "$agent_unit"
 test ! -e "$sysusers"
 test ! -e /usr/lib/brewmdm
 test ! -L "$wanted"

@@ -1,0 +1,126 @@
+#if os(Linux)
+import BrewMDMDeviceProof
+import BrewMDMEnrollmentCore
+import BrewMDMProtocol
+import Foundation
+import FoundationNetworking
+
+/// Sends the enrolment messages to the one server in the settings. It never follows a redirect.
+///
+/// It has a module of its own so that only the daemon links the network library. The other commands
+/// must not load it: some systems print a warning when they do.
+package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
+    private static let claimsPath = "/agent/v1/enrollment/claims"
+    private static let challengesPath = "/agent/v1/enrollment/challenges"
+    private static let completionPath = "/agent/v1/enrollment/complete"
+    private static let bodyLimit = Int(DeviceAuthenticationV2Limits.enrollmentIngressBytes)
+
+    /// An origin that the caller has already checked.
+    let base: URL
+    var patienceSeconds: TimeInterval = 30
+
+    package init(base: URL) { self.base = base }
+
+    package func createClaim(body: Data) async throws -> EnrollmentHTTPResponse {
+        try await post(body, to: Self.claimsPath)
+    }
+
+    package func provePreapproval(body: Data, claimID: String, claimSecret: DeviceClaimSecret) async throws -> EnrollmentHTTPResponse {
+        try await post(body, to: Self.completionPath, headers: Self.authority(claimID, claimSecret))
+    }
+
+    package func claimChallenge(body: Data, claimID: String, claimSecret: DeviceClaimSecret) async throws -> EnrollmentHTTPResponse {
+        try await post(body, to: Self.challengesPath, headers: Self.authority(claimID, claimSecret))
+    }
+
+    package func completeEnrollment(
+        body: Data, claimID: String, claimSecret: DeviceClaimSecret, idempotencyKey: String
+    ) async throws -> EnrollmentHTTPResponse {
+        var headers = Self.authority(claimID, claimSecret)
+        headers["Idempotency-Key"] = idempotencyKey
+        return try await post(body, to: Self.completionPath, headers: headers)
+    }
+
+    private static func authority(_ claimID: String, _ secret: DeviceClaimSecret) -> [String: String] {
+        let bytes = secret.withUnsafeBytes { Data($0) }
+        return [
+            "BrewMDM-Claim-Id": claimID,
+            "Authorization": "BrewMDM-Claim \(DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(bytes))",
+        ]
+    }
+
+    private func post(_ body: Data, to path: String, headers: [String: String] = [:]) async throws -> EnrollmentHTTPResponse {
+        guard body.count <= Self.bodyLimit else { throw EnrollmentHTTPTransportError.requestTooLarge }
+        guard let url = URL(string: base.absoluteString + path) else { throw EnrollmentHTTPTransportError.invalidOrigin }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: patienceSeconds)
+        request.httpMethod = "POST"
+        request.httpBody = body
+        request.setValue("application/json", forHTTPHeaderField: "Content-Type")
+        for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+
+        let configuration = URLSessionConfiguration.ephemeral
+        configuration.urlCache = nil
+        configuration.httpCookieStorage = nil
+        configuration.httpShouldSetCookies = false
+        configuration.httpCookieAcceptPolicy = .never
+        configuration.urlCredentialStorage = nil
+        let exchange = HTTPExchange(bodyLimit: Self.bodyLimit)
+        let session = URLSession(configuration: configuration, delegate: exchange, delegateQueue: nil)
+        defer { session.finishTasksAndInvalidate() }
+        let task = session.dataTask(with: request)
+        return try await withCheckedThrowingContinuation { continuation in
+            exchange.continuation = continuation
+            task.resume()
+        }
+    }
+}
+
+/// Collects one bounded answer.
+///
+/// `@unchecked` because the session calls it on one serial queue, and only after the task has started.
+private final class HTTPExchange: NSObject, URLSessionDataDelegate, @unchecked Sendable {
+    var continuation: CheckedContinuation<EnrollmentHTTPResponse, any Error>?
+    private let bodyLimit: Int
+    private var body = Data()
+    private var isTooLarge = false
+
+    init(bodyLimit: Int) {
+        self.bodyLimit = bodyLimit
+        super.init()
+    }
+
+    func urlSession(
+        _ session: URLSession, task: URLSessionTask, willPerformHTTPRedirection response: HTTPURLResponse,
+        newRequest request: URLRequest, completionHandler: @Sendable @escaping (URLRequest?) -> Void
+    ) {
+        // The answer is then the redirect itself, which the enrolment does not accept.
+        completionHandler(nil)
+    }
+
+    func urlSession(_ session: URLSession, dataTask: URLSessionDataTask, didReceive data: Data) {
+        guard !isTooLarge else { return }
+        guard body.count + data.count <= bodyLimit else {
+            isTooLarge = true
+            dataTask.cancel()
+            return
+        }
+        body.append(data)
+    }
+
+    func urlSession(_ session: URLSession, task: URLSessionTask, didCompleteWithError error: (any Error)?) {
+        let continuation = continuation
+        self.continuation = nil
+        if isTooLarge {
+            continuation?.resume(throwing: EnrollmentHTTPTransportError.responseTooLarge)
+        } else if error != nil {
+            continuation?.resume(throwing: EnrollmentHTTPTransportError.transportFailedPostDispatch)
+        } else if let response = task.response as? HTTPURLResponse {
+            continuation?.resume(
+                returning: EnrollmentHTTPResponse(
+                    statusCode: response.statusCode, retryAfter: response.value(forHTTPHeaderField: "Retry-After"), body: body))
+        } else {
+            continuation?.resume(throwing: EnrollmentHTTPTransportError.invalidResponse)
+        }
+    }
+}
+#endif

@@ -3,8 +3,9 @@ import CBrewMDMLinuxSystem
 import Foundation
 import Glibc
 
-/// What the signer requires of the machine, read from procfs. The parsers take text so that each rule can be tested.
-enum SignerHost {
+/// What the signer and the daemon require of the machine, read from procfs. The parsers take text so that each rule
+/// can be tested.
+package enum SignerHost {
     // The kernel gives the first control group and process namespaces these fixed numbers.
     private static let initialNamespaces = ["cgroup": "cgroup:[4026531835]", "pid": "pid:[4026531836]"]
 
@@ -22,14 +23,14 @@ enum SignerHost {
     }
 
     /// The value of a field that `/proc/<pid>/status` holds exactly once.
-    static func field(_ name: String, in status: String) -> String? {
+    package static func field(_ name: String, in status: String) -> String? {
         let lines = status.split(separator: "\n").filter { $0.hasPrefix("\(name):") }
         guard lines.count == 1 else { return nil }
         return lines[0].dropFirst(name.count + 1).trimmingCharacters(in: .whitespaces)
     }
 
-    /// The signer sees the host's own processes, so that a peer's records are the host's records.
-    static func hasHostView() -> Bool {
+    /// The caller sees the host's own processes, so that a peer's records are the host's records.
+    package static func hasHostView() -> Bool {
         guard brewmdm_is_procfs("/proc") == 1, let mounts = SignerFiles.text("/proc/self/mountinfo"),
             showsEveryProcess(mountinfo: mounts)
         else { return false }

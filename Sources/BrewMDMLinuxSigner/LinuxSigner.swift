@@ -7,7 +7,7 @@ import Glibc
 package enum LinuxSigner {
     static let stateDirectory = "/var/lib/brewmdm-identity"
     static let runtimeDirectory = "/run/brewmdm-identity"
-    static let socketPath = "\(runtimeDirectory)/signer.sock"
+    package static let socketPath = "\(runtimeDirectory)/signer.sock"
     static let daemonAccount = "brewmdm"
     static let daemonService = "brewmdm-agent.service"
     static let daemonProgram = "/usr/lib/brewmdm/brewmdm-agent"

@@ -1,0 +1,103 @@
+#if os(Linux)
+import BrewMDMDeviceProof
+import BrewMDMEnrollmentCore
+@testable import BrewMDMLinuxEnrolmentHTTP
+import BrewMDMProtocol
+import Foundation
+import Glibc
+import Synchronization
+import Testing
+
+/// A server on the loopback address that gives each connection the same bytes and keeps each request.
+private final class LoopbackServer: Sendable {
+    let base: URL
+    private let listener: Int32
+    private let received = Mutex([String]())
+
+    init(answer: Data) throws {
+        let descriptor = socket(AF_INET, Int32(SOCK_STREAM.rawValue), 0)
+        try #require(descriptor >= 0)
+        listener = descriptor
+        var address = sockaddr_in()
+        address.sin_family = sa_family_t(AF_INET)
+        address.sin_addr.s_addr = inet_addr("127.0.0.1")
+        var size = socklen_t(MemoryLayout<sockaddr_in>.size)
+        let isListening = withUnsafeMutablePointer(to: &address) { pointer in
+            pointer.withMemoryRebound(to: sockaddr.self, capacity: 1) {
+                bind(descriptor, $0, size) == 0 && listen(descriptor, 8) == 0 && getsockname(descriptor, $0, &size) == 0
+            }
+        }
+        try #require(isListening)
+        base = try #require(URL(string: "http://127.0.0.1:\(UInt16(bigEndian: address.sin_port))"))
+        Thread.detachNewThread { [self] in
+            while true {
+                let connection = accept(listener, nil, nil)
+                guard connection >= 0 else { return }
+                serve(connection, answer)
+                close(connection)
+            }
+        }
+    }
+
+    var requests: [String] { received.withLock { $0 } }
+
+    /// Ends the thread, which waits for a connection.
+    func stop() { shutdown(listener, Int32(SHUT_RDWR)) }
+
+    /// Reads one request to the end of its body, which these tests end with a full stop.
+    private func serve(_ connection: Int32, _ answer: Data) {
+        var request = [UInt8]()
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        while request.last != UInt8(ascii: ".") {
+            let count = recv(connection, &buffer, buffer.count, 0)
+            guard count > 0 else { return }
+            request += buffer[..<count]
+        }
+        received.withLock { $0.append(String(bytes: request, encoding: .utf8) ?? "") }
+        var remaining = [UInt8](answer)
+        while !remaining.isEmpty {
+            let count = send(connection, remaining, remaining.count, Int32(MSG_NOSIGNAL))
+            guard count > 0 else { return }
+            remaining.removeFirst(count)
+        }
+    }
+}
+
+@Suite("The daemon's requests")
+struct EnrolmentHTTPClientTests {
+    private static let limit = Int(DeviceAuthenticationV2Limits.enrollmentIngressBytes)
+    private let request = Data("a request.".utf8)
+
+    private func answer(_ status: String, headers: [String] = [], body: String = "") -> Data {
+        let lines = ["HTTP/1.1 \(status)", "Content-Length: \(body.utf8.count)", "Connection: close"] + headers
+        return Data((lines.joined(separator: "\r\n") + "\r\n\r\n" + body).utf8)
+    }
+
+    @Test("An answer of the greatest length is read, and one byte more ends the exchange")
+    func limitsTheAnswer() async throws {
+        let whole = try LoopbackServer(answer: answer("200 OK", body: String(repeating: "x", count: Self.limit)))
+        defer { whole.stop() }
+        let response = try await EnrolmentHTTPClient(base: whole.base).createClaim(body: request)
+        #expect(response.statusCode == 200)
+        #expect(response.body.count == Self.limit)
+
+        let long = try LoopbackServer(answer: answer("200 OK", body: String(repeating: "x", count: Self.limit + 1)))
+        defer { long.stop() }
+        await #expect {
+            _ = try await EnrolmentHTTPClient(base: long.base).createClaim(body: request)
+        } throws: { error in
+            guard case EnrollmentHTTPTransportError.responseTooLarge = error else { return false }
+            return true
+        }
+    }
+
+    @Test("A redirect is the answer and is not followed")
+    func keepsRedirects() async throws {
+        let server = try LoopbackServer(answer: answer("307 Temporary Redirect", headers: ["Location: /elsewhere"]))
+        defer { server.stop() }
+        let response = try await EnrolmentHTTPClient(base: server.base).createClaim(body: request)
+        #expect(response.statusCode == 307)
+        #expect(server.requests.count == 1)
+    }
+}
+#endif

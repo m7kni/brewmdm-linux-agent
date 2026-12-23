@@ -51,7 +51,9 @@ status=0
 observe install tree >usage.out 2>usage.err || status=$?
 test "$status" -eq 2
 test ! -s usage.out
-printf '%s\n' 'Usage: brewmdm observe' | cmp - usage.err
+printf '%s\n' 'Usage: brewmdm observe' \
+    '       brewmdm enrol --server URL [--name NAME] [--token-file FILE]' \
+    '       brewmdm status' | cmp - usage.err
 
 echo 'Check stdout for a fresh, conformant snapshot of the fixture inventory'
 before=$(date +%s%3N)

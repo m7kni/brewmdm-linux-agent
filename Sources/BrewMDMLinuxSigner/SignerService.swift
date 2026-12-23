@@ -11,13 +11,13 @@ import Glibc
 ///     request   version, 2, length of purpose, purpose, bytes  a signature over the bytes
 ///     answer    version, 0, 65-byte public point or 64-byte signature
 ///     answer    version, 1                                     refused, whatever the reason
-enum SignerMessage {
-    static let version: UInt8 = 1
-    static let publicKey: UInt8 = 1
-    static let sign: UInt8 = 2
+package enum SignerMessage {
+    package static let version: UInt8 = 1
+    package static let publicKey: UInt8 = 1
+    package static let sign: UInt8 = 2
     static let refused = Data([version, 1])
     /// The longest admissible record is a version-lock receipt, whose three text frames stay below this.
-    static let maximumBytes = 16 * 1024
+    package static let maximumBytes = 16 * 1024
 
     static func answer(_ payload: Data) -> Data { Data([version, 0]) + payload }
 }
