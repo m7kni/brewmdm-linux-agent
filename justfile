@@ -220,3 +220,9 @@ issue id:
 [private]
 _ci-packages archive:
     @bash Packaging/ci/check.sh {{ quote(archive) }}
+
+# Start the packaged unit under the hosted runner's systemd against a fresh Homebrew. The script
+# changes the machine it runs on, so it refuses anything but a GitHub-hosted runner.
+[private]
+_ci-systemd package:
+    @sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash Packaging/ci/systemd-proof.sh {{ quote(package) }}

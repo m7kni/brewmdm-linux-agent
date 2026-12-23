@@ -7,6 +7,10 @@ Ubuntu 24.04, Ubuntu 26.04 and Fedora 44 are test venues, not a distribution sup
 Fedora 46 is not covered: it rejects the unsigned RPMs that the lifecycle test builds.
 CI does not publish its test packages.
 
+On amd64 the gate also installs the Debian package on the hosted runner, beside a fresh Homebrew
+from the official installer, and starts `brewmdm.service` under systemd. It fails if the unit's
+private network did not apply. No other distribution or architecture is covered by that run.
+
 The package provides `brewmdm observe` and an on-demand `brewmdm.service`. Installation
 creates a dedicated system account but does not enable or start the service. A resident
 process would have nothing to do: this version has no enrolment, reporting, policy
