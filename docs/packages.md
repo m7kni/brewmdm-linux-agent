@@ -25,10 +25,37 @@ runs. It discards inventory rather
 than writing device data to the journal. Use the CLI as an unprivileged user if you need
 the snapshot. See [observation prerequisites](observe.md) for the Homebrew trust boundary.
 
+## The device key signer
+
+The package installs `brewmdm-signer.service`, but nothing starts it yet, and it cannot become ready
+until the package has a daemon that enrols. When it runs:
+
+- It runs as root, holds the device's private key and signs for the daemon. It does nothing else: it
+  has no capabilities or network access and cannot start another program or call another service.
+- It keeps the key in `/var/lib/brewmdm-identity`, which only root can read. Removing the package
+  leaves that directory in place. Its memory is never written to a crash dump.
+- A machine image or a backup that contains that directory contains the key, so every machine made
+  from it has the same identity. Make images before the signer first starts, and protect backups as you
+  would protect the key.
+- It answers only the daemon's own service, and signs only the records that the protocol lists for it.
+- It never repairs or replaces damaged key files. That would change the device's identity.
+- It needs Linux 6.5 or later with Landlock, control groups v2, and a state directory on ext4, XFS or
+  btrfs. It does not run in a container.
+
+If it is not ready, `journalctl -u brewmdm-signer.service` gives the reason. After correcting the cause,
+restart the signer and then the daemon. An upgrade restarts a running signer by itself.
+
+A restart does not help when the journal says that the key state is incomplete or damaged, or that the
+key could not be stored. The first start may have been interrupted between its two files. On a device
+that has never enrolled, stop the signer, delete the contents of `/var/lib/brewmdm-identity` and start
+it again: it then makes a new key. On an enrolled device that deletes its identity, so first put back
+the original files, with their owner and mode, if you have them.
+
+On amd64 the gate starts the packaged signer under systemd, with a client in the daemon's place.
+
 ## Operate the service
 
-After installing or upgrading the package, run `systemctl daemon-reload` as a system
-administrator so systemd reads the unit from disk. If you maintain local overrides, use
+Installing or upgrading the package makes systemd read its units again. If you maintain local overrides, use
 `systemctl cat brewmdm.service` to see the packaged unit and the overrides before you start it.
 An upgrade keeps the `brewmdm` service account and local overrides. The package does not
 trigger an observation when it upgrades.

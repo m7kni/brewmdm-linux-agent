@@ -1,0 +1,49 @@
+[Unit]
+Description=BrewMDM device key signer
+# The device identity belongs to a whole machine, never to a container.
+ConditionVirtualization=!container
+
+[Service]
+Type=notify
+ExecStart=/usr/lib/brewmdm/brewmdm-signer
+Environment=LD_LIBRARY_PATH=/usr/lib/brewmdm
+Restart=on-failure
+RestartSec=1s
+# The signer exits with 78 when only an administrator can correct the cause.
+RestartPreventExitStatus=78
+TimeoutStopSec=5s
+StandardOutput=null
+StandardError=journal
+# Root owns the key file and has no capability. The group is only for the socket.
+SupplementaryGroups=brewmdm
+UMask=0077
+StateDirectory=brewmdm-identity
+StateDirectoryMode=0700
+RuntimeDirectory=brewmdm-identity
+RuntimeDirectoryMode=0750
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+# "yes" keeps the host's control group view, which the peer check needs. "private" and "strict" do not.
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+# The signer adds its own Landlock and seccomp rules once it has started.
+SystemCallFilter=@system-service landlock_create_ruleset landlock_add_rule landlock_restrict_self seccomp

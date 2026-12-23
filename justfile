@@ -36,6 +36,7 @@ swift_gate := '''
         cmp Package.resolved "$work/Package.resolved"
         bin=$(swiftpm build -c release --show-bin-path)
         install -D -m 0555 "$bin/brewmdm" "$work/proof/brewmdm"
+        install -m 0555 "$bin/brewmdm-signer" "$work/proof/brewmdm-signer"
 
         # Build the verifier only after saving the release binary from the unmodified manifest.
         install -D -m 0444 .github/linux-observe/Verify.swift Sources/ObserveProofVerifier/main.swift
@@ -45,7 +46,7 @@ swift_gate := '''
         swiftpm build -c release --product ObserveProofVerifier
         cmp Package.resolved "$work/Package.resolved"
         install -m 0555 "$bin/ObserveProofVerifier" "$work/proof/verify"
-        tar -cf - -C "$work/proof" brewmdm verify -C "$PWD/.github/linux-observe" proof.sh >&3
+        tar -cf - -C "$work/proof" brewmdm brewmdm-signer verify -C "$PWD/.github/linux-observe" proof.sh >&3
     fi
 '''
 

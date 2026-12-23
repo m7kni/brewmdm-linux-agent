@@ -6,6 +6,7 @@ format=$1
 machine=$2
 test "$(uname -m)" = "$machine"
 unit=/usr/lib/systemd/system/brewmdm.service
+signer_unit=/usr/lib/systemd/system/brewmdm-signer.service
 sysusers=/usr/lib/sysusers.d/brewmdm.conf
 cli=/usr/bin/brewmdm
 
@@ -40,8 +41,16 @@ assert_installed() {
         echo 'Package did not install brewmdm.service' >&2
         exit 1
     fi
-    systemd-analyze verify "$unit"
+    cmp brewmdm-signer /usr/lib/brewmdm/brewmdm-signer
+    systemd-analyze verify "$unit" "$signer_unit"
     test "$(systemctl --root=/ is-enabled brewmdm.service)" = static
+    test "$(systemctl --root=/ is-enabled brewmdm-signer.service)" = static
+    # Its private libraries resolve, and it refuses to be used as a command.
+    status=0
+    LD_LIBRARY_PATH=/usr/lib/brewmdm /usr/lib/brewmdm/brewmdm-signer status 2>signer.err || status=$?
+    test "$status" -eq 78
+    grep -Fxq 'The signer is not ready: it takes no arguments.' signer.err
+    test ! -e /var/lib/brewmdm-identity
     test "$(id -u brewmdm)" -ne 0
 }
 
@@ -206,6 +215,7 @@ esac
 test ! -e "$cli"
 test ! -L "$cli"
 test ! -e "$unit"
+test ! -e "$signer_unit"
 test ! -e "$sysusers"
 test ! -e /usr/lib/brewmdm
 test ! -L "$wanted"

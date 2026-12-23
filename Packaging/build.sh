@@ -22,10 +22,11 @@ esac
 
 tree=$work/tree
 install -D -m 0755 "$runtime/brewmdm" "$tree/usr/lib/brewmdm/brewmdm"
+install -m 0755 "$runtime/brewmdm-signer" "$tree/usr/lib/brewmdm/brewmdm-signer"
 install -m 0644 "$runtime"/*.so* "$tree/usr/lib/brewmdm/"
 install -D -m 0755 "$source/brewmdm-launcher" "$tree/usr/bin/brewmdm"
 install -D -m 0644 "$source/brewmdm.service" "$tree/usr/lib/systemd/system/brewmdm.service"
-for unit in 'brewmdm-refresh@.service' 'brewmdm-refresh@.timer'; do
+for unit in brewmdm-signer.service 'brewmdm-refresh@.service' 'brewmdm-refresh@.timer'; do
     install -m 0644 "$source/$unit" "$tree/usr/lib/systemd/system/$unit"
 done
 install -m 0755 "$source/brewmdm-refresh-cache" "$source/brewmdm-refresh-timer" "$tree/usr/lib/brewmdm/"
