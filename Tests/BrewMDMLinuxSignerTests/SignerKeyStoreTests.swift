@@ -60,15 +60,19 @@ struct SignerKeyStoreTests {
         #expect(try fixture.names() == before)
     }
 
-    @Test("Files of another owner are refused")
-    func refusesOtherOwner() throws {
+    @Test("State of another owner is refused", arguments: [SignerKeyStore.keyName, SignerKeyStore.markerName, "."])
+    func refusesOtherOwner(_ name: String) throws {
+        // Only root can give a file away. The hosted test image runs as root, and any other run must fail here.
+        try #require(geteuid() == 0)
         let fixture = try KeyDirectory()
         defer { fixture.remove() }
-        var store = fixture.store
-        store.owner = geteuid() + 1
+        let key = try fixture.store.open()
 
-        #expect(throws: SignerFailure.keyState) { try store.open() }
-        #expect(try fixture.names().isEmpty)
+        #expect(chown(fixture.path(name), 65534, 0) == 0)
+        #expect(throws: SignerFailure.keyState) { try fixture.store.open() }
+
+        #expect(chown(fixture.path(name), 0, 0) == 0)
+        #expect(try fixture.store.open().rawRepresentation == key.rawRepresentation)
     }
 
     @Test("No key is made on storage that a restart can empty")

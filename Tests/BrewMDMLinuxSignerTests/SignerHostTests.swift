@@ -154,20 +154,29 @@ struct SignerHostTests {
 
     @Test("The daemon's program must be one that its account cannot read or replace")
     func requiresSafeLaunch() throws {
-        // Not in /tmp, which every account can write to. The hosted test image runs as root.
+        // Not in /tmp, which every account can write to. The hosted test image runs as root, and any other run
+        // must fail here, because only root can give a file away.
+        try #require(geteuid() == 0)
         let directory = "/var/lib/brewmdm-launch-\(UUID().uuidString)"
         try #require(mkdir(directory, 0o755) == 0)
         defer { try? FileManager.default.removeItem(atPath: directory) }
         let program = directory + "/agent"
         try Data("x".utf8).write(to: URL(fileURLWithPath: program))
         func isSafe(_ dumpable: String? = "2\n") -> Bool {
-            SignerHost.launchesDaemonSafely(program: program, dumpable: dumpable, owner: geteuid())
+            SignerHost.launchesDaemonSafely(program: program, dumpable: dumpable)
         }
         #expect(chmod(program, 0o711) == 0)
         #expect(isSafe())
         #expect(isSafe("0\n"))
         #expect(!isSafe("1\n"))
         #expect(!isSafe(nil))
+
+        for path in [program, directory] {
+            #expect(chown(path, 65534, 0) == 0)
+            #expect(!isSafe(), "\(path)")
+            #expect(chown(path, 0, 0) == 0)
+            #expect(isSafe())
+        }
 
         #expect(chmod(program, 0o755) == 0)
         #expect(!isSafe())

@@ -16,6 +16,7 @@ program=/usr/lib/brewmdm/brewmdm-agent
 state=/var/lib/brewmdm-identity
 client=/usr/local/libexec/brewmdm-signer-client.py
 vectors=/usr/local/libexec/brewmdm-signer-vectors.json
+package=$(realpath "$1")
 unit=/etc/systemd/system/$daemon
 install -D -m 0644 "$here/signer-client.py" "$client"
 install -m 0644 "$published" "$vectors"
@@ -99,6 +100,51 @@ fi
 echo '== Callers outside the daemon service get no answer'
 /usr/bin/python3 -I "$client" refused
 runuser -u brewmdm -- /usr/bin/python3 -I "$client" refused
+# The same account and settings as the daemon, so that only the name of the service differs.
+other=brewmdm-other.service
+daemon_unit oneshot refused
+mv "$unit" "/etc/systemd/system/$other"
+systemctl daemon-reload
+mark
+systemctl start "$other"
+grep -qx refused <<<"$(log "$other")"
+rm "/etc/systemd/system/$other"
+systemctl daemon-reload
+
+echo '== A crash leaves no memory image, even where the kernel hands one to a program'
+cores=/usr/local/libexec/brewmdm-core-probe
+cat >"$cores" <<'PROBE'
+#!/bin/sh
+cat >/dev/null
+echo "$1" >>/run/brewmdm-core-probe
+PROBE
+chmod 0755 "$cores"
+pattern=$(</proc/sys/kernel/core_pattern)
+printf '|%s %%P\n' "$cores" >/proc/sys/kernel/core_pattern
+# A service with the same limit on core files, to show that the probe sees a crash.
+systemd-run --quiet --unit=brewmdm-crash -p LimitCORE=0 /usr/bin/sleep 300
+crashed=$(systemctl show brewmdm-crash.service -p MainPID --value)
+systemctl kill --signal=SEGV brewmdm-crash.service
+for _ in $(seq 50); do
+    if [[ -s /run/brewmdm-core-probe ]]; then break; fi
+    sleep 0.2
+done
+grep -qx "$crashed" /run/brewmdm-core-probe
+before=$(main_pid)
+systemctl kill --signal=SEGV "$signer"
+for _ in $(seq 50); do
+    if [[ $(main_pid) != "$before" && $(systemctl show "$signer" -p ActiveState --value) == active ]]; then break; fi
+    sleep 0.2
+done
+test "$(systemctl show "$signer" -p ActiveState --value)" = active
+test "$(main_pid)" != "$before"
+printf '%s\n' "$pattern" >/proc/sys/kernel/core_pattern
+if grep -qx "$before" /run/brewmdm-core-probe; then
+    echo 'The signer left a memory image' >&2
+    exit 1
+fi
+rm "$cores" /run/brewmdm-core-probe
+systemctl reset-failed brewmdm-crash.service
 
 echo '== The daemon service gets no answer when it can gain privileges'
 daemon_unit oneshot refused
@@ -125,6 +171,14 @@ test "$(systemctl show "$daemon" -p Result --value)" = success
 test "$(systemctl show "$signer" -p ActiveState --value)" = active
 test "$(main_pid)" != "$before"
 daemon_unit oneshot "sign $vectors"
+run_daemon | tee /tmp/signer-second
+cmp <(grep '^key=' /tmp/signer-first) <(grep '^key=' /tmp/signer-second)
+
+echo '== A package upgrade replaces a running signer and keeps the key'
+before=$(main_pid)
+dpkg --install "$package"
+test "$(systemctl show "$signer" -p ActiveState --value)" = active
+test "$(main_pid)" != "$before"
 run_daemon | tee /tmp/signer-second
 cmp <(grep '^key=' /tmp/signer-first) <(grep '^key=' /tmp/signer-second)
 

@@ -187,7 +187,7 @@ grep -q 'Permission denied.*bootsnap' "$work/err"
 homebrew_info HOMEBREW_NO_BOOTSNAP=1 >"$work/out"
 grep -q '"name": *"hello"' "$work/out"
 
-bash "$source/signer-proof.sh"
+bash "$source/signer-proof.sh" "$package"
 
 echo '== Removing the package stops the refresh, even one that runs without being enabled'
 systemctl disable "$refresh.timer"
