@@ -23,6 +23,7 @@ COMPLETE = "/agent/v1/enrollment/complete"
 READERS = "/agent/v1/authentication/challenges"
 SESSION = "/agent/v1/authentication/session"
 INVENTORY = "/agent/v1/inventory/homebrew/snapshots"
+FACTS = "/agent/v1/device-facts"
 ROW = {
     "platform": "linux",
     "deviceIdentityCustody": "root-key-file-root-signer/v1",
@@ -184,8 +185,9 @@ class Handler(http.server.BaseHTTPRequestHandler):
         if self.path == CLAIMS:
             self.claim(json.loads(body))
             return
-        if self.path in (READERS, SESSION, INVENTORY):
-            {READERS: self.reader, SESSION: self.open_session, INVENTORY: self.inventory}[self.path](body)
+        routes = {READERS: self.reader, SESSION: self.open_session, INVENTORY: self.inventory, FACTS: self.facts}
+        if self.path in routes:
+            routes[self.path](body)
             return
         allowed = (
             self.headers["BrewMDM-Claim-Id"] == identifier(2) and self.headers["Authorization"] == f"BrewMDM-Claim {SECRET}"
@@ -245,12 +247,30 @@ class Handler(http.server.BaseHTTPRequestHandler):
         sessions.add(credential)
         self.reply(200, session(issued["challengeId"], credential))
 
+    def has_session(self):
+        scheme, _, credential = (self.headers["Authorization"] or "").partition(" ")
+        if scheme == "Bearer" and credential in sessions:
+            return True
+        self.note(step="unexpected")
+        self.reply(401)
+        return False
+
+    def facts(self, body):
+        if not self.has_session():
+            return
+        facts = json.loads(body)
+        system = facts["operatingSystem"]
+        self.note(
+            step="facts",
+            machine=[system["distributionId"], system["version"], system["kernelRelease"], facts["hardware"]["architecture"]],
+        )
+        collected = facts["collectedAt"]
+        stored = {"observationId": identifier(9), "collectedAt": collected, "acceptedAt": timestamp(time.time())}
+        self.reply(200, stored | {"status": "committed", "becameCurrent": True})
+
     def inventory(self, body):
         """Store each observation once and lose the first answer to it. Answer only an exact repeat."""
-        scheme, _, credential = (self.headers["Authorization"] or "").partition(" ")
-        if scheme != "Bearer" or credential not in sessions:
-            self.note(step="unexpected")
-            self.reply(401)
+        if not self.has_session():
             return
         snapshot = json.loads(body)
         collected = snapshot["collectedAt"]

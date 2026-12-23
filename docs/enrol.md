@@ -32,8 +32,8 @@ A device reports as soon as it is enrolled and then once an hour, at a minute of
 1. `brewmdm-report.service` makes the [observation](observe.md) as the `brewmdm` account. It runs Homebrew
    and has no network. It leaves the result in `/run/brewmdm-report`, which only root and the `brewmdm`
    group can read.
-2. `brewmdm-agent.service` checks the observation, proves the device's identity and sends it. It runs no
-   Homebrew.
+2. `brewmdm-agent.service` checks the observation, proves the device's identity and sends it. It then sends
+   the machine's distribution, version, kernel release and architecture. It runs no Homebrew.
 
 When the server does not answer, the agent repeats the same observation a few times, waiting longer each
 time. The server stores a repeated observation once. If no attempt succeeds, the next hour's observation
