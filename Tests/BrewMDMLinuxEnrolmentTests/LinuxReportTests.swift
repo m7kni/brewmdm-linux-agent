@@ -22,6 +22,50 @@ struct LinuxReportTests {
         #expect(await server.stored == [first.collectedAt: first])
         // A device that no administrator paired gets a session with the older reader.
         #expect(await server.readers == ["10", "9"])
+
+        let body = try #require(await server.facts.first)
+        guard case .linux(let facts) = try DeviceFactsProtocolV3.decode(body) else {
+            Issue.record("Expected Linux device facts")
+            return
+        }
+        let info = try String(contentsOfFile: "/proc/meminfo", encoding: .utf8)
+        let total = try #require(info.split(separator: "\n").first { $0.hasPrefix("MemTotal:") })
+        let kibibytes = try #require(UInt64(total.split(whereSeparator: \.isWhitespace)[1]))
+        #expect(facts.hardware.physicalMemoryBytes == kibibytes * 1024)
+        let attributes = try FileManager.default.attributesOfFileSystem(forPath: "/")
+        let size = try #require(attributes[.systemSize] as? NSNumber)
+        #expect(facts.hardware.storageCapacityBytes == size.uint64Value)
+        let available = try #require(facts.hardware.storageFreeBytes)
+        #expect(available <= size.uint64Value)
+    }
+
+    @Test("The root filesystem can be full, reserved or too large to report")
+    func capacityLimits() throws {
+        var root = statvfs()
+        root.f_frsize = 1024
+        root.f_bsize = 4096
+        root.f_blocks = 100
+        root.f_bfree = 60
+        root.f_bavail = 40
+        var facts = LinuxDeviceFacts()
+        func hardware(pages: Int = -1) throws -> DeviceHardwareV1 {
+            facts.readCapacity = { [root] in LinuxCapacity(pages: pages, pageSize: 4096, root: root) }
+            let bytes = try #require(facts.encoded(at: Date()))
+            guard case .linux(let record) = try DeviceFactsProtocolV3.decode(bytes) else { throw AgentOutcome.unusableObservation }
+            return record.hardware
+        }
+        let measured = try hardware()
+        #expect(measured.storageCapacityBytes == 102400)
+        #expect(measured.storageFreeBytes == 40960)
+        #expect(measured.physicalMemoryBytes == nil)
+        root.f_bavail = 0
+        #expect(try hardware().storageFreeBytes == 0)
+        root.f_bavail = 101
+        #expect(try hardware().storageFreeBytes == nil)
+        root.f_blocks = .max
+        #expect(try hardware().storageCapacityBytes == nil)
+        #expect(try hardware(pages: 1 << 41).physicalMemoryBytes == nil)
+        #expect(try hardware(pages: .max).physicalMemoryBytes == nil)
     }
 
     @Test("A device that was offline comes back as the same device with one new observation")
@@ -81,8 +125,10 @@ struct LinuxReportTests {
             }
         }
 
-        #expect(try await machine.report(bytes: homebrew(installed: "2.2.1", at: now), to: server) == .enrolled)
-        #expect(try await machine.report(bytes: homebrew(installed: "2.2.2", at: now + 4 * 3600), to: server) == .enrolled)
+        // The shared fixture describes a machine whose capacity could not be read.
+        let missing = LinuxCapacity(pages: -1, pageSize: -1, root: nil)
+        #expect(try await machine.report(bytes: homebrew(installed: "2.2.1", at: now), to: server, capacity: missing) == .enrolled)
+        #expect(try await machine.report(bytes: homebrew(installed: "2.2.2", at: now + 4 * 3600), to: server, capacity: missing) == .enrolled)
 
         let candidates = try await server.candidates.map { try text(object($0)) }
         #expect(try candidates == shared(["readerV10", "readerV9", "readerV10", "readerV9"]))
@@ -201,7 +247,7 @@ extension Machine {
     }
 
     /// What the daemon does after the report service has started it.
-    fileprivate func report(bytes: Data?, mode: mode_t = 0o640, to server: ReportServer) async throws -> AgentOutcome {
+    fileprivate func report(bytes: Data?, mode: mode_t = 0o640, to server: ReportServer, capacity: LinuxCapacity? = nil) async throws -> AgentOutcome {
         let directory = root + "/report"
         try #require(mkdir(directory, 0o750) == 0 || errno == EEXIST)
         if let bytes {
@@ -212,6 +258,7 @@ extension Machine {
         let device = try await open(EnrolmentServer())
         let key = LinuxSignerClient(socketPath: signer.path, trusts: { _ in true })
         var facts = LinuxDeviceFacts()
+        if let capacity { facts.readCapacity = { capacity } }
         facts.releaseFiles = [root + "/os-release"]
         facts.kernel = LinuxDeviceFacts.Kernel(release: "6.8.0-31-generic", machine: "x86_64")
         try Data("ID=ubuntu\nVERSION_ID=\"24.04\"\n".utf8).write(to: URL(fileURLWithPath: root + "/os-release"))
