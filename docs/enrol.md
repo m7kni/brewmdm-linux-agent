@@ -21,8 +21,11 @@ sudo brewmdm status
 - Only one enrolment runs at a time. A second command is refused and changes nothing.
 
 `brewmdm status` checks that the stored enrolment belongs to this device's key and to the server in the
-settings. It reads files only. It does not contact the server, so it cannot tell you that the device was
-retired there, or that a [report](#reports) failed.
+settings, and that the [key files](packages.md#the-device-key-signer) are in place with the right owner,
+mode and size. It reads files only, and does not open the private key. It cannot tell you that:
+
+- the private key file has the wrong content, which only the signer finds when it starts;
+- the device was retired on the server, or a [report](#reports) failed.
 
 ## Reports
 

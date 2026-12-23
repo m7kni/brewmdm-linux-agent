@@ -239,38 +239,20 @@ struct EnrolmentCommandTests {
 
     @Test("The status of an enrolled device comes from its files, and starts nothing")
     func readsTheStatus() async throws {
-        let key = P256.Signing.PrivateKey()
-        let machine = try Machine(key: key.rawRepresentation)
+        let (machine, identity) = try await enrolledMachine()
         defer { machine.remove() }
-        #expect(try await machine.start(EnrolmentServer(), request: testRequest) == .enrolled)
-        let identity = machine.root + "/identity"
-        try #require(mkdir(identity, 0o700) == 0)
-        #expect(EnrolmentCommand.publicKeyName == SignerKeyStore.markerName)
-        func use(_ key: P256.Signing.PrivateKey) throws {
-            let file = identity + "/" + EnrolmentCommand.publicKeyName
-            try key.publicKey.x963Representation.write(to: URL(fileURLWithPath: file))
-            try #require(chmod(file, 0o600) == 0)
-        }
-
         var state = "inactive"
-        var command = EnrolmentCommand()
-        command.settingsDirectory = machine.root + "/settings"
-        command.store = machine.store
-        command.identityDirectory = identity
+        var command = statusCommand(machine, identity)
         command.manage = { arguments in
             #expect(arguments.first == "show")
             return (0, "ActiveState=\(state)\n")
         }
         let damaged = EnrolmentCommand.Problem(text: AgentOutcome.damagedEnrolment.explanation)
 
-        #expect(throws: damaged) { try command.status() }
-        try use(P256.Signing.PrivateKey())
-        #expect(throws: damaged) { try command.status() }
-        try use(key)
         // A report that is being sent changes nothing.
         for current in ["inactive", "failed", "activating"] {
             state = current
-            #expect(try command.status() == AgentOutcome.enrolled.explanation)
+            #expect(try command.status() == EnrolmentCommand.enrolledStatus)
         }
 
         // The daemon is storing the enrolment, or stopped while it did.
@@ -279,6 +261,70 @@ struct EnrolmentCommandTests {
         #expect(error?.text.contains("is still working") == true)
         state = "inactive"
         #expect(throws: damaged) { try command.status() }
+    }
+
+    enum KeyChange: CaseIterable {
+        case noPrivateKey, noPublicKey, shortPrivateKey, readable, linked, pipe, another, openDirectory, otherKey, empty, gone
+
+        /// The signer starts with these. It uses, or makes, a key that the enrolment does not belong to.
+        var leavesAnotherKey: Bool { [.otherKey, .empty, .gone].contains(self) }
+    }
+
+    @Test("The status finds the key files that the signer refuses", arguments: KeyChange.allCases)
+    func checksTheKeyFiles(_ change: KeyChange) async throws {
+        let (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        let command = statusCommand(machine, identity)
+        #expect(try command.status() == EnrolmentCommand.enrolledStatus)
+        let privateKey = identity + "/" + EnrolmentCommand.privateKeyName
+        let publicKey = identity + "/" + EnrolmentCommand.publicKeyName
+        switch change {
+        case .noPrivateKey: try #require(unlink(privateKey) == 0)
+        case .noPublicKey: try #require(unlink(publicKey) == 0)
+        case .shortPrivateKey: try #require(truncate(privateKey, 31) == 0)
+        case .readable: try #require(chmod(privateKey, 0o640) == 0)
+        case .linked: try #require(link(privateKey, machine.root + "/copy") == 0)
+        case .pipe: try #require(unlink(privateKey) == 0 && mkfifo(privateKey, 0o600) == 0)
+        case .another: try Data().write(to: URL(fileURLWithPath: identity + "/.device-key.v1.new"))
+        case .openDirectory: try #require(chmod(identity, 0o755) == 0)
+        case .otherKey:
+            try #require(unlink(privateKey) == 0 && unlink(publicKey) == 0)
+            _ = try keyStore(identity).open()
+        case .empty: try #require(unlink(privateKey) == 0 && unlink(publicKey) == 0)
+        case .gone: try FileManager.default.removeItem(atPath: identity)
+        }
+
+        let expected =
+            change.leavesAnotherKey
+            ? EnrolmentCommand.Problem(text: AgentOutcome.damagedEnrolment.explanation) : EnrolmentCommand.unusableKey
+        #expect(throws: expected) { try command.status() }
+        // The signer agrees.
+        if !change.leavesAnotherKey {
+            #expect(throws: SignerFailure.keyState) { _ = try keyStore(identity).open() }
+        }
+    }
+
+    /// An enrolled machine, with the key files that the signer itself makes.
+    private func enrolledMachine() async throws -> (Machine, identity: String) {
+        let identity = NSTemporaryDirectory() + "/brewmdm-identity-\(UUID().uuidString)"
+        try #require(mkdir(identity, 0o700) == 0)
+        let machine = try Machine(key: keyStore(identity).open().rawRepresentation)
+        try #require(rename(identity, machine.root + "/identity") == 0)
+        #expect(try await machine.start(EnrolmentServer(), request: testRequest) == .enrolled)
+        return (machine, machine.root + "/identity")
+    }
+
+    private func keyStore(_ directory: String) -> SignerKeyStore {
+        SignerKeyStore(directory: directory, isPersistent: { _ in true })
+    }
+
+    private func statusCommand(_ machine: Machine, _ identity: String) -> EnrolmentCommand {
+        var command = EnrolmentCommand()
+        command.settingsDirectory = machine.root + "/settings"
+        command.store = machine.store
+        command.identityDirectory = identity
+        command.manage = { _ in (0, "ActiveState=inactive\n") }
+        return command
     }
 }
 #endif
