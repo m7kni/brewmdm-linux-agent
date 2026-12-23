@@ -29,12 +29,17 @@ systemd-sysusers brewmdm.conf
 if [ "$1" -eq 1 ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi
 
 %preun
-if [ "$1" -eq 0 ]; then /usr/lib/brewmdm/brewmdm-refresh-timer disable; fi
+if [ "$1" -eq 0 ]; then
+    /usr/lib/brewmdm/brewmdm-refresh-timer disable
+    # The device key stays in /var/lib/brewmdm-identity.
+    if [ -d /run/systemd/system ]; then systemctl stop brewmdm-signer.service; fi
+fi
 
 %files
 /usr/bin/brewmdm
 /usr/lib/brewmdm
 /usr/lib/systemd/system/brewmdm.service
+/usr/lib/systemd/system/brewmdm-signer.service
 /usr/lib/systemd/system/brewmdm-refresh@.service
 /usr/lib/systemd/system/brewmdm-refresh@.timer
 /usr/lib/sysusers.d/brewmdm.conf

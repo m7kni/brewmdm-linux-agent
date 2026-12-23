@@ -10,6 +10,7 @@ trap 'echo "systemd proof failed at line $LINENO" >&2' ERR
 test "$(cat /proc/1/comm)" = systemd
 
 package=$(realpath "$1")
+source=$(cd -- "$(dirname -- "$0")" && pwd -P)
 brew=/home/linuxbrew/.linuxbrew/bin/brew
 unit=brewmdm.service
 dropin=/etc/systemd/system/$unit.d
@@ -185,6 +186,8 @@ test "$status" -ne 0
 grep -q 'Permission denied.*bootsnap' "$work/err"
 homebrew_info HOMEBREW_NO_BOOTSNAP=1 >"$work/out"
 grep -q '"name": *"hello"' "$work/out"
+
+bash "$source/signer-proof.sh"
 
 echo '== Removing the package stops the refresh, even one that runs without being enabled'
 systemctl disable "$refresh.timer"

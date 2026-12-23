@@ -120,6 +120,19 @@ perl -0pi -e 's/ceabf6e4e2968c1e6ee3fbcf7b5c1f597b49672f/bbbbbbbbbbbbbbbbbbbbbbb
     "$fixture/Package.resolved"
 expect_failure changed-core "$fixture"
 
+fixture=$(copy_fixture changed-crypto-range)
+perl -pi -e 's/"5\.4\.0"\.\.<"6\.0\.0"/"5.4.0"..<"7.0.0"/' "$fixture/Package.swift"
+expect_failure changed-crypto-range "$fixture"
+
+fixture=$(copy_fixture unpinned-crypto)
+perl -0pi -e 's/"revision" : "[0-9a-f]{40}",(\s*"version" : "5\.)/"branch" : "main",$1/' "$fixture/Package.resolved"
+expect_failure unpinned-crypto "$fixture"
+
+fixture=$(copy_fixture additional-dependency)
+perl -pi -e 'print "        .package(url: \"https://example.invalid/extra.git\", revision: protocolRevision),\n" if /swift-crypto\.git/' \
+    "$fixture/Package.swift"
+expect_failure additional-dependency "$fixture"
+
 fixture=$(copy_fixture changed-equality-document)
 perl -0pi -e 's/750613f8d41bec6b3d9b46e67cb233260fa8bfe8/cccccccccccccccccccccccccccccccccccccccc/g' \
     "$fixture/docs/dependency-pinning.md"

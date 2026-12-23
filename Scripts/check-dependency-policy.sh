@@ -51,8 +51,12 @@ test "$count" -eq 1 || fail 'manifest agent-core URL is not the frozen URL'
 count=$(grep -Fxc "            revision: \"$agent_core_coordinate\"" "$manifest" || true)
 test "$count" -eq 1 || fail 'manifest does not select the frozen agent-core release coordinate'
 
+# The protocol and agent-core declare this same range, so there is one copy. The lock fixes its commit.
+count=$(grep -Fxc '        .package(url: "https://github.com/apple/swift-crypto.git", "5.4.0"..<"6.0.0"),' "$manifest" || true)
+test "$count" -eq 1 || fail 'manifest does not declare the shared swift-crypto range'
+
 count=$(grep -Fc '.package(' "$manifest" || true)
-test "$count" -eq 2 || fail "expected exactly two immutable package dependencies, found $count"
+test "$count" -eq 3 || fail "expected exactly three package dependencies, found $count"
 
 if grep -Eq 'path:|branch:|from:|exact:|\.upToNext|\.range' "$manifest"; then
     fail 'manifest contains a path or mutable dependency selector'
@@ -89,6 +93,12 @@ if core.get("location") != core_url:
     raise SystemExit("agent-core pin has the wrong location")
 if core.get("state") != {"branch": core_coordinate, "revision": core_revision}:
     raise SystemExit("agent-core pin is not the frozen release coordinate and commit")
+
+crypto = one("swift-crypto")
+if crypto.get("location") != "https://github.com/apple/swift-crypto.git":
+    raise SystemExit("swift-crypto pin has the wrong location")
+if set(crypto.get("state", {})) != {"revision", "version"}:
+    raise SystemExit("swift-crypto pin is not a release and its commit")
 
 protocol = one("brewmdm-protocol")
 if protocol.get("kind") != "remoteSourceControl":
