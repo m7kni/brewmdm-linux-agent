@@ -16,7 +16,7 @@ cli=/usr/bin/brewmdm
 
 # Both inputs contain the same real CLI. Only the package version changes.
 for version in 0.0.1 0.0.2; do
-    bash build.sh "$format" "$version" runtime packages
+    BREWMDM_PACKAGE_FAST=1 bash build.sh "$format" "$version" runtime packages
 done
 
 install_version() {

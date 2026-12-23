@@ -39,6 +39,15 @@ install -m 0755 "$source/brewmdm-refresh-cache" "$source/brewmdm-refresh-timer" 
 install -D -m 0644 "$source/brewmdm.conf" "$tree/usr/lib/sysusers.d/brewmdm.conf"
 install -D -m 0644 "$source/brewmdm-tmpfiles.conf" "$tree/usr/lib/tmpfiles.d/brewmdm.conf"
 
+# The lifecycle test builds throwaway packages. It asks for the fastest compression, because the
+# default levels take minutes over the private Swift libraries.
+deb_compression=()
+rpm_compression=()
+if [[ -n ${BREWMDM_PACKAGE_FAST:-} ]]; then
+    deb_compression=(-Zzstd -z1)
+    rpm_compression=(--define '_binary_payload w1.zstdio')
+fi
+
 case "$format" in
     deb)
         test "$(dpkg --print-architecture)" = "$deb_arch"
@@ -56,11 +65,11 @@ Description: BrewMDM agent
 CONTROL
         install -m 0755 "$source/deb-postinst" "$tree/DEBIAN/postinst"
         install -m 0755 "$source/deb-prerm" "$tree/DEBIAN/prerm"
-        dpkg-deb --root-owner-group --build "$tree" "$output/brewmdm_${version}_${deb_arch}.deb"
+        dpkg-deb --root-owner-group "${deb_compression[@]}" --build "$tree" "$output/brewmdm_${version}_${deb_arch}.deb"
         ;;
     rpm)
         test "$(rpm --eval '%{_arch}')" = "$rpm_arch"
-        rpmbuild -bb --define "_topdir $work/rpm" \
+        rpmbuild -bb "${rpm_compression[@]}" --define "_topdir $work/rpm" \
             --define "agent_version $version" --define "agent_payload $tree" "$source/brewmdm.spec"
         filename=brewmdm-${version}-1.${rpm_arch}.rpm
         install -m 0644 "$work/rpm/RPMS/$rpm_arch/$filename" "$output/$filename"
