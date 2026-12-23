@@ -195,6 +195,7 @@ grep -q '"name": *"hello"' "$work/out"
 
 bash "$source/signer-proof.sh" "$package"
 bash "$source/enrol-proof.sh" "$package"
+bash "$source/joined-proof.sh"
 
 echo '== Removing the package stops the refresh, even one that runs without being enabled'
 systemctl disable "$refresh.timer"

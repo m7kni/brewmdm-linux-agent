@@ -56,6 +56,12 @@ the original files, with their owner and mode, if you have them. If you do not,
 The same run starts the packaged signer under systemd, with a client in the daemon's place. It then enrols the packaged agent with a stand-in server and checks its first report, a report that
 fails offline, and the report after the server is back.
 
+Last, it enrols the packaged agent with a real control plane: a published image, pinned by digest, with
+its own database and a stand-in identity provider. A browser signs in to the console and makes the
+token. The console must then show one device with its packages and the time of the observation, before
+and after a report that fails offline. `Packaging/ci/joined/compose.yaml` holds the pins. Control plane
+images are deleted 90 days after they were published, so the pin has to move before then.
+
 ## Operate the service
 
 Installing or upgrading the package makes systemd read its units again. If you maintain local overrides, use

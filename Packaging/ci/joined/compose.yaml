@@ -1,0 +1,80 @@
+# The control plane and what it needs, for joined-proof.sh. Every image is public.
+# BREWMDM_PROOF_WORK holds the certificate, the provider's key and the settings that the script made.
+name: brewmdm-joined
+services:
+  postgres:
+    image: docker.io/library/postgres:19.0-alpine@sha256:6b82e2d3451fb17269ec8993e3aaad8e02f8d729c8c207a0a3cb83a3e938b6b8
+    environment:
+      POSTGRES_DB: brewmdm
+      POSTGRES_USER: brewmdm_migration
+      POSTGRES_PASSWORD: ${DATABASE_PASSWORD}
+      BREWMDM_LOGIN_PASSWORD: ${DATABASE_PASSWORD}
+    volumes:
+      - ./roles.sh:/docker-entrypoint-initdb.d/roles.sh:ro
+    healthcheck:
+      # Over TCP, because the image runs roles.sh with a server that only listens on its socket.
+      test: [CMD, pg_isready, -h, 127.0.0.1, -U, brewmdm_migration, -d, brewmdm]
+      interval: 1s
+      retries: 120
+
+  provider:
+    # The browser image, because it has Python and OpenSSL.
+    image: &browser docker.io/selenium/standalone-chromium:156.0-20261212@sha256:d0e779c70b1a656007100111274aebef9e40075a24bb6c138de2025de092e1b3
+    entrypoint: [python3, -I, /proof/provider.py, /work/provider.pem]
+    volumes: &files
+      - .:/proof:ro
+      - ${BREWMDM_PROOF_WORK}:/work:ro
+
+  proxy:
+    image: docker.io/library/nginx:1.31.4-alpine@sha256:db35bfc6b2951e7f8a72db5db120288c127ffaeeb4a6d4b95a26fead017d5913
+    volumes:
+      - ./proxy.conf:/etc/nginx/conf.d/default.conf:ro
+      - ${BREWMDM_PROOF_WORK}:/work:ro
+    ports:
+      - 127.0.0.1:443:443
+    networks:
+      default:
+        aliases: [mdm.example.test, id.example.test]
+
+  control-plane:
+    # The tag moves and the digest does not. Old builds are deleted after 90 days, so keep the digest recent.
+    image: ${BREWMDM_PROOF_SERVER_IMAGE:-ghcr.io/m7kni/brewmdm-control-plane:main@sha256:198ad54d9489c8045190df3dd27411ca84b6ebc177f482da9b83b7f308a139f1}
+    depends_on:
+      postgres: {condition: service_healthy}
+      provider: {condition: service_started}
+      proxy: {condition: service_started}
+    env_file:
+      - ${BREWMDM_PROOF_WORK}/server.env
+    environment:
+      BREWMDM_DATABASE_URL: postgres://brewmdm_app:${DATABASE_PASSWORD}@postgres/brewmdm?sslmode=disable
+      BREWMDM_MIGRATION_DATABASE_URL: postgres://brewmdm_migration:${DATABASE_PASSWORD}@postgres/brewmdm?sslmode=disable
+      BREWMDM_RECEIPT_MAINTENANCE_DATABASE_URL: postgres://brewmdm_receipt_maintenance:${DATABASE_PASSWORD}@postgres/brewmdm?sslmode=disable
+      BREWMDM_ENDPOINT_UPDATE_PACKAGE_ROOT: /var/lib/brewmdm/endpoint-update-packages
+      BREWMDM_HTTP_ADDR: 0.0.0.0:8080
+      BREWMDM_PUBLIC_ORIGIN: https://mdm.example.test
+      BREWMDM_RELEASE_VERSION: unstable
+      BREWMDM_DEPLOYMENT_ENVIRONMENT: development
+      BREWMDM_DEK_WRAPPING_KEY_VERSION: "1"
+      BREWMDM_MAIL_QUOTA_KEY_VERSION: "1"
+      BREWMDM_PREAUTHORIZED_ENROLLMENT_LOOKUP_KEY_VERSION: "1"
+      BREWMDM_SBOM_ATTESTATION_SOURCE_ID: 123e4567-e89b-42d3-a456-426614174000
+      BREWMDM_SBOM_ATTESTATION_WRAPPING_KEY_REFERENCE: brewmdm.sbom-attestation/1/primary
+      BREWMDM_CYCLONEDX_CLI_PATH: /opt/brewmdm/sbom-validators/cyclonedx/cyclonedx-cli
+      BREWMDM_JAVA_EXECUTABLE_PATH: /opt/brewmdm/sbom-validators/jdk/bin/java
+      BREWMDM_JENA_SHACL_PATH: /opt/brewmdm/sbom-validators/jena/bin/shacl
+      BREWMDM_SPDX_TOOLS_JAR_PATH: /opt/brewmdm/sbom-validators/tools-java/tools-java-2.0.4-jar-with-dependencies.jar
+      BREWMDM_OIDC_ISSUER: https://id.example.test
+      BREWMDM_OIDC_CLIENT_ID: joined-proof
+      BREWMDM_OIDC_REDIRECT_URI: https://mdm.example.test/api/v1/auth/oidc/callback
+      BREWMDM_OIDC_FIRST_OWNER_EMAIL: owner@example.test
+      BREWMDM_OIDC_CLIENT_SECRET_REFERENCE: secret://oidc/joined-proof
+      BREWMDM_OIDC_CLIENT_SECRET_VERSION_LOCATOR: version/1
+      BREWMDM_OIDC_ATTEMPT_KEY_REFERENCE: attempt-key://oidc/joined-proof/version/1
+      SSL_CERT_FILE: /work/certificate.pem
+    volumes:
+      - ${BREWMDM_PROOF_WORK}/certificate.pem:/work/certificate.pem:ro
+
+  browser:
+    image: *browser
+    shm_size: 2gb
+    volumes: *files
