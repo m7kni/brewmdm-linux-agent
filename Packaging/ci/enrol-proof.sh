@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # Enrol the packaged agent under a real systemd, with the packaged signer and a stand-in server.
 # Called by systemd-proof.sh after signer-proof.sh, with the package installed and its path as argument.
+# It needs the Homebrew that systemd-proof.sh installed, with the formula hello, and removes that formula.
 set -Eeuo pipefail
 if [[ ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted || $(id -u) != 0 ]]; then
     echo 'enrol-proof.sh changes the whole machine: run it only as root on a disposable GitHub-hosted runner' >&2
     exit 2
 fi
-trap 'echo "enrol proof failed at line $LINENO" >&2; cat "${work:-}/err" >&2 || true; journalctl -u brewmdm-signer.service -u brewmdm-agent.service -u brewmdm-enrol-server.service -n 80 --no-pager >&2' ERR
+trap 'echo "enrol proof failed at line $LINENO" >&2; cat "${work:-}/err" >&2 || true; journalctl -u brewmdm-signer.service -u brewmdm-agent.service -u brewmdm-report.service -u brewmdm-enrol-server.service -n 80 --no-pager >&2' ERR
 
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 signer=brewmdm-signer.service
 daemon=brewmdm-agent.service
 binding=/var/lib/brewmdm/enrolment-binding.v5
 request=/run/brewmdm-enrolment/request.json
+observation=/run/brewmdm-report/snapshot.json
 host=mdm.example.test
 package=$(realpath "$1")
 work=$(mktemp -d)
@@ -31,6 +33,29 @@ fails() {
     test ! -s "$work/out"
     grep -Fq "$text" "$work/err"
 }
+serve() {
+    systemd-run --quiet --unit=brewmdm-enrol-server /usr/bin/python3 -I "$here/enrol-server.py" \
+        "$work/certificate.pem" "$work/key.pem" "$log"
+    for _ in $(seq 50); do
+        if curl -s -o /dev/null "https://$host/"; then break; fi
+        sleep 0.2
+    done
+    curl -s -o /dev/null "https://$host/"
+    : >"$log"
+}
+# Waits until the server has a whole report and the daemon has ended.
+reported() {
+    for _ in $(seq 240); do
+        if [[ $(steps) == *inventory-repeated ]]; then break; fi
+        sleep 0.5
+    done
+    for _ in $(seq 50); do
+        if [[ $(systemctl show "$daemon" -p ActiveState --value) == inactive ]]; then break; fi
+        sleep 0.2
+    done
+    test "$(systemctl show "$daemon" -p ActiveState --value)" = inactive
+}
+packages() { python3 -c 'import json, sys; print(*[name for line in open(sys.argv[1]) for name in json.loads(line).get("packages", [])])' "$log"; }
 no_enrolment() {
     test ! -e "$binding"
     test "$(stat -c '%U %a %s' "$request")" = 'root 600 0'
@@ -42,15 +67,7 @@ openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$host" -addext "sub
 install -m 0644 "$work/certificate.pem" /usr/local/share/ca-certificates/brewmdm-proof.crt
 update-ca-certificates >/dev/null
 echo "127.0.0.1 $host" >>/etc/hosts
-: >"$log"
-systemd-run --quiet --unit=brewmdm-enrol-server /usr/bin/python3 -I "$here/enrol-server.py" \
-    "$work/certificate.pem" "$work/key.pem" "$log"
-for _ in $(seq 50); do
-    if curl -s -o /dev/null "https://$host/"; then break; fi
-    sleep 0.2
-done
-curl -s -o /dev/null "https://$host/"
-: >"$log"
+serve
 
 echo '== Before an enrolment'
 no_enrolment
@@ -198,11 +215,22 @@ wait "$waiting" || status=$?
 test "$status" -eq 1
 no_enrolment
 
+echo '== Without an enrolment nothing is observed or sent'
+: >"$log"
+systemctl start brewmdm-report.service
+test "$(systemctl show brewmdm-report.service -p ConditionResult --value)" = no
+test "$(stat -c '%U:%G %a %s' "$observation")" = 'root:brewmdm 640 0'
+test ! -s "$log"
+# The package's timer runs already. From here only this script asks for a report.
+test "$(systemctl is-active brewmdm-report.timer)" = active
+systemctl stop brewmdm-report.timer
+
 echo '== A token enrols the device, although the answer to the completion is lost once'
 : >"$log"
 cursor=$(journalctl -n 0 --show-cursor | sed -n 's/^-- cursor: //p')
 test "$(enrol 1)" = 'This device is enrolled.'
-test "$(steps)" = 'claim proof challenge completion-lost completion-repeated'
+enrolled='claim proof challenge completion-lost completion-repeated'
+[[ $(steps) == "$enrolled"* ]]
 grep -Fq '"version": 3, "platform": "linux"' "$log"
 test "$(stat -c '%U %a %h' "$binding")" = 'brewmdm 600 1'
 test "$(stat -c '%U %a' /var/lib/brewmdm)" = 'brewmdm 700'
@@ -212,6 +240,34 @@ if grep -Fq "$(token 1)" <<<"$(journalctl --after-cursor="$cursor" --no-pager)";
     echo 'The token is in the journal' >&2
     exit 1
 fi
+
+echo '== The enrolment starts the first report, which is stored once although its answer is lost'
+reported
+test "$(steps)" = "$enrolled reader-10 reader-9 session inventory-lost inventory-repeated"
+[[ " $(packages) " == *' hello '* ]]
+test "$(stat -c '%U:%G %a' "$observation")" = 'root:brewmdm 640'
+if runuser -u nobody -- cat "$observation" >/dev/null 2>&1; then
+    echo 'Every account can read the observation' >&2
+    exit 1
+fi
+
+echo '== Offline, a report fails and the device stays enrolled'
+systemctl stop brewmdm-enrol-server.service
+sudo -u linuxbrew -H env HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 /home/linuxbrew/.linuxbrew/bin/brew uninstall hello
+systemctl start brewmdm-report.service
+for _ in $(seq 240); do
+    if [[ $(systemctl show "$daemon" -p ActiveState --value) == failed ]]; then break; fi
+    sleep 0.5
+done
+test "$(systemctl show "$daemon" -p ExecMainStatus --value)" = 20
+test "$(brewmdm status)" = 'This device is enrolled.'
+
+echo '== Online again, the same device reports the change once'
+serve
+systemctl start brewmdm-report.service
+reported
+test "$(steps)" = 'reader-10 reader-9 session inventory-lost inventory-repeated'
+[[ " $(packages) " != *' hello '* ]]
 
 echo '== A later start opens the stored enrolment without the server'
 : >"$log"
@@ -240,9 +296,12 @@ test "$status" -eq 15
 
 echo '== The documented reset leaves a device without an enrolment or a key'
 key=$(sha256sum </var/lib/brewmdm-identity/device-key.public.v1)
-systemctl stop "$daemon" "$signer"
+systemctl stop brewmdm-report.service "$daemon" "$signer"
 rm -r /var/lib/brewmdm /var/lib/brewmdm-identity
 fails 'This device is not enrolled.' brewmdm status
+systemctl start brewmdm-report.service
+test "$(systemctl show brewmdm-report.service -p ConditionResult --value)" = no
+test ! -s "$log"
 systemctl start "$signer"
 test "$(sha256sum </var/lib/brewmdm-identity/device-key.public.v1)" != "$key"
 systemctl stop "$signer"

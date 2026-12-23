@@ -198,5 +198,6 @@ apt-get remove -y brewmdm
 test ! -L "/etc/systemd/system/timers.target.wants/$refresh.timer"
 test "$(systemctl is-active "$refresh.timer" || true)" != active
 test "$(systemctl is-active "$refresh.service" || true)" != active
+test "$(systemctl is-active brewmdm-report.timer || true)" != active
 
 echo "systemd proof passed: $version, $(. /etc/os-release && echo "$PRETTY_NAME"), $(uname -m)"
