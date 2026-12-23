@@ -73,7 +73,8 @@ configuration. Without a staged cache, the observer retains its local-checkout m
 status is relative to the staged metadata; refresh it outside the observer and between
 observations. An incomplete cache may still cause Homebrew to attempt a download; keep the offline
 and read-only execution boundary in place.
-The packaged service has not yet been shown to succeed with an official Homebrew 7 installation.
+Hosted CI runs these commands and starts the packaged service against a fresh install from
+Homebrew's official installer on Ubuntu 24.04 amd64.
 
 ## Execution boundary
 

@@ -231,7 +231,7 @@ jobs:
       - name: Build and exercise native Debian and RPM packages
         timeout-minutes: 12
         env:
-          BREWMDM_CI_PACKAGE_OUTPUT: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.arch == 'amd64' && format('{0}/linux-witness-packages', runner.temp) || '' }}
+          BREWMDM_CI_PACKAGE_OUTPUT: ${{ matrix.arch == 'amd64' && format('{0}/linux-witness-packages', runner.temp) || '' }}
         run: just _ci-packages "$RUNNER_TEMP/linux-observe.tar"
 
       - name: Retain amd64 packages for the systemd witness
@@ -245,6 +245,13 @@ jobs:
             ${{ runner.temp }}/linux-witness-packages/brewmdm-0.0.2-1.x86_64.rpm
           if-no-files-found: error
           retention-days: 1
+
+      # Last in the job, because it installs Homebrew and the package on the runner itself. The
+      # hosted runner is a disposable virtual machine with systemd as PID 1.
+      - name: Start the packaged unit against a fresh Homebrew under systemd
+        if: ${{ matrix.arch == 'amd64' }}
+        timeout-minutes: 12
+        run: just _ci-systemd "$RUNNER_TEMP/linux-witness-packages/brewmdm_0.0.2_amd64.deb"
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
   # (acceptance evidence, backlog freeze, and the shared pr-metadata job: privacy sweep, actionlint,
