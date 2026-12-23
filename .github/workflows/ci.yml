@@ -250,7 +250,7 @@ jobs:
       # hosted runner is a disposable virtual machine with systemd as PID 1.
       - name: Start the packaged unit against a fresh Homebrew under systemd
         if: ${{ matrix.arch == 'amd64' }}
-        timeout-minutes: 12
+        timeout-minutes: 15
         run: just _ci-systemd "$RUNNER_TEMP/linux-witness-packages/brewmdm_0.0.2_amd64.deb"
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks

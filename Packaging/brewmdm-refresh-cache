@@ -1,0 +1,48 @@
+#!/bin/sh
+# Fetch Homebrew's API metadata into a fresh cache and publish it for the observer. Runs as the
+# account that owns the Homebrew prefix, from brewmdm-refresh@.service.
+set -eu
+prefix=/home/linuxbrew/.linuxbrew
+cache=${CACHE_DIRECTORY:?run this through brewmdm-refresh@.service}/homebrew
+
+if [ "$(id -u)" -eq 0 ] || [ "$(id -un)" != "$(stat -c %U "$prefix")" ]; then
+    echo "brewmdm: the cache refresh runs only as the non-root owner of $prefix" >&2
+    exit 1
+fi
+
+umask 022
+mkdir -p "$cache"
+rm -rf "$cache"/work.*
+work=$(mktemp -d "$cache/work.XXXXXX")
+trap 'rm -rf "$work"' EXIT
+cd /
+# An empty cache makes Homebrew fetch current metadata. Nothing in the prefix is updated.
+for query in info outdated; do
+    case $query in
+        info) set -- info --json=v2 --installed ;;
+        outdated) set -- outdated --json=v2 ;;
+    esac
+    HOMEBREW_CACHE=$work HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ASK=1 HOMEBREW_NO_AUTO_UPDATE=1 \
+        HOMEBREW_NO_BOOTSNAP=1 "$prefix/bin/brew" "$@" >/dev/null
+done
+set -- "$work"/api/internal/packages.*.jws.json
+if [ ! -s "$1" ]; then
+    echo 'brewmdm: Homebrew fetched no API metadata; keeping the previous cache' >&2
+    exit 1
+fi
+
+# Switch a link, so that the observer sees the old cache or the new one. Keep the old one for an
+# observation that is still reading it.
+generation=api-$(date +%s)-$$
+previous=$(readlink "$cache/api" || true)
+mv "$work/api" "$cache/$generation"
+chmod -R u=rwX,go=rX "$cache/$generation"
+if [ ! -L "$cache/api" ]; then rm -rf "$cache/api"; fi
+ln -sfn "$generation" "$cache/api.next"
+mv -T "$cache/api.next" "$cache/api"
+for old in "$cache"/api-*; do
+    case ${old##*/} in
+        "$generation" | "$previous") ;;
+        *) rm -rf "$old" ;;
+    esac
+done

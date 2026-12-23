@@ -10,7 +10,6 @@ trap 'echo "systemd proof failed at line $LINENO" >&2' ERR
 test "$(cat /proc/1/comm)" = systemd
 
 package=$(realpath "$1")
-source=$(cd -- "$(dirname -- "$0")/../.." && pwd -P)
 brew=/home/linuxbrew/.linuxbrew/bin/brew
 unit=brewmdm.service
 dropin=/etc/systemd/system/$unit.d
@@ -41,7 +40,7 @@ echo "$version"
 [[ $version =~ ^Homebrew\ ([0-9]+)\. ]]
 ((BASH_REMATCH[1] >= 7))
 
-echo '== Install the package built by this run'
+echo '== Install the package built by this run: it starts the metadata refresh by itself'
 DEBIAN_FRONTEND=noninteractive apt-get install -y "$package"
 systemctl daemon-reload
 
@@ -64,19 +63,60 @@ start_succeeds() {
     test "$(property ExecMainStatus)" = 0
 }
 
-echo '== Without a staged cache the observer reports unavailable'
-status=0
-observe >"$work/out" 2>"$work/err" || status=$?
-cat "$work/err"
-test "$status" -eq 1
-test ! -s "$work/out"
-grep -Fxq 'unavailable: Homebrew inventory could not be read or was incomplete' "$work/err"
+refresh=brewmdm-refresh@linuxbrew
+cache=/var/cache/brewmdm/homebrew
+test "$(systemctl is-enabled "$refresh.timer")" = enabled
+test "$(systemctl is-active "$refresh.timer")" = active
+# Nothing here starts the service: the installation did.
+for _ in $(seq 120); do
+    state=$(systemctl show "$refresh.service" -p ActiveState --value)
+    if [[ $state == failed || ($state == inactive && -L $cache/api) ]]; then break; fi
+    sleep 5
+done
+journalctl -u "$refresh.service" --no-pager
+test -L "$cache/api"
+test "$(systemctl show "$refresh.service" -p Result --value)" = success
+test "$(systemctl show "$refresh.service" -p User --value)" = linuxbrew
+test "$(stat -L -c %U "$cache/api")" = linuxbrew
+test -z "$(find -L "$cache/api" \( -perm /022 -o ! -user linuxbrew \) -print)"
 
-echo '== Stage the cache with the commands in docs/observe.md'
-test "$(grep -c '^```sh$' "$source/docs/observe.md")" -eq 1
-awk '/^```sh$/ { inside = 1; next } /^```$/ { inside = 0 } inside' "$source/docs/observe.md" >"$work/stage.sh"
-test -s "$work/stage.sh"
-bash -eu "$work/stage.sh"
+observe_fails() {
+    local status=0
+    observe >"$work/out" 2>"$work/err" || status=$?
+    cat "$work/err"
+    test "$status" -eq 1
+    test ! -s "$work/out"
+    grep -Fxq "unavailable: $1" "$work/err"
+}
+observes_hello() {
+    observe >"$work/out"
+    grep -Fq '"token":"hello"' "$work/out"
+}
+
+echo '== Without a staged cache the observer reports unavailable'
+mv "$cache/api" "$cache/api.aside"
+observe_fails 'Homebrew inventory could not be read or was incomplete'
+mv "$cache/api.aside" "$cache/api"
+
+echo '== Old metadata is reported, and the next refresh replaces it'
+touch -d '8 days ago' "$cache"/api/internal/packages.*.jws.json
+observe_fails 'staged Homebrew metadata is more than seven days old'
+systemctl start "$refresh.service"
+observes_hello
+
+echo '== A refresh that cannot download keeps the previous cache'
+current=$(readlink "$cache/api")
+install -d -m 0755 "/etc/systemd/system/$refresh.service.d"
+printf '[Service]\nPrivateNetwork=yes\n' >"/etc/systemd/system/$refresh.service.d/offline.conf"
+systemctl daemon-reload
+status=0
+systemctl start "$refresh.service" || status=$?
+test "$status" -ne 0
+test "$(readlink "$cache/api")" = "$current"
+observes_hello
+rm "/etc/systemd/system/$refresh.service.d/offline.conf"
+systemctl daemon-reload
+systemctl reset-failed "$refresh.service"
 
 echo '== Start the unit as packaged'
 test ! -e "$dropin"
@@ -145,5 +185,10 @@ test "$status" -ne 0
 grep -q 'Permission denied.*bootsnap' "$work/err"
 homebrew_info HOMEBREW_NO_BOOTSNAP=1 >"$work/out"
 grep -q '"name": *"hello"' "$work/out"
+
+echo '== Removing the package stops the refresh'
+apt-get remove -y brewmdm
+test ! -L "/etc/systemd/system/timers.target.wants/$refresh.timer"
+test "$(systemctl is-active "$refresh.timer" || true)" != active
 
 echo "systemd proof passed: $version, $(. /etc/os-release && echo "$PRETTY_NAME"), $(uname -m)"

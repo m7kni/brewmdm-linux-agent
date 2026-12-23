@@ -56,7 +56,8 @@ for venue in deb rpm deb-resolute; do
             exec > "$BREWMDM_CI_PACKAGE_OUTPUT/$package"
         fi
         tar -cf - -C "$work" runtime -C "$work/input" brewmdm \
-            -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm.conf deb-postinst brewmdm.spec \
+            -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm.conf deb-postinst deb-prerm brewmdm.spec \
+            'brewmdm-refresh@.service' 'brewmdm-refresh@.timer' brewmdm-refresh-cache brewmdm-refresh-timer \
             -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture \
             | docker run --rm -i --pull=never --network none --security-opt no-new-privileges \
                 --entrypoint /bin/bash "$image" -euo pipefail -c '
