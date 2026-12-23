@@ -6,7 +6,7 @@ if [[ ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted ||
     echo 'enrol-proof.sh changes the whole machine: run it only as root on a disposable GitHub-hosted runner' >&2
     exit 2
 fi
-trap 'echo "enrol proof failed at line $LINENO" >&2; journalctl -u brewmdm-signer.service -u brewmdm-agent.service -u brewmdm-enrol-server.service -n 80 --no-pager >&2' ERR
+trap 'echo "enrol proof failed at line $LINENO" >&2; cat "${work:-}/err" >&2 || true; journalctl -u brewmdm-signer.service -u brewmdm-agent.service -u brewmdm-enrol-server.service -n 80 --no-pager >&2' ERR
 
 here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 signer=brewmdm-signer.service
@@ -107,10 +107,37 @@ done
 test "$(systemctl show "$signer" -p MainPID --value)" != "$before"
 no_enrolment
 
+echo '== One enrolment runs at a time, and a killed command leaves no lock'
+: >"$log"
+token 4 >"$work/token"
+brewmdm enrol --server "https://$host" --name 'Build host' --token-file "$work/token" >"$work/first.out" 2>&1 &
+first=$!
+for _ in $(seq 50); do
+    if [[ -s $log ]]; then break; fi
+    sleep 0.2
+done
+test "$(steps)" = claim
+test "$(stat -c '%U %a' /run/brewmdm-enrolment/lock)" = 'root 600'
+before=$(sha256sum "$request" /etc/brewmdm/agent.json)
+agent=$(systemctl show "$daemon" -p MainPID --value)
+fails 'Another enrolment is running on this machine.' brewmdm enrol --server https://other.example.test --token-file "$work/token"
+fails 'This device is not enrolled.' brewmdm status
+kill -KILL "$first"
+wait "$first" || true
+# The service manager still runs what the killed command started.
+fails 'The agent service is still working.' brewmdm enrol --server https://other.example.test --token-file "$work/token"
+test "$(sha256sum "$request" /etc/brewmdm/agent.json)" = "$before"
+test "$(systemctl show "$daemon" -p MainPID --value)" = "$agent"
+systemctl stop "$daemon"
+fails 'The server refused the token.' enrol 9
+no_enrolment
+
 echo '== The daemon protects itself without the help of its unit'
 systemctl stop "$daemon"
 program=/usr/lib/brewmdm/brewmdm-agent
-outside=(env -i LD_LIBRARY_PATH=/usr/lib/brewmdm setpriv --reuid brewmdm --regid brewmdm --clear-groups --no-new-privs)
+# Like the service manager, chroot drops root's capabilities before it starts the program. setpriv keeps
+# them until then, so the kernel would let the program be read and the daemon would refuse to run.
+outside=(env -i LD_LIBRARY_PATH=/usr/lib/brewmdm chroot --userspec=brewmdm:brewmdm --groups= /)
 # It has settings and no enrolment, so it waits for a request on its standard input, which stays open here.
 mkfifo "$work/request"
 exec 9<>"$work/request"
@@ -203,8 +230,7 @@ test "$(brewmdm status)" = 'This device is enrolled.'
 
 echo '== The signer refuses the daemon when it starts outside its service'
 status=0
-LD_LIBRARY_PATH=/usr/lib/brewmdm setpriv --reuid brewmdm --regid brewmdm --clear-groups \
-    /usr/lib/brewmdm/brewmdm-agent </dev/null 2>"$work/err" || status=$?
+"${outside[@]}" "$program" </dev/null 2>"$work/err" || status=$?
 cat "$work/err"
 test "$status" -eq 15
 
