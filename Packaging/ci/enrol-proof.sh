@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Enrol the packaged agent under a real systemd, with the packaged signer and a stand-in server.
-# Called by systemd-proof.sh after signer-proof.sh, with the package installed.
+# Called by systemd-proof.sh after signer-proof.sh, with the package installed and its path as argument.
 set -Eeuo pipefail
 if [[ ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted || $(id -u) != 0 ]]; then
     echo 'enrol-proof.sh changes the whole machine: run it only as root on a disposable GitHub-hosted runner' >&2
@@ -14,6 +14,7 @@ daemon=brewmdm-agent.service
 binding=/var/lib/brewmdm/enrolment-binding.v5
 request=/run/brewmdm-enrolment/request.json
 host=mdm.example.test
+package=$(realpath "$1")
 work=$(mktemp -d)
 log=$work/requests
 
@@ -98,6 +99,37 @@ for _ in $(seq 50); do
     sleep 0.2
 done
 test "$(systemctl show "$signer" -p MainPID --value)" != "$before"
+no_enrolment
+
+echo '== A package upgrade during an enrolment replaces the signer and the daemon'
+: >"$log"
+status=0
+enrol 4 >"$work/out" 2>"$work/err" &
+waiting=$!
+for _ in $(seq 50); do
+    if [[ -s $log ]]; then break; fi
+    sleep 0.2
+done
+test "$(steps)" = claim
+agent=$(systemctl show "$daemon" -p MainPID --value)
+before=$(systemctl show "$signer" -p MainPID --value)
+test "$agent" -ne 0
+dpkg --install "$package"
+test ! -e "/proc/$agent"
+test ! -e "/proc/$before"
+test "$(systemctl show "$signer" -p ActiveState --value)" = active
+# The new daemon asked the new signer for the key before it sent this second claim.
+for _ in $(seq 50); do
+    if [[ $(steps) == 'claim claim' ]]; then break; fi
+    sleep 0.2
+done
+test "$(steps)" = 'claim claim'
+new=$(systemctl show "$daemon" -p MainPID --value)
+test "$new" -ne 0
+test "$new" != "$agent"
+systemctl stop "$daemon"
+wait "$waiting" || status=$?
+test "$status" -eq 1
 no_enrolment
 
 echo '== A token enrols the device, although the answer to the completion is lost once'
