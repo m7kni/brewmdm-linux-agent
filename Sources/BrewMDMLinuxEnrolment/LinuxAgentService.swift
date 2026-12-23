@@ -1,5 +1,4 @@
 #if os(Linux)
-import BrewMDMDeviceReporting
 import BrewMDMEnrollmentCore
 import BrewMDMLinuxSigner
 import CBrewMDMLinuxSystem
@@ -7,7 +6,7 @@ import Foundation
 import Glibc
 
 /// What the daemon asks of its HTTP client: the enrolment messages, and those of an enrolled device.
-package typealias AgentHTTPTransport = EnrollmentHTTPTransport & DeviceHTTPTransport
+package typealias AgentHTTPTransport = EnrollmentHTTPTransport & LinuxReportTransport
 
 /// The network-facing service. Each start does its work once and ends.
 ///

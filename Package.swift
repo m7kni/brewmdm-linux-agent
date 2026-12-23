@@ -50,6 +50,7 @@ let package = Package(
         .target(
             name: "BrewMDMLinuxEnrolmentHTTP",
             dependencies: [
+                "BrewMDMLinuxEnrolment",
                 .product(name: "BrewMDMDeviceProof", package: "brewmdm-agent-core"),
                 .product(name: "BrewMDMDeviceReporting", package: "brewmdm-agent-core"),
                 .product(name: "BrewMDMEnrollmentCore", package: "brewmdm-agent-core"),
@@ -87,6 +88,7 @@ let package = Package(
         .testTarget(
             name: "BrewMDMLinuxEnrolmentTests",
             dependencies: [
+                "BrewMDMLinuxAgent",
                 "BrewMDMLinuxEnrolment",
                 "BrewMDMLinuxEnrolmentHTTP",
                 "BrewMDMLinuxSigner",

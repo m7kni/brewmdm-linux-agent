@@ -1,7 +1,8 @@
 #if os(Linux)
-@testable import BrewMDMLinuxEnrolment
 import BrewMDMDeviceProof
 import BrewMDMDeviceReporting
+@testable import BrewMDMLinuxAgent
+@testable import BrewMDMLinuxEnrolment
 import BrewMDMProtocol
 import Crypto
 import Foundation
@@ -64,6 +65,63 @@ struct LinuxReportTests {
         #expect(try await machine.report(bytes: bytes, to: server) == .enrolled)
     }
 
+    @Test("The agent sends what the server's own test accepts")
+    func sendsTheSharedMessages() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        await server.loseNextFactsAnswer()
+        // The control plane posts a copy of this file to its real routes. A change here needs a new copy there.
+        let file = URL(fileURLWithPath: #filePath).deletingLastPathComponent().deletingLastPathComponent()
+            .appendingPathComponent("Fixtures/linux-agent-reports.v1.json")
+        let messages = try object(Data(contentsOf: file))
+        func shared(_ names: [String]) throws -> [String] {
+            try names.map { name in
+                let message = try #require(messages[name])
+                return try text(message)
+            }
+        }
+
+        #expect(try await machine.report(bytes: homebrew(installed: "2.2.1", at: now), to: server) == .enrolled)
+        #expect(try await machine.report(bytes: homebrew(installed: "2.2.2", at: now + 4 * 3600), to: server) == .enrolled)
+
+        let candidates = try await server.candidates.map { try text(object($0)) }
+        #expect(try candidates == shared(["readerV10", "readerV9", "readerV10", "readerV9"]))
+        let uploads = try await server.uploads.map { try text(object($0)) }
+        #expect(try uploads == shared(["inventory", "inventoryAfterGap"]))
+        // One session carried everything in a run. The lost answer to the first facts repeats the same bytes.
+        let facts = await server.facts
+        try #require(facts.count == 3)
+        #expect(facts[0] == facts[1])
+        #expect(try [text(object(facts[0]))] == shared(["deviceFacts"]))
+    }
+
+    @Test("Facts are read from the first release file there is, and unusable values are left out")
+    func readsTheRelease() throws {
+        let root = NSTemporaryDirectory() + "/brewmdm-release-\(UUID().uuidString)"
+        try #require(mkdir(root, 0o700) == 0)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        func system(_ text: String?, machine: String = "aarch64") throws -> [String]? {
+            var facts = LinuxDeviceFacts()
+            facts.releaseFiles = [root + "/missing", root + "/release"]
+            facts.kernel = LinuxDeviceFacts.Kernel(release: "6.8.0", machine: machine)
+            unlink(root + "/release")
+            if let text { try Data(text.utf8).write(to: URL(fileURLWithPath: root + "/release")) }
+            guard let bytes = facts.encoded(at: Date(timeIntervalSince1970: TimeInterval(now))),
+                case .linux(let record) = try DeviceFactsProtocolV3.decode(bytes)
+            else { return nil }
+            let system = record.operatingSystem
+            return [system.distributionId ?? "none", system.version ?? "none", record.hardware.architecture.rawValue]
+        }
+        #expect(try system("NAME=\"Fedora Linux\"\nID=fedora\nVERSION_ID=44\n") == ["fedora", "44", "arm64"])
+        #expect(try system("# ID=other\nID='debian'\nVERSION_ID=\"13\"") == ["debian", "13", "arm64"])
+        #expect(try system("ID=arch\n", machine: "x86_64") == ["arch", "none", "x86_64"])
+        #expect(try system("ID=Not Valid\nVERSION_ID=\"$(date)\"\n") == ["none", "none", "arm64"])
+        #expect(try system("ID=a\nVERSION_ID=\(String(repeating: "1", count: 65))\n") == ["a", "none", "arm64"])
+        #expect(try system(nil) == ["none", "none", "arm64"])
+        #expect(try system("ID=debian\n", machine: "riscv64") == nil)
+        #expect(LinuxDeviceFacts().encoded(at: Date()) != nil)
+    }
+
     @Test("A device that the server no longer knows says so and keeps its enrolment")
     func reportsARefusal() async throws {
         let (machine, server) = try await enrolledMachine()
@@ -84,6 +142,40 @@ struct LinuxReportTests {
             machine.remove()
             throw error
         }
+    }
+
+    /// The line that `brewmdm observe --format=v2` prints for one formula.
+    private func homebrew(installed version: String, at seconds: UInt64) throws -> Data {
+        let formula = #"""
+            {"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"\#(version)","installed_on_request":true}],
+              "linked_keg":"\#(version)","keg_only":false,"pinned":false,"outdated":true,"license":"GPL-2.0-only"}],"casks":[]}
+            """#
+        let outdated = #"""
+            {"formulae":[{"name":"tree","installed_versions":["\#(version)"],"current_version":"2.2.4","pinned":false,
+              "pinned_version":null}],"casks":[]}
+            """#
+        let snapshot = try LinuxHomebrewObservation.collectSnapshot(
+            at: Date(timeIntervalSince1970: TimeInterval(seconds)), receiptTap: { _, _, _ in "homebrew/core" },
+            run: { probe in
+                switch probe {
+                case .version: Data("Homebrew 7.0.0\n".utf8)
+                case .cellar: Data("/home/linuxbrew/.linuxbrew/Cellar\n".utf8)
+                case .installed, .catalogue: Data(formula.utf8)
+                case .formulaNames: Data("tree\n".utf8)
+                case .outdated: Data(outdated.utf8)
+                }
+            })
+        return snapshot + Data("\n".utf8)
+    }
+
+    private func object(_ body: Data) throws -> [String: Any] {
+        try #require(try JSONSerialization.jsonObject(with: body) as? [String: Any])
+    }
+
+    /// The members in one order, because the encoder gives them in any order.
+    private func text(_ value: Any) throws -> String {
+        let bytes = try JSONSerialization.data(withJSONObject: value, options: [.sortedKeys])
+        return try #require(String(bytes: bytes, encoding: .utf8))
     }
 
     private func observation(minute: Int, homebrew version: String) throws -> HomebrewInventorySnapshotV2 {
@@ -119,9 +211,15 @@ extension Machine {
         }
         let device = try await open(EnrolmentServer())
         let key = LinuxSignerClient(socketPath: signer.path, trusts: { _ in true })
+        var facts = LinuxDeviceFacts()
+        facts.releaseFiles = [root + "/os-release"]
+        facts.kernel = LinuxDeviceFacts.Kernel(release: "6.8.0-31-generic", machine: "x86_64")
+        try Data("ID=ubuntu\nVERSION_ID=\"24.04\"\n".utf8).write(to: URL(fileURLWithPath: root + "/os-release"))
         do {
-            try await LinuxReport(directory: directory, owner: geteuid(), key: key, transport: server, pause: { _ in })
-                .send(for: device)
+            try await LinuxReport(
+                directory: directory, owner: geteuid(), key: key, transport: server, facts: facts,
+                now: { Date(timeIntervalSince1970: TimeInterval(now)) }, pause: { _ in }
+            ).send(for: device)
             return .enrolled
         } catch {
             return error
@@ -130,7 +228,9 @@ extension Machine {
 }
 
 /// Answers one enrolled device as the server does. It keeps one observation for each collection time.
-private actor ReportServer: DeviceHTTPTransport {
+private actor ReportServer: LinuxReportTransport {
+    private(set) var candidates = [Data]()
+    private(set) var facts = [Data]()
     private(set) var readers = [String]()
     private(set) var uploads = [Data]()
     private(set) var stored = [String: HomebrewInventorySnapshotV2]()
@@ -141,6 +241,7 @@ private actor ReportServer: DeviceHTTPTransport {
     private var isOffline = false
     private var isRetired = false
     private var losesAnswer = false
+    private var losesFactsAnswer = false
 
     init(device: DeviceEnrollmentBindingV5, publicKey: Data) {
         self.device = device
@@ -150,9 +251,11 @@ private actor ReportServer: DeviceHTTPTransport {
     func set(offline: Bool) { isOffline = offline }
     func retire() { isRetired = true }
     func loseNextAnswer() { losesAnswer = true }
+    func loseNextFactsAnswer() { losesFactsAnswer = true }
 
     func challenge(body: Data) async throws -> DeviceHTTPResponse {
         guard !isOffline else { throw AgentHTTPTransportError.transportFailed }
+        candidates.append(body)
         let candidate = try object(body)
         let schema = try #require(candidate["schemaId"] as? String)
         let reader = try #require(schema.components(separatedBy: ":v").last)
@@ -202,9 +305,22 @@ private actor ReportServer: DeviceHTTPTransport {
         return try answer(200, ["credentialState": "issued", "receipt": receipt, "session": session])
     }
 
+    func deviceFacts(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
+        guard isCurrent(credential) else { return try answer(401, [:]) }
+        facts.append(body)
+        if losesFactsAnswer {
+            losesFactsAnswer = false
+            throw AgentHTTPTransportError.transportFailed
+        }
+        return try answer(200, [:])
+    }
+
+    private func isCurrent(_ credential: DeviceSessionCredential) -> Bool {
+        DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(credential.withUnsafeBytes { Data($0) }) == token
+    }
+
     func inventory(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
-        let bytes = credential.withUnsafeBytes { Data($0) }
-        guard DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(bytes) == token else { return try answer(401, [:]) }
+        guard isCurrent(credential) else { return try answer(401, [:]) }
         uploads.append(body)
         let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: body)
         let known = stored[snapshot.collectedAt]

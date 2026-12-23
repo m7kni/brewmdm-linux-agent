@@ -73,7 +73,7 @@ serve() {
 # Waits until the server has a whole report and the daemon has ended.
 reported() {
     for _ in $(seq 240); do
-        if [[ $(steps) == *inventory-repeated ]]; then break; fi
+        if [[ $(steps) == *facts ]]; then break; fi
         sleep 0.5
     done
     for _ in $(seq 50); do
@@ -296,8 +296,12 @@ touch /run/brewmdm-proof-go
 reported
 rm -r "$hold" /run/brewmdm-proof-go
 systemctl daemon-reload
-same "$(steps)" "$enrolled reader-10 reader-9 session inventory-lost inventory-repeated"
+same "$(steps)" "$enrolled reader-10 reader-9 session inventory-lost inventory-repeated facts"
 same "$(packages)" hello
+# shellcheck source=/dev/null
+machine=$(. /etc/os-release && echo "$ID $VERSION_ID $(uname -r) $(uname -m | sed s/aarch64/arm64/)")
+sent=$(python3 -c 'import json, sys; print(*[value for line in open(sys.argv[1]) for value in json.loads(line).get("machine", [])])' "$log")
+same "$sent" "$machine"
 same "$(stat -c '%U:%G %a' "$observation")" 'root:brewmdm 640'
 if runuser -u nobody -- cat "$observation" >/dev/null 2>&1; then
     echo 'Every account can read the observation' >&2
@@ -328,7 +332,7 @@ serve
 systemctl restart "$signer"
 systemctl start brewmdm-report.service
 reported
-same "$(steps)" 'reader-10 reader-9 session inventory-lost inventory-repeated'
+same "$(steps)" 'reader-10 reader-9 session inventory-lost inventory-repeated facts'
 same "$(packages)" ''
 
 echo '== The status does not need the signer, and the enrolment is kept'

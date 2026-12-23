@@ -2,6 +2,7 @@
 import BrewMDMDeviceProof
 import BrewMDMDeviceReporting
 import BrewMDMEnrollmentCore
+import BrewMDMLinuxEnrolment
 import BrewMDMProtocol
 import Foundation
 import FoundationNetworking
@@ -79,7 +80,7 @@ package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
     }
 }
 
-extension EnrolmentHTTPClient: DeviceHTTPTransport {
+extension EnrolmentHTTPClient: LinuxReportTransport {
     private static let sessionLimit = DeviceAuthenticationV2Limits.authenticationIngressBytes
 
     package func challenge(body: Data) async throws -> DeviceHTTPResponse {
@@ -92,10 +93,19 @@ extension EnrolmentHTTPClient: DeviceHTTPTransport {
     }
 
     package func inventory(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
-        let token = DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(credential.withUnsafeBytes { Data($0) })
-        return try await report(
-            body, to: "/agent/v1/inventory/homebrew/snapshots", headers: ["Authorization": "Bearer \(token)"],
+        try await report(
+            body, to: "/agent/v1/inventory/homebrew/snapshots", headers: Self.authority(credential),
             limit: HomebrewInventoryLimits.maximumSnapshotV2EncodedBytes)
+    }
+
+    package func deviceFacts(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
+        try await report(
+            body, to: "/agent/v1/device-facts", headers: Self.authority(credential), limit: Int(DeviceFactsLimitsV1.outerIngressBytes))
+    }
+
+    private static func authority(_ credential: DeviceSessionCredential) -> [String: String] {
+        let token = DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(credential.withUnsafeBytes { Data($0) })
+        return ["Authorization": "Bearer \(token)"]
     }
 
     /// The shared reporting client repeats a request without an answer only after `transportFailed`.
