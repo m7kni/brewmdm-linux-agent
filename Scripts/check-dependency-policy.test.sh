@@ -39,7 +39,7 @@ check_aligned_dependency_pair() (
     fixture=$(copy_fixture aligned-dependency-pair)
     # Use the protocol revision embedded by the new immutable core release.
     # A partial repin must fail through the same policy entry point used in CI.
-    perl -pi -e 's/^(let protocolRevision = ")[0-9a-f]{40}"$/${1}7f0642708a1e306bb7ff789448a36340e0367fc6"/' \
+    perl -pi -e 's/^(let protocolRevision = ")[0-9a-f]{40}"$/${1}750613f8d41bec6b3d9b46e67cb233260fa8bfe8"/' \
         "$fixture/Package.swift"
     run_checker "$fixture"
     echo 'aligned-dependency-pair accepted'
@@ -111,17 +111,17 @@ expect_failure() {
 }
 
 fixture=$(copy_fixture changed-protocol)
-perl -0pi -e 's/7f0642708a1e306bb7ff789448a36340e0367fc6/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/g' \
+perl -0pi -e 's/750613f8d41bec6b3d9b46e67cb233260fa8bfe8/aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa/g' \
     "$fixture/Package.swift"
 expect_failure changed-protocol "$fixture"
 
 fixture=$(copy_fixture changed-core)
-perl -0pi -e 's/6fd1ae98332a774abe0b370898ee1ea82a3f1d1c/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/g' \
+perl -0pi -e 's/CORE-COMMIT-PENDING/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/g' \
     "$fixture/Package.resolved"
 expect_failure changed-core "$fixture"
 
 fixture=$(copy_fixture changed-equality-document)
-perl -0pi -e 's/7f0642708a1e306bb7ff789448a36340e0367fc6/cccccccccccccccccccccccccccccccccccccccc/g' \
+perl -0pi -e 's/750613f8d41bec6b3d9b46e67cb233260fa8bfe8/cccccccccccccccccccccccccccccccccccccccc/g' \
     "$fixture/docs/dependency-pinning.md"
 expect_failure changed-equality-document "$fixture"
 
@@ -144,11 +144,11 @@ protocol_sha=$(git -C "$protocol_root" rev-parse HEAD)
 printf 'let protocolRevision = "%s"\n' "$protocol_sha" > "$core_root/Package.swift"
 commit_manifest
 core_sha=$(git -C "$core_root" rev-parse HEAD)
-git -C "$core_root" -c tag.gpgsign=false tag v0.1.34
+git -C "$core_root" -c tag.gpgsign=false tag CORE-TAG-PENDING
 
 roots_fixture() {
     fixture=$(copy_fixture "$1")
-    perl -pi -e "s/7f0642708a1e306bb7ff789448a36340e0367fc6/$protocol_sha/g; s/6fd1ae98332a774abe0b370898ee1ea82a3f1d1c/$2/g" \
+    perl -pi -e "s/750613f8d41bec6b3d9b46e67cb233260fa8bfe8/$protocol_sha/g; s/CORE-COMMIT-PENDING/$2/g" \
         "$fixture/Package.swift" "$fixture/Package.resolved" "$fixture/docs/dependency-pinning.md" \
         "$fixture/Scripts/check-dependency-policy.sh"
     printf '%s\n' "$fixture"
@@ -185,7 +185,7 @@ printf 'let protocolRevision = "%s"\n' "$core_sha" > "$core_root/Package.swift"
 expect_roots_failure "$fixture" 'agent-core checkout does not embed the frozen protocol revision'
 commit_manifest
 mismatch_sha=$(git -C "$core_root" rev-parse HEAD)
-git -C "$core_root" -c tag.gpgsign=false tag -f v0.1.34 >/dev/null
+git -C "$core_root" -c tag.gpgsign=false tag -f CORE-TAG-PENDING >/dev/null
 fixture=$(roots_fixture mismatched-embedded-revision "$mismatch_sha")
 expect_roots_failure "$fixture" 'agent-core does not embed the frozen protocol revision'
 printf 'let protocolRevision = "%s"\n' "$protocol_sha" > "$core_root/Package.swift"

@@ -23,10 +23,10 @@ if test "$#" -eq 2; then
     protocol_root=$2
 fi
 
-protocol_revision='7f0642708a1e306bb7ff789448a36340e0367fc6'
-agent_core_coordinate='v0.1.34'
-agent_core_revision='6fd1ae98332a774abe0b370898ee1ea82a3f1d1c'
-protocol_url='https://github.com/brewmdm/protocol.git'
+protocol_revision='750613f8d41bec6b3d9b46e67cb233260fa8bfe8'
+agent_core_coordinate='CORE-TAG-PENDING'
+agent_core_revision='CORE-COMMIT-PENDING'
+protocol_url='https://github.com/m7kni/brewmdm-protocol.git'
 agent_core_url='https://github.com/m7kni/brewmdm-agent-core.git'
 
 test -f "$manifest" || fail "manifest not found: $manifest"
@@ -90,7 +90,7 @@ if core.get("location") != core_url:
 if core.get("state") != {"branch": core_coordinate, "revision": core_revision}:
     raise SystemExit("agent-core pin is not the frozen release coordinate and commit")
 
-protocol = one("protocol")
+protocol = one("brewmdm-protocol")
 if protocol.get("kind") != "remoteSourceControl":
     raise SystemExit("protocol pin is not remoteSourceControl")
 if protocol.get("location") != protocol_url:

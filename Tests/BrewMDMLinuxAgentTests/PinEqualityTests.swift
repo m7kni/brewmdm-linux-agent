@@ -7,7 +7,7 @@ import Testing
 /// was compiled against, the manifest's direct pin and the lock's protocol pin.
 @Suite("Immutable core and direct protocol pin")
 struct PinEqualityTests {
-    private static let protocolLocation = "https://github.com/brewmdm/protocol.git"
+    private static let protocolLocation = "https://github.com/m7kni/brewmdm-protocol.git"
 
     private static let packageRoot = URL(fileURLWithPath: #filePath)
         .deletingLastPathComponent()
@@ -41,7 +41,7 @@ struct PinEqualityTests {
     private static func lockedProtocolRevision() throws -> String {
         let data = try Data(contentsOf: packageRoot.appendingPathComponent("Package.resolved"))
         let lock = try JSONDecoder().decode(PackageLock.self, from: data)
-        let pins = lock.pins.filter { $0.identity == "protocol" && $0.location == protocolLocation }
+        let pins = lock.pins.filter { $0.identity == "brewmdm-protocol" && $0.location == protocolLocation }
         try #require(pins.count == 1, "Package.resolved must hold exactly one protocol pin at its original URL")
         let revision = pins[0].state.revision
         try #require(isFullCommit(revision), "the locked protocol revision must be a full commit")

@@ -19,11 +19,11 @@ swift_gate := '''
     work=$(mktemp -d "${TMPDIR:-/tmp}/brewmdm-linux-swift.XXXXXX")
     trap 'rm -rf "$work"' EXIT
     ln -s "$core" "$work/brewmdm-agent-core"
-    ln -s "$protocol" "$work/protocol"
+    ln -s "$protocol" "$work/brewmdm-protocol"
     swift package --config-path "$work/config" config set-mirror \
         --original https://github.com/m7kni/brewmdm-agent-core.git --mirror "file://$work/brewmdm-agent-core"
     swift package --config-path "$work/config" config set-mirror \
-        --original https://github.com/brewmdm/protocol.git --mirror "file://$work/protocol"
+        --original https://github.com/m7kni/brewmdm-protocol.git --mirror "file://$work/brewmdm-protocol"
     uname -m
     swift --version
     swiftpm() { swift "$1" --config-path "$work/config" --disable-dependency-cache --force-resolved-versions "${@:2}"; }
@@ -40,7 +40,7 @@ swift_gate := '''
         # Build the verifier only after saving the release binary from the unmodified manifest.
         install -D -m 0444 .github/linux-observe/Verify.swift Sources/ObserveProofVerifier/main.swift
         printf '\n%s\n' \
-            'package.targets.append(.executableTarget(name: "ObserveProofVerifier", dependencies: [.product(name: "BrewMDMProtocol", package: "protocol")]))' \
+            'package.targets.append(.executableTarget(name: "ObserveProofVerifier", dependencies: [.product(name: "BrewMDMProtocol", package: "brewmdm-protocol")]))' \
             'package.products.append(.executable(name: "ObserveProofVerifier", targets: ["ObserveProofVerifier"]))' >> Package.swift
         swiftpm build -c release --product ObserveProofVerifier
         cmp Package.resolved "$work/Package.resolved"
@@ -183,7 +183,7 @@ _ci-pins:
     print(f"Pin reader Python: {sys.executable} ({sys.version.split()[0]})", file=sys.stderr)
     with open("Package.resolved", encoding="utf-8") as handle:
         pins = json.load(handle)["pins"]
-    for key, identity in (("core", "brewmdm-agent-core"), ("protocol", "protocol")):
+    for key, identity in (("core", "brewmdm-agent-core"), ("protocol", "brewmdm-protocol")):
         revisions = [pin["state"]["revision"] for pin in pins if pin.get("identity") == identity]
         if len(revisions) != 1 or not re.fullmatch(r"[0-9a-f]{40}", revisions[0]):
             raise SystemExit(f"Package.resolved must pin {identity} to exactly one full commit")
