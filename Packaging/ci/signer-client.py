@@ -113,12 +113,13 @@ def outlive():
         time.sleep(0.1)
         try:
             now = os.stat(SOCKET).st_ino, os.stat(SOCKET).st_ctime_ns
-            if now != before:
-                time.sleep(1)
-                refused()
-                return
-        except FileNotFoundError:
+        except (FileNotFoundError, PermissionError):
+            # systemd is making the socket's directory again and has not yet opened it to this group.
             continue
+        if now != before:
+            time.sleep(1)
+            refused()
+            return
     sys.exit("the signer was not replaced")
 
 

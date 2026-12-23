@@ -16,8 +16,9 @@ refreshes [Homebrew's metadata](observe.md#standard-homebrew-7-installs) as the 
 The first installation turns that timer on when Homebrew is present; an upgrade leaves it as the
 administrator set it, and removal turns it off. The cached metadata in `/var/cache/brewmdm` stays
 and can be deleted. Installation creates a dedicated system account but does not enable or start
-the observation service. A resident
-process would have nothing to do: this version has no reporting, policy execution, or self-update.
+the observation service. It does start the timer for [reports](enrol.md#reports), which does nothing until
+the machine is enrolled. No process stays resident for them. This version has no policy execution or
+self-update.
 The service has a start timeout, can read but not write the
 Homebrew installation, and cannot access the network: it has a private network with loopback
 only, and may open loopback sockets because the Swift runtime needs them to watch the commands it
@@ -52,7 +53,8 @@ it again: it then makes a new key. On an enrolled device that deletes its identi
 the original files, with their owner and mode, if you have them. If you do not,
 [start again](enrol.md#start-again).
 
-On amd64 the gate starts the packaged signer under systemd, with a client in the daemon's place. It then enrols the packaged agent with a stand-in server.
+On amd64 the gate starts the packaged signer under systemd, with a client in the daemon's place. It then enrols the packaged agent with a stand-in server and checks its first report, a report that
+fails offline, and the report after the server is back.
 
 ## Operate the service
 
@@ -80,4 +82,3 @@ because they can apply to the new installation too.
 
 Before publishing packages, the release pipeline needs versioned, signed artifacts and
 update feeds, Swift runtime redistribution notices, and an explicit distro support policy.
-Reporting is separate from that release work.

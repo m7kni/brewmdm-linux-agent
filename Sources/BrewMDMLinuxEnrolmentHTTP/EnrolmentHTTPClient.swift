@@ -1,11 +1,13 @@
 #if os(Linux)
 import BrewMDMDeviceProof
+import BrewMDMDeviceReporting
 import BrewMDMEnrollmentCore
 import BrewMDMProtocol
 import Foundation
 import FoundationNetworking
 
-/// Sends the enrolment messages to the one server in the settings. It never follows a redirect.
+/// Sends the enrolment messages, and the reports of an enrolled device, to the one server in the
+/// settings. It never follows a redirect.
 ///
 /// It has a module of its own so that only the daemon links the network library. The other commands
 /// must not load it: some systems print a warning when they do.
@@ -49,8 +51,10 @@ package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
         ]
     }
 
-    private func post(_ body: Data, to path: String, headers: [String: String] = [:]) async throws -> EnrollmentHTTPResponse {
-        guard body.count <= Self.bodyLimit else { throw EnrollmentHTTPTransportError.requestTooLarge }
+    private func post(
+        _ body: Data, to path: String, headers: [String: String] = [:], limit: Int = Self.bodyLimit
+    ) async throws -> EnrollmentHTTPResponse {
+        guard body.count <= limit else { throw EnrollmentHTTPTransportError.requestTooLarge }
         guard let url = URL(string: base.absoluteString + path) else { throw EnrollmentHTTPTransportError.invalidOrigin }
         var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: patienceSeconds)
         request.httpMethod = "POST"
@@ -71,6 +75,46 @@ package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
         return try await withCheckedThrowingContinuation { continuation in
             exchange.continuation = continuation
             task.resume()
+        }
+    }
+}
+
+extension EnrolmentHTTPClient: DeviceHTTPTransport {
+    private static let sessionLimit = DeviceAuthenticationV2Limits.authenticationIngressBytes
+
+    package func challenge(body: Data) async throws -> DeviceHTTPResponse {
+        try await report(body, to: "/agent/v1/authentication/challenges", limit: Self.sessionLimit)
+    }
+
+    package func session(body: Data, idempotencyKey: String) async throws -> DeviceHTTPResponse {
+        try await report(
+            body, to: "/agent/v1/authentication/session", headers: ["Idempotency-Key": idempotencyKey], limit: Self.sessionLimit)
+    }
+
+    package func inventory(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
+        let token = DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(credential.withUnsafeBytes { Data($0) })
+        return try await report(
+            body, to: "/agent/v1/inventory/homebrew/snapshots", headers: ["Authorization": "Bearer \(token)"],
+            limit: HomebrewInventoryLimits.maximumSnapshotV2EncodedBytes)
+    }
+
+    /// The shared reporting client repeats a request without an answer only after `transportFailed`.
+    private func report(
+        _ body: Data, to path: String, headers: [String: String] = [:], limit: Int
+    ) async throws -> DeviceHTTPResponse {
+        do {
+            let answer = try await post(body, to: path, headers: headers, limit: limit)
+            return DeviceHTTPResponse(statusCode: answer.statusCode, retryAfter: answer.retryAfter, body: answer.body)
+        } catch let error as EnrollmentHTTPTransportError {
+            switch error {
+            case .invalidOrigin: throw AgentHTTPTransportError.invalidOrigin
+            case .invalidRequest: throw AgentHTTPTransportError.invalidRequest
+            case .requestTooLarge: throw AgentHTTPTransportError.requestTooLarge
+            case .responseTooLarge: throw AgentHTTPTransportError.responseTooLarge
+            case .invalidResponse: throw AgentHTTPTransportError.invalidResponse
+            case .transportFailedPostDispatch, .cancelledPreDispatch, .cancelledPostDispatch:
+                throw AgentHTTPTransportError.transportFailed
+            }
         }
     }
 }

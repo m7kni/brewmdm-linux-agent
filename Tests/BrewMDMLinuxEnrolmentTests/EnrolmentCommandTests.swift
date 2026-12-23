@@ -1,7 +1,8 @@
 #if os(Linux)
 @testable import BrewMDMLinuxEnrolment
-import BrewMDMLinuxSigner
+@testable import BrewMDMLinuxSigner
 import BrewMDMProtocol
+import Crypto
 import Foundation
 import Glibc
 import Testing
@@ -17,6 +18,7 @@ struct EnrolmentCommandTests {
         /// What the service found when it started.
         var seenRequest: Data?
         var calls = [String]()
+        var reportStarts = [[String]]()
         /// Nil when the service manager does not answer.
         var serviceState: String? = "inactive"
         var onStart: () -> Void = {}
@@ -47,6 +49,12 @@ struct EnrolmentCommandTests {
                 if arguments.contains("--property=ActiveState") {
                     guard let state = serviceState else { return (1, "") }
                     return (0, "ActiveState=\(state)\n")
+                }
+                if arguments.contains(LinuxReport.service) {
+                    // The report service starts the daemon, which must not find the token again.
+                    #expect((try? Data(contentsOf: URL(fileURLWithPath: requestFile))) == Data())
+                    reportStarts.append(arguments)
+                    return (1, "")
                 }
                 calls.append(arguments[0])
                 switch arguments[0] {
@@ -84,6 +92,8 @@ struct EnrolmentCommandTests {
         #expect(found == 0)
         #expect(file.st_size == 0)
         #expect(file.st_mode & 0o7777 == 0o600)
+        // An enrolled device reports at once, and the command does not wait for that or fail with it.
+        #expect(host.reportStarts == (status == 0 ? [["start", "--no-block", "brewmdm-report.service"]] : []))
     }
 
     @Test("Each ending of the service has its own explanation")
@@ -225,6 +235,50 @@ struct EnrolmentCommandTests {
         defer { host.remove() }
         #expect(try host.command(token: testToken, exit: 0).run(["status"]) == 1)
         #expect(host.calls.isEmpty)
+    }
+
+    @Test("The status of an enrolled device comes from its files, and starts nothing")
+    func readsTheStatus() async throws {
+        let key = P256.Signing.PrivateKey()
+        let machine = try Machine(key: key.rawRepresentation)
+        defer { machine.remove() }
+        #expect(try await machine.start(EnrolmentServer(), request: testRequest) == .enrolled)
+        let identity = machine.root + "/identity"
+        try #require(mkdir(identity, 0o700) == 0)
+        #expect(EnrolmentCommand.publicKeyName == SignerKeyStore.markerName)
+        func use(_ key: P256.Signing.PrivateKey) throws {
+            let file = identity + "/" + EnrolmentCommand.publicKeyName
+            try key.publicKey.x963Representation.write(to: URL(fileURLWithPath: file))
+            try #require(chmod(file, 0o600) == 0)
+        }
+
+        var state = "inactive"
+        var command = EnrolmentCommand()
+        command.settingsDirectory = machine.root + "/settings"
+        command.store = machine.store
+        command.identityDirectory = identity
+        command.manage = { arguments in
+            #expect(arguments.first == "show")
+            return (0, "ActiveState=\(state)\n")
+        }
+        let damaged = EnrolmentCommand.Problem(text: AgentOutcome.damagedEnrolment.explanation)
+
+        #expect(throws: damaged) { try command.status() }
+        try use(P256.Signing.PrivateKey())
+        #expect(throws: damaged) { try command.status() }
+        try use(key)
+        // A report that is being sent changes nothing.
+        for current in ["inactive", "failed", "activating"] {
+            state = current
+            #expect(try command.status() == AgentOutcome.enrolled.explanation)
+        }
+
+        // The daemon is storing the enrolment, or stopped while it did.
+        try Data().write(to: URL(fileURLWithPath: machine.state + "/.\(LinuxBindingStore.name).new"))
+        let error = #expect(throws: EnrolmentCommand.Problem.self) { try command.status() }
+        #expect(error?.text.contains("is still working") == true)
+        state = "inactive"
+        #expect(throws: damaged) { try command.status() }
     }
 }
 #endif

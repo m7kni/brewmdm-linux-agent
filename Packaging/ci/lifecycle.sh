@@ -9,6 +9,8 @@ test "$(uname -m)" = "$machine"
 unit=/usr/lib/systemd/system/brewmdm.service
 signer_unit=/usr/lib/systemd/system/brewmdm-signer.service
 agent_unit=/usr/lib/systemd/system/brewmdm-agent.service
+report_unit=/usr/lib/systemd/system/brewmdm-report.service
+report_timer=/usr/lib/systemd/system/brewmdm-report.timer
 sysusers=/usr/lib/sysusers.d/brewmdm.conf
 cli=/usr/bin/brewmdm
 
@@ -35,6 +37,9 @@ install_version() {
     esac
 }
 
+# The settings of a service that decide what Homebrew can reach when it is observed.
+confinement() { sed -n '/^\[Service\]$/,$p' "$1" | grep -Ev '^(#|ExecStart=|StandardOutput=|$)'; }
+
 assert_installed() {
     test -x "$cli"
     cmp brewmdm /usr/lib/brewmdm/brewmdm
@@ -57,7 +62,11 @@ assert_installed() {
         echo 'A program other than the daemon links the network library' >&2
         exit 1
     fi
-    systemd-analyze verify "$unit" "$signer_unit" "$agent_unit"
+    systemd-analyze verify "$unit" "$signer_unit" "$agent_unit" "$report_unit" "$report_timer"
+    confinement "$unit" >observer.settings
+    confinement "$report_unit" | cmp observer.settings -
+    test "$(readlink -f /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer)" = "$report_timer"
+    test "$(stat -c '%U:%G %a %s' /run/brewmdm-report/snapshot.json)" = 'root:brewmdm 640 0'
     test "$(systemctl --root=/ is-enabled brewmdm.service)" = static
     test "$(systemctl --root=/ is-enabled brewmdm-signer.service)" = static
     test "$(systemctl --root=/ is-enabled brewmdm-agent.service)" = static
@@ -244,6 +253,8 @@ test ! -L "$cli"
 test ! -e "$unit"
 test ! -e "$signer_unit"
 test ! -e "$agent_unit"
+test ! -e "$report_unit"
+test ! -L /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer
 test ! -e "$sysusers"
 test ! -e /usr/lib/brewmdm
 test ! -L "$wanted"

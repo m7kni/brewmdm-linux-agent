@@ -32,6 +32,16 @@ struct LinuxEnrolmentTests {
         #expect(try Data(contentsOf: URL(fileURLWithPath: machine.binding)) == record)
     }
 
+    @Test("Only the start that enrols is new, also when an interrupted command left its request")
+    func knowsANewEnrolment() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let server = EnrolmentServer()
+        #expect(try await machine.run(server, request: testRequest).isNew)
+        #expect(try await !machine.run(server, request: nil).isNew)
+        #expect(try await !machine.run(server, request: testRequest).isNew)
+    }
+
     @Test("Each step survives a lost answer, and the completion is repeated unchanged")
     func repeatsLostAnswers() async throws {
         let machine = try Machine()

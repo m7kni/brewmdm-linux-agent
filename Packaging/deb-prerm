@@ -3,5 +3,5 @@ set -eu
 if [ "$1" = remove ]; then
     /usr/lib/brewmdm/brewmdm-refresh-timer disable
     # The device key stays in /var/lib/brewmdm-identity.
-    if [ -d /run/systemd/system ]; then systemctl stop brewmdm-agent.service brewmdm-signer.service; fi
+    if [ -d /run/systemd/system ]; then systemctl stop brewmdm-report.timer brewmdm-report.service brewmdm-agent.service brewmdm-signer.service; fi
 fi

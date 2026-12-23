@@ -1,0 +1,8 @@
+[Unit]
+Description=Report the Homebrew inventory to BrewMDM every hour
+
+[Timer]
+OnCalendar=hourly
+# Each machine keeps its own minute, so that they do not all report together.
+RandomizedDelaySec=1h
+FixedRandomDelay=yes

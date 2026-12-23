@@ -30,6 +30,7 @@ if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     # A signer that cannot become ready says why in the journal, and must not stop the installation.
     systemctl try-restart brewmdm-signer.service || :
+    systemctl start brewmdm-report.timer || :
 fi
 # First installation only, so that an upgrade keeps an administrator's choice.
 if [ "$1" -eq 1 ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi
@@ -38,7 +39,7 @@ if [ "$1" -eq 1 ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi
 if [ "$1" -eq 0 ]; then
     /usr/lib/brewmdm/brewmdm-refresh-timer disable
     # The device key stays in /var/lib/brewmdm-identity.
-    if [ -d /run/systemd/system ]; then systemctl stop brewmdm-agent.service brewmdm-signer.service; fi
+    if [ -d /run/systemd/system ]; then systemctl stop brewmdm-report.timer brewmdm-report.service brewmdm-agent.service brewmdm-signer.service; fi
 fi
 
 %files
@@ -47,6 +48,9 @@ fi
 /usr/lib/systemd/system/brewmdm.service
 /usr/lib/systemd/system/brewmdm-agent.service
 /usr/lib/systemd/system/brewmdm-signer.service
+/usr/lib/systemd/system/brewmdm-report.service
+/usr/lib/systemd/system/brewmdm-report.timer
+/usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer
 /usr/lib/systemd/system/brewmdm-refresh@.service
 /usr/lib/systemd/system/brewmdm-refresh@.timer
 /usr/lib/sysusers.d/brewmdm.conf

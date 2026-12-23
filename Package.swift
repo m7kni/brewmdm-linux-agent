@@ -42,6 +42,7 @@ let package = Package(
                 "BrewMDMLinuxSigner",
                 "CBrewMDMLinuxSystem",
                 .product(name: "BrewMDMDeviceProof", package: "brewmdm-agent-core"),
+                .product(name: "BrewMDMDeviceReporting", package: "brewmdm-agent-core"),
                 .product(name: "BrewMDMEnrollmentCore", package: "brewmdm-agent-core"),
                 .product(name: "BrewMDMProtocol", package: "brewmdm-protocol"),
             ]
@@ -50,6 +51,7 @@ let package = Package(
             name: "BrewMDMLinuxEnrolmentHTTP",
             dependencies: [
                 .product(name: "BrewMDMDeviceProof", package: "brewmdm-agent-core"),
+                .product(name: "BrewMDMDeviceReporting", package: "brewmdm-agent-core"),
                 .product(name: "BrewMDMEnrollmentCore", package: "brewmdm-agent-core"),
                 .product(name: "BrewMDMProtocol", package: "brewmdm-protocol"),
             ]
@@ -90,6 +92,7 @@ let package = Package(
                 "BrewMDMLinuxSigner",
                 "CBrewMDMLinuxSystem",
                 .product(name: "BrewMDMDeviceProof", package: "brewmdm-agent-core"),
+                .product(name: "BrewMDMDeviceReporting", package: "brewmdm-agent-core"),
                 .product(name: "BrewMDMEnrollmentCore", package: "brewmdm-agent-core"),
                 .product(name: "BrewMDMProtocol", package: "brewmdm-protocol"),
                 .product(name: "Crypto", package: "swift-crypto"),

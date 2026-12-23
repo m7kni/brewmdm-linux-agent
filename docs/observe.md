@@ -86,4 +86,5 @@ timeout that stops the child as well as the observer if Homebrew gets stuck.
 
 Stdout is inventory, not a log message. Keep diagnostics on stderr. There is no listener,
 credential, writable state directory or restart loop. The [packaged service](packages.md) runs
-the same observer on request. It does not enrol or report.
+the same observer on request. On an enrolled machine another service runs it for the
+[reports](enrol.md#reports).
