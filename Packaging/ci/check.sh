@@ -8,12 +8,12 @@ source=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 mkdir "$work/input"
 # The native observation gate emits this archive. Send only its release programs
 # to packaging, not the verifier, checkout, private dependencies or credentials.
-for program in brewmdm brewmdm-signer; do
+for program in brewmdm brewmdm-agent brewmdm-signer; do
     tar -xOf "$archive" "$program" > "$work/input/$program"
     test -s "$work/input/$program"
     chmod 0555 "$work/input/$program"
 done
-tar -cf - -C "$work/input" brewmdm brewmdm-signer -C "$source/ci" swift-runtime.sh \
+tar -cf - -C "$work/input" brewmdm brewmdm-agent brewmdm-signer -C "$source/ci" swift-runtime.sh \
     | docker run --rm -i --pull=never --network none --read-only --user 65534:65534 \
         --cap-drop ALL --security-opt no-new-privileges \
         --tmpfs /work:rw,exec,nosuid,nodev,mode=0700,uid=65534,gid=65534 \
@@ -57,8 +57,8 @@ for venue in deb rpm deb-resolute; do
             mkdir -p -- "$BREWMDM_CI_PACKAGE_OUTPUT"
             exec > "$BREWMDM_CI_PACKAGE_OUTPUT/$package"
         fi
-        tar -cf - -C "$work" runtime -C "$work/input" brewmdm brewmdm-signer \
-            -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm-signer.service brewmdm.conf deb-postinst deb-prerm brewmdm.spec \
+        tar -cf - -C "$work" runtime -C "$work/input" brewmdm brewmdm-agent brewmdm-signer \
+            -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm-agent.service brewmdm-signer.service brewmdm.conf brewmdm-tmpfiles.conf deb-postinst deb-prerm brewmdm.spec \
             'brewmdm-refresh@.service' 'brewmdm-refresh@.timer' brewmdm-refresh-cache brewmdm-refresh-timer \
             -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture \
             | docker run --rm -i --pull=never --network none --security-opt no-new-privileges \

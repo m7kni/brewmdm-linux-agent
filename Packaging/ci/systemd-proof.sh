@@ -188,6 +188,7 @@ homebrew_info HOMEBREW_NO_BOOTSNAP=1 >"$work/out"
 grep -q '"name": *"hello"' "$work/out"
 
 bash "$source/signer-proof.sh" "$package"
+bash "$source/enrol-proof.sh"
 
 echo '== Removing the package stops the refresh, even one that runs without being enabled'
 systemctl disable "$refresh.timer"

@@ -1,0 +1,54 @@
+[Unit]
+Description=BrewMDM agent
+# The device identity belongs to a whole machine, never to a container.
+AssertVirtualization=!container
+Wants=network-online.target
+After=network-online.target
+# The signer answers only a process that started after it was ready. When it stops or is replaced,
+# this service and everything in it stops too.
+BindsTo=brewmdm-signer.service
+After=brewmdm-signer.service
+
+[Service]
+Type=oneshot
+User=brewmdm
+Group=brewmdm
+# The signer answers every process in this service, so it runs this one program and no helper. Homebrew
+# runs in other services. Do not add another Exec line.
+ExecStart=/usr/lib/brewmdm/brewmdm-agent
+Environment=LD_LIBRARY_PATH=/usr/lib/brewmdm
+# Opened by the service manager. The daemon's account cannot open it.
+StandardInput=file:/run/brewmdm-enrolment/request.json
+StandardOutput=null
+StandardError=journal
+KillMode=control-group
+# The daemon repeats requests itself, because the server does not repeat a finished enrolment to a new process.
+TimeoutStartSec=25min
+TimeoutStopSec=5s
+UMask=0077
+StateDirectory=brewmdm
+StateDirectoryMode=0700
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+# "yes" keeps the host's control group view, which the check of the signer needs.
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service seccomp

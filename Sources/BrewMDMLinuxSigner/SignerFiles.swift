@@ -17,7 +17,7 @@ package enum SignerFailure: String, Error, Equatable {
     case readiness = "the service manager could not be told that it is ready"
 }
 
-enum SignerFiles {
+package enum SignerFiles {
     /// Reads a small file, such as one in procfs, which reports a size of zero. Nil if it is over `limit`.
     static func read(_ path: String, limit: Int = 1 << 20) -> Data? {
         let descriptor = open(path, O_RDONLY | O_CLOEXEC | O_NONBLOCK)
@@ -26,13 +26,13 @@ enum SignerFiles {
         return read(descriptor, limit: limit)
     }
 
-    static func text(_ path: String) -> String? {
+    package static func text(_ path: String) -> String? {
         // One mount or process name that is not UTF-8 must not hide the rest of the file.
         // swiftlint:disable:next optional_data_string_conversion
         read(path).map { String(decoding: $0, as: UTF8.self) }
     }
 
-    static func read(_ descriptor: Int32, limit: Int) -> Data? {
+    package static func read(_ descriptor: Int32, limit: Int) -> Data? {
         var result = Data()
         var buffer = [UInt8](repeating: 0, count: 4096)
         while true {
@@ -47,7 +47,7 @@ enum SignerFiles {
         }
     }
 
-    static func write(_ bytes: Data, to descriptor: Int32) -> Bool {
+    package static func write(_ bytes: Data, to descriptor: Int32) -> Bool {
         var remaining = [UInt8](bytes)
         while !remaining.isEmpty {
             let count = Glibc.write(descriptor, remaining, remaining.count)

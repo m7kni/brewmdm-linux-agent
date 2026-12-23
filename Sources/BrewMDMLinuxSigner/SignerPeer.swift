@@ -8,14 +8,14 @@ protocol SignerPeerChecking {
 }
 
 /// What the kernel says about the process at the other end of a connection.
-struct SignerPeerFacts: Equatable {
-    var user: uid_t
-    var controlGroup: String
+package struct SignerPeerFacts: Equatable {
+    package var user: uid_t
+    package var controlGroup: String
     var status: String
     var startedAtTick: UInt64
 
     /// Nil when any fact is missing, or when the process ended while its records were read.
-    init?(connection: Int32) {
+    package init?(connection: Int32) {
         var user: UInt32 = 0
         var process: Int32 = 0
         var pidfd: Int32 = -1
@@ -30,7 +30,7 @@ struct SignerPeerFacts: Equatable {
         self.init(user: user, controlGroup: controlGroup, status: status, startedAtTick: started)
     }
 
-    init(user: uid_t, controlGroup: String, status: String, startedAtTick: UInt64) {
+    package init(user: uid_t, controlGroup: String, status: String, startedAtTick: UInt64) {
         self.user = user
         self.controlGroup = controlGroup
         self.status = status

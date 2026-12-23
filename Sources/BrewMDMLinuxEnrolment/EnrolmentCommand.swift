@@ -1,0 +1,172 @@
+#if os(Linux)
+import BrewMDMLinuxSigner
+import Foundation
+import Glibc
+
+/// `brewmdm enrol` and `brewmdm status`. Root runs them, and the service does the work: only the
+/// service may use the device key.
+package struct EnrolmentCommand {
+    package static let usage = """
+        Usage: brewmdm observe
+               brewmdm enrol --server URL [--name NAME] [--token-file FILE]
+               brewmdm status
+
+        """
+    private static let unit = "brewmdm-agent.service"
+    private static let tokenFileLimit = 1024
+
+    /// Something to tell the administrator, with the exit status that goes with it.
+    struct Problem: Error, Equatable {
+        var text: String
+        var status: Int32 = 1
+        static let usage = Problem(text: EnrolmentCommand.usage, status: 2)
+    }
+
+    var settingsDirectory = AgentSettings.directory
+    var requestDirectory = EnrolmentRequest.directory
+    var store = LinuxBindingStore()
+    var tokenInput: Int32 = STDIN_FILENO
+    /// Runs the service manager's tool and returns its exit status and output.
+    var manage: ([String]) -> (status: Int32, output: String) = EnrolmentCommand.systemctl
+
+    package init() {}
+
+    /// Returns the exit status.
+    package func run(_ arguments: [String]) -> Int32 {
+        do {
+            let text: String
+            if arguments == ["status"] {
+                text = try status()
+            } else if arguments.first == "enrol" {
+                text = try enrol(Array(arguments.dropFirst()))
+            } else {
+                throw Problem.usage
+            }
+            FileHandle.standardOutput.write(Data("\(text)\n".utf8))
+            return 0
+        } catch {
+            let problem = error as? Problem ?? Problem(text: "It failed.")
+            FileHandle.standardError.write(Data((problem.text.hasSuffix("\n") ? problem.text : problem.text + "\n").utf8))
+            return problem.status
+        }
+    }
+
+    func status() throws -> String {
+        guard geteuid() == 0 else { throw Problem(text: "Run this command as root.") }
+        guard !store.isEmpty else { throw Problem(text: AgentOutcome.notEnrolled.explanation) }
+        return try startService()
+    }
+
+    func enrol(_ arguments: [String]) throws -> String {
+        var options = [String: String]()
+        var remaining = arguments[...]
+        while let option = remaining.popFirst() {
+            guard ["--server", "--name", "--token-file"].contains(option), options[option] == nil,
+                let value = remaining.popFirst()
+            else { throw Problem.usage }
+            options[option] = value
+        }
+        guard let server = options["--server"] else { throw Problem.usage }
+        guard geteuid() == 0 else { throw Problem(text: "Run this command as root.") }
+        guard store.isEmpty else {
+            throw Problem(text: "This device already has an enrolment. Check it with brewmdm status.")
+        }
+        let settings = AgentSettings(server: server)
+        do { _ = try settings.origin() } catch { throw Problem(text: error.explanation) }
+        guard let name = options["--name"] ?? Self.hostName() else {
+            throw Problem(text: "This machine has no usable host name. Give the device a name with --name.")
+        }
+        let request = EnrolmentRequest(token: try readToken(options["--token-file"]), deviceName: name)
+
+        try write(settings, as: AgentSettings.name, in: settingsDirectory, directoryMode: 0o755, mode: 0o644)
+        // An interruption here would not stop the service. It would only leave the token in its file.
+        for number in [SIGINT, SIGTERM, SIGHUP] { signal(number, SIG_IGN) }
+        defer { clearRequest() }
+        try write(request, as: EnrolmentRequest.name, in: requestDirectory, directoryMode: 0o700, mode: 0o600)
+        return try startService()
+    }
+
+    /// The token is never an argument, because every account can read those.
+    private func readToken(_ path: String?) throws -> String {
+        let descriptor = path.map { open($0, O_RDONLY | O_CLOEXEC) } ?? tokenInput
+        guard descriptor >= 0 else { throw Problem(text: "The token file cannot be read.") }
+        defer { if path != nil { close(descriptor) } }
+        guard isatty(descriptor) == 0 else {
+            throw Problem(text: "Give the enrolment token with --token-file, or on standard input from a file or another command.")
+        }
+        guard let bytes = SignerFiles.read(descriptor, limit: Self.tokenFileLimit),
+            let token = String(bytes: bytes, encoding: .utf8)?.trimmingCharacters(in: .whitespacesAndNewlines),
+            EnrolmentRequest.tokenBytes(token) != nil
+        else { throw Problem(text: "That is not an enrolment token. Copy the whole token from the console.") }
+        return token
+    }
+
+    private func write(
+        _ value: some Encodable, as name: String, in path: String, directoryMode: mode_t, mode: mode_t
+    ) throws {
+        let encoder = JSONEncoder()
+        encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
+        try writeBytes(try encoder.encode(value), as: name, in: path, directoryMode: directoryMode, mode: mode)
+    }
+
+    private func writeBytes(_ bytes: Data, as name: String, in path: String, directoryMode: mode_t, mode: mode_t) throws {
+        let problem = Problem(text: "\(path)/\(name) cannot be written.")
+        if mkdir(path, directoryMode) == 0 {
+            // The mask of root's shell must not decide who can read the settings.
+            guard chmod(path, directoryMode) == 0 else { throw problem }
+        } else {
+            guard errno == EEXIST else { throw problem }
+        }
+        let directory = AgentFiles.openDirectory(path)
+        guard directory >= 0 else { throw problem }
+        defer { close(directory) }
+        guard AgentFiles.publish(bytes, as: name, in: directory, mode: mode, replacing: true) else { throw problem }
+    }
+
+    /// The file stays, empty, because the service opens it at every start.
+    private func clearRequest() {
+        try? writeBytes(Data(), as: EnrolmentRequest.name, in: requestDirectory, directoryMode: 0o700, mode: 0o600)
+    }
+
+    private func startService() throws -> String {
+        // An earlier failure must not be read as the result of this start.
+        _ = manage(["reset-failed", Self.unit])
+        if manage(["start", Self.unit]).status == 0 { return AgentOutcome.enrolled.explanation }
+        let properties = manage(["show", Self.unit, "--property=Result", "--property=ExecMainStatus"])
+            .output.split(separator: "\n")
+        let status = properties.first { $0.hasPrefix("ExecMainStatus=") }.flatMap { Int32($0.dropFirst(15)) }
+        guard properties.contains("Result=exit-code"), let outcome = status.flatMap(AgentOutcome.init(rawValue:)) else {
+            throw Problem(
+                text: "The agent service did not run. See journalctl -u brewmdm-agent.service -u brewmdm-signer.service.")
+        }
+        throw Problem(text: outcome.explanation)
+    }
+
+    private static func hostName() -> String? {
+        var buffer = [CChar](repeating: 0, count: 256)
+        guard gethostname(&buffer, buffer.count - 1) == 0 else { return nil }
+        let name = String(bytes: buffer.prefix { $0 != 0 }.map { UInt8(bitPattern: $0) }, encoding: .utf8)
+        return name?.isEmpty == false ? name : nil
+    }
+
+    private static func systemctl(_ arguments: [String]) -> (status: Int32, output: String) {
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/systemctl")
+        process.arguments = arguments
+        // Without this, systemctl would load the private libraries of this package.
+        process.environment = ["PATH": "/usr/bin:/bin", "LC_ALL": "C.UTF-8"]
+        let output = Pipe()
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = output
+        process.standardError = FileHandle.nullDevice
+        do {
+            try process.run()
+            let bytes = try output.fileHandleForReading.readToEnd() ?? Data()
+            process.waitUntilExit()
+            return (process.terminationStatus, String(bytes: bytes, encoding: .utf8) ?? "")
+        } catch {
+            return (-1, "")
+        }
+    }
+}
+#endif

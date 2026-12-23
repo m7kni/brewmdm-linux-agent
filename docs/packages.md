@@ -17,8 +17,8 @@ The first installation turns that timer on when Homebrew is present; an upgrade 
 administrator set it, and removal turns it off. The cached metadata in `/var/cache/brewmdm` stays
 and can be deleted. Installation creates a dedicated system account but does not enable or start
 the observation service. A resident
-process would have nothing to do: this version has no enrolment, reporting, policy
-execution, or self-update. The service has a start timeout, can read but not write the
+process would have nothing to do: this version has no reporting, policy execution, or self-update.
+The service has a start timeout, can read but not write the
 Homebrew installation, and cannot access the network: it has a private network with loopback
 only, and may open loopback sockets because the Swift runtime needs them to watch the commands it
 runs. It discards inventory rather
@@ -27,8 +27,8 @@ the snapshot. See [observation prerequisites](observe.md) for the Homebrew trust
 
 ## The device key signer
 
-The package installs `brewmdm-signer.service`, but nothing starts it yet, and it cannot become ready
-until the package has a daemon that enrols. When it runs:
+The package installs `brewmdm-signer.service`. It starts with the agent service when you
+[enrol the device](enrol.md). When it runs:
 
 - It runs as root, holds the device's private key and signs for the daemon. It does nothing else: it
   has no capabilities or network access and cannot start another program or call another service.
@@ -49,9 +49,10 @@ A restart does not help when the journal says that the key state is incomplete o
 key could not be stored. The first start may have been interrupted between its two files. On a device
 that has never enrolled, stop the signer, delete the contents of `/var/lib/brewmdm-identity` and start
 it again: it then makes a new key. On an enrolled device that deletes its identity, so first put back
-the original files, with their owner and mode, if you have them.
+the original files, with their owner and mode, if you have them. If you do not,
+[start again](enrol.md#start-again).
 
-On amd64 the gate starts the packaged signer under systemd, with a client in the daemon's place.
+On amd64 the gate starts the packaged signer under systemd, with a client in the daemon's place. It then enrols the packaged agent with a stand-in server.
 
 ## Operate the service
 
@@ -79,4 +80,4 @@ because they can apply to the new installation too.
 
 Before publishing packages, the release pipeline needs versioned, signed artifacts and
 update feeds, Swift runtime redistribution notices, and an explicit distro support policy.
-Enrolment and reporting are separate from that release work.
+Reporting is separate from that release work.

@@ -8,6 +8,7 @@ let package = Package(
     name: "BrewMDMLinuxAgent",
     products: [
         .executable(name: "brewmdm", targets: ["BrewMDMLinuxCLI"]),
+        .executable(name: "brewmdm-agent", targets: ["BrewMDMLinuxDaemonCLI"]),
         .executable(name: "brewmdm-signer", targets: ["BrewMDMLinuxSignerCLI"]),
     ],
     dependencies: [
@@ -33,7 +34,21 @@ let package = Package(
         ),
         .executableTarget(
             name: "BrewMDMLinuxCLI",
-            dependencies: ["BrewMDMLinuxAgent"]
+            dependencies: ["BrewMDMLinuxAgent", "BrewMDMLinuxEnrolment"]
+        ),
+        .target(
+            name: "BrewMDMLinuxEnrolment",
+            dependencies: [
+                "BrewMDMLinuxSigner",
+                "CBrewMDMLinuxSystem",
+                .product(name: "BrewMDMDeviceProof", package: "brewmdm-agent-core"),
+                .product(name: "BrewMDMEnrollmentCore", package: "brewmdm-agent-core"),
+                .product(name: "BrewMDMProtocol", package: "brewmdm-protocol"),
+            ]
+        ),
+        .executableTarget(
+            name: "BrewMDMLinuxDaemonCLI",
+            dependencies: ["BrewMDMLinuxEnrolment"]
         ),
         .target(name: "CBrewMDMLinuxSystem"),
         .target(
@@ -53,6 +68,18 @@ let package = Package(
             dependencies: [
                 "BrewMDMLinuxAgent",
                 .product(name: "BrewMDMProtocol", package: "brewmdm-protocol"),
+            ]
+        ),
+        .testTarget(
+            name: "BrewMDMLinuxEnrolmentTests",
+            dependencies: [
+                "BrewMDMLinuxEnrolment",
+                "BrewMDMLinuxSigner",
+                "CBrewMDMLinuxSystem",
+                .product(name: "BrewMDMDeviceProof", package: "brewmdm-agent-core"),
+                .product(name: "BrewMDMEnrollmentCore", package: "brewmdm-agent-core"),
+                .product(name: "BrewMDMProtocol", package: "brewmdm-protocol"),
+                .product(name: "Crypto", package: "swift-crypto"),
             ]
         ),
         .testTarget(

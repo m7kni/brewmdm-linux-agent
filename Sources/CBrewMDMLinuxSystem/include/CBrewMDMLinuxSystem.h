@@ -41,4 +41,10 @@ int brewmdm_restrict_files(const char *state_directory, const char *runtime_dire
 // `serving` it also refuses new sockets and any message sent to a named address.
 int brewmdm_restrict_calls(int serving);
 
+// 1 when the kernel protected this process from its own account while it started, 0 when it did not.
+// Ask before brewmdm_protect_memory, which hides the answer.
+int brewmdm_started_protected(void);
+// Refuses new programs and access to other processes, on every thread. It still allows connections.
+int brewmdm_refuse_programs(void);
+
 #endif

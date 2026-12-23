@@ -23,14 +23,17 @@ esac
 tree=$work/tree
 install -D -m 0755 "$runtime/brewmdm" "$tree/usr/lib/brewmdm/brewmdm"
 install -m 0755 "$runtime/brewmdm-signer" "$tree/usr/lib/brewmdm/brewmdm-signer"
+# Its own account must not be able to read it. The signer checks this mode.
+install -m 0711 "$runtime/brewmdm-agent" "$tree/usr/lib/brewmdm/brewmdm-agent"
 install -m 0644 "$runtime"/*.so* "$tree/usr/lib/brewmdm/"
 install -D -m 0755 "$source/brewmdm-launcher" "$tree/usr/bin/brewmdm"
 install -D -m 0644 "$source/brewmdm.service" "$tree/usr/lib/systemd/system/brewmdm.service"
-for unit in brewmdm-signer.service 'brewmdm-refresh@.service' 'brewmdm-refresh@.timer'; do
+for unit in brewmdm-agent.service brewmdm-signer.service 'brewmdm-refresh@.service' 'brewmdm-refresh@.timer'; do
     install -m 0644 "$source/$unit" "$tree/usr/lib/systemd/system/$unit"
 done
 install -m 0755 "$source/brewmdm-refresh-cache" "$source/brewmdm-refresh-timer" "$tree/usr/lib/brewmdm/"
 install -D -m 0644 "$source/brewmdm.conf" "$tree/usr/lib/sysusers.d/brewmdm.conf"
+install -D -m 0644 "$source/brewmdm-tmpfiles.conf" "$tree/usr/lib/tmpfiles.d/brewmdm.conf"
 
 case "$format" in
     deb)
@@ -44,8 +47,8 @@ Maintainer: BrewMDM
 Section: admin
 Priority: optional
 Depends: systemd, libc6 (>= 2.35), libgcc-s1, libstdc++6, libatomic1, libcurl4t64, ca-certificates, tzdata
-Description: BrewMDM local Homebrew observer
- Collects a local Homebrew inventory without enrolling or uploading.
+Description: BrewMDM agent
+ Enrols this machine with a BrewMDM server and observes its local Homebrew.
 CONTROL
         install -m 0755 "$source/deb-postinst" "$tree/DEBIAN/postinst"
         install -m 0755 "$source/deb-prerm" "$tree/DEBIAN/prerm"

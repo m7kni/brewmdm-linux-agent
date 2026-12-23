@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Stand in for the daemon in signer-proof.sh, until the agent has a daemon that enrols.
+"""Stand in for the daemon in signer-proof.sh, and ask for more than the daemon does.
 
     signer-client.py sign VECTORS   get the key and a signature for every published purpose
     signer-client.py outlive        get the key, then ask the signer that replaces this one

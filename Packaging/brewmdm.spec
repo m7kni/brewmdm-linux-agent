@@ -6,7 +6,7 @@
 Name: brewmdm
 Version: %{agent_version}
 Release: 1
-Summary: BrewMDM local Homebrew observer
+Summary: BrewMDM agent
 # Private CI packages only; release packaging must review redistribution notices.
 License: LicenseRef-BrewMDM AND Apache-2.0 WITH LLVM-exception
 ExclusiveArch: x86_64 aarch64
@@ -17,7 +17,7 @@ Requires: systemd, glibc >= 2.35, libgcc, libstdc++, libatomic, libcurl.so.4()(6
 Requires(post): systemd
 
 %description
-Collects a local Homebrew inventory without enrolling or uploading.
+Enrols this machine with a BrewMDM server and observes its local Homebrew.
 
 %install
 mkdir -p "%{buildroot}"
@@ -25,6 +25,7 @@ cp -a "%{agent_payload}/." "%{buildroot}/"
 
 %post
 systemd-sysusers brewmdm.conf
+systemd-tmpfiles --create brewmdm.conf
 if [ -d /run/systemd/system ]; then
     systemctl daemon-reload
     # A signer that cannot become ready says why in the journal, and must not stop the installation.
@@ -37,14 +38,16 @@ if [ "$1" -eq 1 ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi
 if [ "$1" -eq 0 ]; then
     /usr/lib/brewmdm/brewmdm-refresh-timer disable
     # The device key stays in /var/lib/brewmdm-identity.
-    if [ -d /run/systemd/system ]; then systemctl stop brewmdm-signer.service; fi
+    if [ -d /run/systemd/system ]; then systemctl stop brewmdm-agent.service brewmdm-signer.service; fi
 fi
 
 %files
 /usr/bin/brewmdm
 /usr/lib/brewmdm
 /usr/lib/systemd/system/brewmdm.service
+/usr/lib/systemd/system/brewmdm-agent.service
 /usr/lib/systemd/system/brewmdm-signer.service
 /usr/lib/systemd/system/brewmdm-refresh@.service
 /usr/lib/systemd/system/brewmdm-refresh@.timer
 /usr/lib/sysusers.d/brewmdm.conf
+/usr/lib/tmpfiles.d/brewmdm.conf

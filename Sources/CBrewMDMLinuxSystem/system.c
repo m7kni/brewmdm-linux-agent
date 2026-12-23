@@ -219,18 +219,28 @@ static int install(struct sock_filter *instructions, size_t count) {
     return syscall(SYS_seccomp, SECCOMP_SET_MODE_FILTER, SECCOMP_FILTER_FLAG_TSYNC, &program) == 0 ? 0 : -1;
 }
 
+#define REFUSE_PROGRAMS                                                              \
+    REFUSE_CALL(execve), REFUSE_CALL(execveat), REFUSE_CALL(ptrace),                 \
+    REFUSE_CALL(process_vm_readv), REFUSE_CALL(process_vm_writev),                   \
+    REFUSE_CALL(pidfd_getfd), REFUSE_CALL(io_uring_setup)
+
+int brewmdm_started_protected(void) {
+    // 1 means that a process of this account could have attached before this line ran.
+    int dumpable = prctl(PR_GET_DUMPABLE, 0, 0, 0, 0);
+    return dumpable == 0 || dumpable == 2 ? 1 : 0;
+}
+
+int brewmdm_refuse_programs(void) {
+    struct sock_filter filter[] = {FILTER_HEAD, REFUSE_PROGRAMS, ALLOW};
+    return install(filter, sizeof(filter) / sizeof(filter[0]));
+}
+
 int brewmdm_restrict_calls(int serving) {
     if (!serving) {
         struct sock_filter filter[] = {
             FILTER_HEAD,
-            REFUSE_CALL(execve),
-            REFUSE_CALL(execveat),
+            REFUSE_PROGRAMS,
             REFUSE_CALL(connect),
-            REFUSE_CALL(ptrace),
-            REFUSE_CALL(process_vm_readv),
-            REFUSE_CALL(process_vm_writev),
-            REFUSE_CALL(pidfd_getfd),
-            REFUSE_CALL(io_uring_setup),
             ALLOW,
         };
         return install(filter, sizeof(filter) / sizeof(filter[0]));

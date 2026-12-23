@@ -2,6 +2,7 @@
 set -eu
 if [ "$1" = configure ]; then
     systemd-sysusers brewmdm.conf
+    systemd-tmpfiles --create brewmdm.conf
     if [ -d /run/systemd/system ]; then
         systemctl daemon-reload
         # A signer that cannot become ready says why in the journal, and must not stop the installation.
