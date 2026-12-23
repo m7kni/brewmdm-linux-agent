@@ -18,11 +18,14 @@ case ${1:-} in
         fi
         ;;
     disable)
+        # An instance can run without being enabled, so stop by pattern, timers first.
+        if booted; then
+            systemctl stop 'brewmdm-refresh@*.timer'
+            systemctl stop 'brewmdm-refresh@*.service'
+        fi
         for link in /etc/systemd/system/timers.target.wants/brewmdm-refresh@*.timer; do
             [ -L "$link" ] || continue
-            name=${link##*/}
-            if booted; then systemctl stop "$name" "${name%.timer}.service"; fi
-            systemctl disable "$name"
+            systemctl disable "${link##*/}"
         done
         ;;
     *) exit 2 ;;

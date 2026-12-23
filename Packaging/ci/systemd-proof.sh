@@ -186,9 +186,13 @@ grep -q 'Permission denied.*bootsnap' "$work/err"
 homebrew_info HOMEBREW_NO_BOOTSNAP=1 >"$work/out"
 grep -q '"name": *"hello"' "$work/out"
 
-echo '== Removing the package stops the refresh'
+echo '== Removing the package stops the refresh, even one that runs without being enabled'
+systemctl disable "$refresh.timer"
+systemctl start "$refresh.timer"
+test "$(systemctl is-active "$refresh.timer")" = active
 apt-get remove -y brewmdm
 test ! -L "/etc/systemd/system/timers.target.wants/$refresh.timer"
 test "$(systemctl is-active "$refresh.timer" || true)" != active
+test "$(systemctl is-active "$refresh.service" || true)" != active
 
 echo "systemd proof passed: $version, $(. /etc/os-release && echo "$PRETTY_NAME"), $(uname -m)"
