@@ -16,6 +16,11 @@ if [ -f /work/cache-required ]; then
                 exit 1
             fi
             test ! -w "$HOMEBREW_CACHE/api"
+            # Homebrew 7's Ruby load cache writes under HOMEBREW_CACHE before any command runs.
+            if [ -z "${HOMEBREW_NO_BOOTSNAP:-}" ]; then
+                echo "Permission denied @ dir_s_mkdir - $HOMEBREW_CACHE/bootsnap" >&2
+                exit 1
+            fi
             case "$*" in
                 'info --json=v2 --installed') cat "$HOMEBREW_CACHE/api/installed.fixture" ;;
                 'outdated --json=v2') cat "$HOMEBREW_CACHE/api/outdated.fixture" ;;
