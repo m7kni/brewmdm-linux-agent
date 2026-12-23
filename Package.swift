@@ -46,9 +46,21 @@ let package = Package(
                 .product(name: "BrewMDMProtocol", package: "brewmdm-protocol"),
             ]
         ),
+        .target(
+            name: "BrewMDMLinuxEnrolmentHTTP",
+            dependencies: [
+                .product(name: "BrewMDMDeviceProof", package: "brewmdm-agent-core"),
+                .product(name: "BrewMDMEnrollmentCore", package: "brewmdm-agent-core"),
+                .product(name: "BrewMDMProtocol", package: "brewmdm-protocol"),
+            ]
+        ),
         .executableTarget(
             name: "BrewMDMLinuxDaemonCLI",
-            dependencies: ["BrewMDMLinuxEnrolment"]
+            dependencies: [
+                "BrewMDMLinuxEnrolment",
+                "BrewMDMLinuxEnrolmentHTTP",
+                .product(name: "BrewMDMEnrollmentCore", package: "brewmdm-agent-core"),
+            ]
         ),
         .target(name: "CBrewMDMLinuxSystem"),
         .target(
@@ -74,6 +86,7 @@ let package = Package(
             name: "BrewMDMLinuxEnrolmentTests",
             dependencies: [
                 "BrewMDMLinuxEnrolment",
+                "BrewMDMLinuxEnrolmentHTTP",
                 "BrewMDMLinuxSigner",
                 "CBrewMDMLinuxSystem",
                 .product(name: "BrewMDMDeviceProof", package: "brewmdm-agent-core"),

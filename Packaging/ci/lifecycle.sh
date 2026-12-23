@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-set -euo pipefail
+set -Eeuo pipefail
+trap 'echo "Package lifecycle failed at line $LINENO" >&2; cat err agent.err >&2 2>/dev/null || true' ERR
 cd /work
 
 format=$1
@@ -46,6 +47,12 @@ assert_installed() {
     cmp brewmdm-agent /usr/lib/brewmdm/brewmdm-agent
     test "$(stat -c '%U:%G %a' /usr/lib/brewmdm/brewmdm-agent)" = 'root:root 711'
     test "$(stat -c '%U:%G %a %s' /run/brewmdm-enrolment/request.json)" = 'root:root 600 0'
+    # Only the daemon talks to a server. Fedora's library makes the loader print a warning in any
+    # program that links the network runtime, and observation must print nothing.
+    if ldd /usr/lib/brewmdm/brewmdm | grep -E 'libFoundationNetworking|libcurl'; then
+        echo 'The command line program links the network library' >&2
+        exit 1
+    fi
     systemd-analyze verify "$unit" "$signer_unit" "$agent_unit"
     test "$(systemctl --root=/ is-enabled brewmdm.service)" = static
     test "$(systemctl --root=/ is-enabled brewmdm-signer.service)" = static

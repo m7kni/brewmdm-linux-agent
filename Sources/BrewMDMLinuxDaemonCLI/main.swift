@@ -1,4 +1,6 @@
+import BrewMDMEnrollmentCore
 import BrewMDMLinuxEnrolment
+import BrewMDMLinuxEnrolmentHTTP
 import Foundation
 
 #if os(Linux)
@@ -7,7 +9,7 @@ do {
 } catch {
     LinuxAgentService.end(error)
 }
-LinuxAgentService.end(await LinuxAgentService.run())
+LinuxAgentService.end(await LinuxAgentService.run { EnrolmentHTTPClient(base: $0.url) })
 #else
 import Darwin
 

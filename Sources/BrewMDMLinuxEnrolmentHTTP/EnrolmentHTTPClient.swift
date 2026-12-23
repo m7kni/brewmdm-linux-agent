@@ -6,7 +6,10 @@ import Foundation
 import FoundationNetworking
 
 /// Sends the enrolment messages to the one server in the settings. It never follows a redirect.
-struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
+///
+/// It has a module of its own so that only the daemon links the network library. The other commands
+/// must not load it: some systems print a warning when they do.
+package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
     private static let claimsPath = "/agent/v1/enrollment/claims"
     private static let challengesPath = "/agent/v1/enrollment/challenges"
     private static let completionPath = "/agent/v1/enrollment/complete"
@@ -16,19 +19,21 @@ struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
     let base: URL
     var patienceSeconds: TimeInterval = 30
 
-    func createClaim(body: Data) async throws -> EnrollmentHTTPResponse {
+    package init(base: URL) { self.base = base }
+
+    package func createClaim(body: Data) async throws -> EnrollmentHTTPResponse {
         try await post(body, to: Self.claimsPath)
     }
 
-    func provePreapproval(body: Data, claimID: String, claimSecret: DeviceClaimSecret) async throws -> EnrollmentHTTPResponse {
+    package func provePreapproval(body: Data, claimID: String, claimSecret: DeviceClaimSecret) async throws -> EnrollmentHTTPResponse {
         try await post(body, to: Self.completionPath, headers: Self.authority(claimID, claimSecret))
     }
 
-    func claimChallenge(body: Data, claimID: String, claimSecret: DeviceClaimSecret) async throws -> EnrollmentHTTPResponse {
+    package func claimChallenge(body: Data, claimID: String, claimSecret: DeviceClaimSecret) async throws -> EnrollmentHTTPResponse {
         try await post(body, to: Self.challengesPath, headers: Self.authority(claimID, claimSecret))
     }
 
-    func completeEnrollment(
+    package func completeEnrollment(
         body: Data, claimID: String, claimSecret: DeviceClaimSecret, idempotencyKey: String
     ) async throws -> EnrollmentHTTPResponse {
         var headers = Self.authority(claimID, claimSecret)

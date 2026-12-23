@@ -1,4 +1,5 @@
 #if os(Linux)
+import BrewMDMEnrollmentCore
 import BrewMDMLinuxSigner
 import CBrewMDMLinuxSystem
 import Foundation
@@ -19,10 +20,10 @@ package enum LinuxAgentService {
         umask(0o077)
     }
 
-    package static func run() async -> AgentOutcome {
+    package static func run(transport: @escaping (EnrollmentOrigin) -> any EnrollmentHTTPTransport) async -> AgentOutcome {
         let enrolment = LinuxEnrolment(
             inputs: AgentInputs(), store: LinuxBindingStore(), key: LinuxSignerClient(),
-            transport: { EnrolmentHTTPClient(base: $0.url) })
+            transport: transport)
         do {
             try await enrolment.run()
             return .enrolled
