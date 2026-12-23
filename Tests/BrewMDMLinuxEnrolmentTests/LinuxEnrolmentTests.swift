@@ -1,9 +1,12 @@
 #if os(Linux)
+import BrewMDMDeviceProof
 @testable import BrewMDMLinuxEnrolment
 @testable import BrewMDMLinuxSigner
+import CBrewMDMLinuxSystem
 import Crypto
 import Foundation
 import Glibc
+import Synchronization
 import Testing
 
 @Suite("Enrolment of a Linux device")
@@ -154,6 +157,54 @@ struct LinuxEnrolmentTests {
         let server = EnrolmentServer()
         #expect(try await machine.start(server, request: testRequest, trustsSigner: false) == .signerUnavailable)
         #expect(await server.requestCount == 0)
+    }
+
+    @Test("The signer is checked before the daemon sends anything")
+    func checksTheSignerFirst() async throws {
+        let path = NSTemporaryDirectory() + "/s-\(getpid())-\(UInt32.random(in: 0...UInt32.max))"
+        let listener = brewmdm_listen(path)
+        try #require(listener >= 0)
+        defer {
+            close(listener)
+            unlink(path)
+        }
+        // A daemon that asked first would wait this long for an answer.
+        let client = LinuxSignerClient(socketPath: path, trusts: { _ in false }, patienceMilliseconds: 100)
+        await #expect(throws: DeviceIdentityError.self) { try await client.publicKeyX963() }
+        let connection = brewmdm_accept(listener)
+        try #require(connection >= 0)
+        defer { close(connection) }
+        var byte: UInt8 = 0
+        #expect(brewmdm_receive(connection, &byte, 1, 100) <= 0)
+    }
+
+    @Test("The signer is checked again before its answer counts")
+    func checksTheSignerAgain() async throws {
+        let signer = try RunningSigner()
+        defer { signer.stop() }
+        let trusted = LinuxSignerClient(socketPath: signer.path, trusts: { _ in true })
+        #expect(try await trusted.publicKeyX963().count == 65)
+
+        let checks = Mutex(0)
+        let changed = LinuxSignerClient(
+            socketPath: signer.path,
+            trusts: { _ in
+                checks.withLock {
+                    $0 += 1
+                    return $0 == 1
+                }
+            })
+        await #expect(throws: DeviceIdentityError.self) { try await changed.publicKeyX963() }
+        #expect(checks.withLock { $0 } == 2)
+    }
+
+    @Test("A stored enrolment cannot be written over")
+    func writesOnce() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        try machine.store.create(Data("first".utf8))
+        #expect(throws: AgentOutcome.enrolmentNotStored) { try machine.store.create(Data("second".utf8)) }
+        #expect(try Data(contentsOf: URL(fileURLWithPath: machine.binding)) == Data("first".utf8))
     }
 
     @Test("The signer is root in the signer's own service")

@@ -61,7 +61,7 @@ fails 'The server refused the token.' enrol 9
 test "$(steps)" = claim
 no_enrolment
 
-echo '== A redirect is not followed, and an answer that is too long is not read'
+echo '== A redirect is not followed, and an answer that is too long is refused'
 : >"$log"
 fails 'The server gave no usable answer.' enrol 2
 test "$(steps | tr ' ' '\n' | sort -u)" = claim
@@ -90,16 +90,51 @@ agent=$(systemctl show "$daemon" -p MainPID --value)
 grep -Eq '^Seccomp:[[:space:]]+2$' "/proc/$agent/status"
 grep -Eq '^NoNewPrivs:[[:space:]]+1$' "/proc/$agent/status"
 before=$(systemctl show "$signer" -p MainPID --value)
+test "$agent" -ne 0
 systemctl kill --signal=KILL "$signer"
+# The server keeps this daemon waiting for 20 seconds, so only the end of the signer can end it here.
+for _ in $(seq 25); do
+    if [[ ! -e /proc/$agent ]]; then break; fi
+    sleep 0.2
+done
+test ! -e "/proc/$agent"
 wait "$waiting" || status=$?
 test "$status" -eq 1
-test ! -e "/proc/$agent"
 for _ in $(seq 50); do
     if [[ $(systemctl show "$signer" -p ActiveState --value) == active ]]; then break; fi
     sleep 0.2
 done
 test "$(systemctl show "$signer" -p MainPID --value)" != "$before"
 no_enrolment
+
+echo '== The daemon protects itself without the help of its unit'
+systemctl stop "$daemon"
+program=/usr/lib/brewmdm/brewmdm-agent
+outside=(env -i LD_LIBRARY_PATH=/usr/lib/brewmdm setpriv --reuid brewmdm --regid brewmdm --clear-groups --no-new-privs)
+# It has settings and no enrolment, so it waits for a request on its standard input, which stays open here.
+mkfifo "$work/request"
+exec 9<>"$work/request"
+"${outside[@]}" "$program" <"$work/request" 2>"$work/err" 9>&- &
+alone=$!
+for _ in $(seq 25); do
+    if [[ $(readlink "/proc/$alone/exe" || true) == "$program" ]] && grep -Eq '^Seccomp:[[:space:]]+2$' "/proc/$alone/status"; then break; fi
+    sleep 0.2
+done
+test "$(readlink "/proc/$alone/exe")" = "$program"
+# No unit gave this process a filter, so the filter is its own.
+grep -Eq '^Seccomp:[[:space:]]+2$' "/proc/$alone/status"
+kill "$alone"
+wait "$alone" || true
+exec 9>&-
+# The kernel does not protect a program that its account can read while it starts.
+install -m 0755 "$program" /usr/local/libexec/brewmdm-readable-agent
+for candidate in "$program:10" /usr/local/libexec/brewmdm-readable-agent:18; do
+    status=0
+    "${outside[@]}" "${candidate%:*}" </dev/null 2>"$work/err" || status=$?
+    cat "$work/err"
+    test "$status" -eq "${candidate#*:}"
+done
+rm /usr/local/libexec/brewmdm-readable-agent
 
 echo '== A package upgrade during an enrolment replaces the signer and the daemon'
 : >"$log"
@@ -166,12 +201,12 @@ test ! -s "$log"
 cp --preserve=all "$work/binding" "$binding"
 test "$(brewmdm status)" = 'This device is enrolled.'
 
-echo '== The daemon does nothing when it starts outside its service'
+echo '== The signer refuses the daemon when it starts outside its service'
 status=0
 LD_LIBRARY_PATH=/usr/lib/brewmdm setpriv --reuid brewmdm --regid brewmdm --clear-groups \
     /usr/lib/brewmdm/brewmdm-agent </dev/null 2>"$work/err" || status=$?
 cat "$work/err"
-test "$status" -ne 0
+test "$status" -eq 15
 
 echo '== The documented reset leaves a device without an enrolment or a key'
 key=$(sha256sum </var/lib/brewmdm-identity/device-key.public.v1)
