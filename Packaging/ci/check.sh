@@ -50,6 +50,7 @@ for venue in deb rpm deb-resolute; do
         case "$venue:$machine" in
             deb:x86_64) package=brewmdm_0.0.2_amd64.deb ;;
             rpm:x86_64) package=brewmdm-0.0.2-1.x86_64.rpm ;;
+            deb:aarch64) package=brewmdm_0.0.2_arm64.deb ;;
         esac
     fi
     (
