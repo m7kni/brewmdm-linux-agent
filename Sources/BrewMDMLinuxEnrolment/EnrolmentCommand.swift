@@ -93,9 +93,15 @@ package struct EnrolmentCommand {
         try write(settings, as: AgentSettings.name, in: settingsDirectory, directoryMode: 0o755, mode: 0o644)
         // An interruption here would not stop the service. It would only leave the token in its file.
         for number in [SIGINT, SIGTERM, SIGHUP] { signal(number, SIG_IGN) }
-        defer { clearRequest() }
-        try write(request, as: EnrolmentRequest.name, in: requestDirectory, directoryMode: 0o700, mode: 0o600)
-        return try startService()
+        let text: String
+        do {
+            defer { clearRequest() }
+            try write(request, as: EnrolmentRequest.name, in: requestDirectory, directoryMode: 0o700, mode: 0o600)
+            text = try startService()
+        }
+        // The first report. If this start fails, the package's timer asks again within two hours.
+        _ = manage(["start", "--no-block", LinuxReport.service])
+        return text
     }
 
     /// Lets one enrolment run on this machine. The kernel frees the lock when the command ends, however it

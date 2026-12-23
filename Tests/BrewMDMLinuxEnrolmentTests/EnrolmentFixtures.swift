@@ -68,21 +68,28 @@ struct Machine {
 
     /// One start of the daemon. It returns the outcome that the process would exit with.
     func start(_ server: EnrolmentServer, request: EnrolmentRequest? = nil, trustsSigner: Bool = true) async throws -> AgentOutcome {
+        do {
+            _ = try await open(server, request: request, trustsSigner: trustsSigner)
+            return .enrolled
+        } catch let outcome as AgentOutcome {
+            return outcome
+        }
+    }
+
+    /// One start of the daemon that must end with an enrolment.
+    func open(
+        _ server: EnrolmentServer, request: EnrolmentRequest? = nil, trustsSigner: Bool = true
+    ) async throws -> DeviceEnrollmentBindingV5 {
         let file = root + "/request"
         try (request.map { try JSONEncoder().encode($0) } ?? Data()).write(to: URL(fileURLWithPath: file))
-        let descriptor = open(file, O_RDONLY)
+        let descriptor = Glibc.open(file, O_RDONLY)
         try #require(descriptor >= 0)
         defer { close(descriptor) }
         let enrolment = LinuxEnrolment(
             inputs: AgentInputs(settingsDirectory: root + "/settings", settingsOwner: geteuid(), request: descriptor),
             store: store, key: LinuxSignerClient(socketPath: signer.path, trusts: { _ in trustsSigner }),
             transport: { _ in server }, unixSeconds: { now }, pause: { _ in })
-        do {
-            try await enrolment.run()
-            return .enrolled
-        } catch {
-            return error
-        }
+        return try await enrolment.run().device
     }
 
     func remove() {

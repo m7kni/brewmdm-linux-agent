@@ -1,9 +1,13 @@
 #if os(Linux)
+import BrewMDMDeviceReporting
 import BrewMDMEnrollmentCore
 import BrewMDMLinuxSigner
 import CBrewMDMLinuxSystem
 import Foundation
 import Glibc
+
+/// What the daemon asks of its HTTP client: the enrolment messages, and those of an enrolled device.
+package typealias AgentHTTPTransport = EnrollmentHTTPTransport & DeviceHTTPTransport
 
 /// The network-facing service. Each start does its work once and ends.
 ///
@@ -20,12 +24,16 @@ package enum LinuxAgentService {
         umask(0o077)
     }
 
-    package static func run(transport: @escaping (EnrollmentOrigin) -> any EnrollmentHTTPTransport) async -> AgentOutcome {
+    package static func run(transport: @escaping (EnrollmentOrigin) -> any AgentHTTPTransport) async -> AgentOutcome {
         let enrolment = LinuxEnrolment(
             inputs: AgentInputs(), store: LinuxBindingStore(), key: LinuxSignerClient(),
-            transport: transport)
+            transport: { transport($0) })
         do {
-            try await enrolment.run()
+            let (device, origin) = try await enrolment.run()
+            // An administrator's command only asks for the enrolment. It must not wait for a report.
+            if ProcessInfo.processInfo.environment["MONITOR_UNIT"] == LinuxReport.service {
+                try await LinuxReport(key: LinuxSignerClient(), transport: transport(origin)).send(for: device)
+            }
             return .enrolled
         } catch {
             return error

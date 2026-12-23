@@ -20,14 +20,14 @@ struct LinuxEnrolment {
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
 
     /// Returns only when this device has a verified enrolment. Every other outcome is thrown.
-    func run() async throws(AgentOutcome) {
+    @discardableResult
+    func run() async throws(AgentOutcome) -> (device: DeviceEnrollmentBindingV5, origin: EnrollmentOrigin) {
         let record = try store.read()
         let settings = try inputs.readSettings()
         if let record {
             // The record alone cannot say which server it should name.
             guard let settings else { throw .unusableSettings }
-            try await verify(record, origin: try settings.origin())
-            return
+            return try await verify(record, origin: try settings.origin())
         }
         guard let settings, let request = try inputs.readRequest() else { throw .notEnrolled }
         let origin = try settings.origin()
@@ -35,14 +35,17 @@ struct LinuxEnrolment {
         try store.create(binding)
         // Report only what a later start will find.
         guard let stored = try store.read() else { throw .enrolmentNotStored }
-        try await verify(stored, origin: origin)
+        return try await verify(stored, origin: origin)
     }
 
-    private func verify(_ record: Data, origin: EnrollmentOrigin) async throws(AgentOutcome) {
+    private func verify(
+        _ record: Data, origin: EnrollmentOrigin
+    ) async throws(AgentOutcome) -> (device: DeviceEnrollmentBindingV5, origin: EnrollmentOrigin) {
         let publicKey = DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(try await publicPoint())
         do {
             let context = try EnrollmentDeclaredCustody.linuxRootSigner.bindingContext(origin: origin)
-            _ = try DeviceEnrollmentBindingProtocolV5.openRecord(record, publicKey: publicKey, context: context)
+            let device = try DeviceEnrollmentBindingProtocolV5.openRecord(record, publicKey: publicKey, context: context)
+            return (device, origin)
         } catch {
             throw .damagedEnrolment
         }

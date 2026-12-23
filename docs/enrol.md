@@ -1,7 +1,7 @@
 # Enrol a Linux machine
 
-Enrolment gives a machine an identity on a BrewMDM server. An enrolled machine does not send its
-inventory yet.
+Enrolment gives a machine an identity on a BrewMDM server. An enrolled machine then
+[reports its Homebrew inventory](#reports).
 
 You need the [native package](packages.md), root on the machine, a server that supports Linux
 enrolment, and an enrolment token from its console.
@@ -21,7 +21,27 @@ sudo brewmdm status
 - Only one enrolment runs at a time. A second command is refused and changes nothing.
 
 `brewmdm status` checks that the stored enrolment belongs to this device's key and to the server in the
-settings. It does not contact the server, so it cannot tell you that the device was retired there.
+settings. It does not contact the server, so it cannot tell you that the device was retired there. If a
+report is being sent, the command waits for it and also tells you if the report failed.
+
+## Reports
+
+A device reports as soon as it is enrolled and then once an hour, at a minute of its own.
+`brewmdm-report.timer` starts the two steps, which run in separate services:
+
+1. `brewmdm-report.service` makes the [observation](observe.md) as the `brewmdm` account. It runs Homebrew
+   and has no network. It leaves the result in `/run/brewmdm-report`, which only root and the `brewmdm`
+   group can read.
+2. `brewmdm-agent.service` checks the observation, proves the device's identity and sends it. It runs no
+   Homebrew.
+
+When the server does not answer, the agent repeats the same observation a few times, waiting longer each
+time. The server stores a repeated observation once. If no attempt succeeds, the next hour's observation
+takes its place, so a machine that was offline catches up with one current report.
+
+To report now, run `sudo systemctl start brewmdm-report.service`. If the console shows no report, look at
+`journalctl -u brewmdm-report.service -u brewmdm-agent.service`. To stop the reports, run
+`sudo systemctl mask --now brewmdm-report.timer`.
 
 ## What it stores
 
@@ -30,6 +50,7 @@ settings. It does not contact the server, so it cannot tell you that the device 
 | `/etc/brewmdm/agent.json` | The server address |
 | `/var/lib/brewmdm` | The signed enrolment, which the `brewmdm` account owns |
 | `/var/lib/brewmdm-identity` | The [device key](packages.md#the-device-key-signer), which only root can read |
+| `/run/brewmdm-report` | The last observation, until the next one or a restart |
 | `/run/brewmdm-enrolment` | The token, which only root can read, until the enrolment ends |
 
 The agent never replaces a stored enrolment. If it is damaged, or belongs to another key or server, the
@@ -47,7 +68,7 @@ to another server, or when an interrupted enrolment used its token. It gives the
 2. On the machine, stop both services and delete the two state directories together:
 
    ```sh
-   sudo systemctl stop brewmdm-agent.service brewmdm-signer.service
+   sudo systemctl stop brewmdm-report.service brewmdm-agent.service brewmdm-signer.service
    sudo rm -r /var/lib/brewmdm /var/lib/brewmdm-identity
    ```
 

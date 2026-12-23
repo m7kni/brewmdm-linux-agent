@@ -1,5 +1,6 @@
 #if os(Linux)
 import BrewMDMDeviceProof
+import BrewMDMDeviceReporting
 import BrewMDMEnrollmentCore
 @testable import BrewMDMLinuxEnrolmentHTTP
 import BrewMDMProtocol
@@ -98,6 +99,32 @@ struct EnrolmentHTTPClientTests {
         let response = try await EnrolmentHTTPClient(base: server.base).createClaim(body: request)
         #expect(response.statusCode == 307)
         #expect(server.requests.count == 1)
+    }
+
+    @Test("An inventory carries its session, and none of the headers that the server refuses")
+    func sendsAnInventory() async throws {
+        let server = try LoopbackServer(answer: answer("503 Service Unavailable", headers: ["Retry-After: 7"]))
+        defer { server.stop() }
+        let bytes = Data(repeating: 9, count: DeviceAuthenticationV2Limits.credentialBytes)
+        let response = try await EnrolmentHTTPClient(base: server.base)
+            .inventory(body: request, credential: DeviceSessionCredential(bytes: bytes))
+        #expect(response == DeviceHTTPResponse(statusCode: 503, retryAfter: "7", body: Data()))
+        let sent = try #require(server.requests.first).lowercased()
+        #expect(sent.hasPrefix("post /agent/v1/inventory/homebrew/snapshots http/1.1\r\n"))
+        let token = DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(bytes).lowercased()
+        #expect(sent.contains("\r\nauthorization: bearer \(token)\r\n"))
+        #expect(sent.contains("\r\ncontent-type: application/json\r\n"))
+        #expect(!sent.contains("idempotency-key") && !sent.contains("content-encoding"))
+    }
+
+    @Test("A report without an answer may be repeated")
+    func namesALostAnswer() async throws {
+        let server = try LoopbackServer(answer: Data())
+        defer { server.stop() }
+        await #expect(throws: AgentHTTPTransportError.transportFailed) {
+            _ = try await EnrolmentHTTPClient(base: server.base).session(body: request, idempotencyKey: "0123456789abcdef")
+        }
+        #expect(server.requests.first?.lowercased().contains("\r\nidempotency-key: 0123456789abcdef\r\n") == true)
     }
 }
 #endif

@@ -8,6 +8,7 @@ if [ "$1" = configure ]; then
         systemctl daemon-reload || true
         # A signer that cannot become ready says why in the journal, and must not stop the installation.
         systemctl try-restart brewmdm-signer.service || true
+        systemctl start brewmdm-report.timer || true
     fi
     # First installation only, so that an upgrade keeps an administrator's choice.
     if [ -z "${2:-}" ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi

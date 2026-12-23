@@ -10,8 +10,8 @@ management server. It provides `brewmdm observe`,
 a headless, read-only CLI and hardened on-demand systemd service that emits a local Homebrew
 formula inventory snapshot as one JSON line. The [Swift package manifest](Package.swift) builds it
 over the locked dependency graph. It can also
-[enrol the machine](docs/enrol.md) with a BrewMDM server. Authenticated reporting and policy enforcement
-are not yet implemented.
+[enrol the machine](docs/enrol.md) with a BrewMDM server and report the snapshot to it. Policy
+enforcement is not yet implemented.
 
 ![brewmdm observe data flow. brewmdm observe is an unprivileged Swift command. It runs fixed, read-only probes against the Linux Homebrew installation, which can use an optional staged API cache for offline metadata. The command uses the shared parser in brewmdm-agent-core and the v1 and v2 snapshot schemas in brewmdm-protocol, and the shared parser uses the same protocol package. It writes the inventory snapshot to standard output as one JSON line.](docs/assets/diagrams/observe-flow.svg)
 
@@ -22,7 +22,7 @@ are not yet implemented.
 | Local Homebrew formula observation | Implemented | `brewmdm observe` (v1 default and `--format=v2`) via fixed read-only probes; see [Observe Homebrew on Linux](docs/observe.md) |
 | Native packages and systemd service | CI-verified (unpublished) | `.deb` and `.rpm` packaging with hardened `brewmdm.service` on amd64 and arm64; see [Native Linux packages](docs/packages.md) |
 | Enrolment | Implemented (unpublished) | `brewmdm enrol` with an enrolment token; see [Enrol a Linux machine](docs/enrol.md) |
-| Authenticated reporting | Planned | Tracked in [#61](https://github.com/m7kni/brewmdm-linux-agent/issues/61) and [control-plane #235](https://github.com/m7kni/brewmdm-control-plane/issues/235) |
+| Authenticated reporting | Implemented (unpublished) | An enrolled machine reports its inventory every hour; see [Reports](docs/enrol.md#reports) |
 | Policy enforcement | Planned | Tracked in [#6](https://github.com/m7kni/brewmdm-linux-agent/issues/6); depends on a proven observation path |
 
 ## Usage
@@ -73,10 +73,8 @@ Native CI proves offline observation on amd64 and arm64 with synthetic Homebrew.
 
 ## What still needs to land
 
-- **Report:** [authenticated reporting](https://github.com/m7kni/brewmdm-linux-agent/issues/61)
-  is separate from packaging and enrolment. An enrolled device does not send its inventory yet. The
-  [Linux programme](https://github.com/m7kni/brewmdm-control-plane/issues/235) starts
-  endpoint proof on one Ubuntu LTS host; it does not establish a distro support matrix.
+- **Endpoint proof:** the [Linux programme](https://github.com/m7kni/brewmdm-control-plane/issues/235) starts
+  it on one Ubuntu LTS host; it does not establish a distro support matrix.
 - **Enforcement:** [policy enforcement](https://github.com/m7kni/brewmdm-linux-agent/issues/6)
   is separate and depends on a proven observation path. Local inventory, native
   packaging, and authenticated reporting do not imply that policy can change a host.

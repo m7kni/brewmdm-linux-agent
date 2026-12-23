@@ -17,6 +17,7 @@ struct EnrolmentCommandTests {
         /// What the service found when it started.
         var seenRequest: Data?
         var calls = [String]()
+        var reportStarts = [[String]]()
         /// Nil when the service manager does not answer.
         var serviceState: String? = "inactive"
         var onStart: () -> Void = {}
@@ -47,6 +48,12 @@ struct EnrolmentCommandTests {
                 if arguments.contains("--property=ActiveState") {
                     guard let state = serviceState else { return (1, "") }
                     return (0, "ActiveState=\(state)\n")
+                }
+                if arguments.contains(LinuxReport.service) {
+                    // The report service starts the daemon, which must not find the token again.
+                    #expect((try? Data(contentsOf: URL(fileURLWithPath: requestFile))) == Data())
+                    reportStarts.append(arguments)
+                    return (1, "")
                 }
                 calls.append(arguments[0])
                 switch arguments[0] {
@@ -84,6 +91,8 @@ struct EnrolmentCommandTests {
         #expect(found == 0)
         #expect(file.st_size == 0)
         #expect(file.st_mode & 0o7777 == 0o600)
+        // An enrolled device reports at once, and the command does not wait for that or fail with it.
+        #expect(host.reportStarts == (status == 0 ? [["start", "--no-block", "brewmdm-report.service"]] : []))
     }
 
     @Test("Each ending of the service has its own explanation")
