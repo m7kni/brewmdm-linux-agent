@@ -77,7 +77,7 @@ final class SignerDaemonCheck: SignerPeerChecking {
 
     func admits(_ connection: Int32) -> Bool {
         if !launchIsSafe() { refusesAll = true }
-        guard !refusesAll, let facts = facts(connection) else { return false }
+        guard !refusesAll, let facts = self.facts(connection) else { return false }
         return rule.admits(facts)
     }
 }

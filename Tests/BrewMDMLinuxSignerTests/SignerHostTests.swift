@@ -184,13 +184,14 @@ struct SignerHostTests {
     }
 
     @Test("The daemon's account is found once and is never root")
-    func readsAccount() throws {
+    func readsAccount() {
         let accounts = "root:x:0:0:root:/root:/bin/sh\nbrewmdm:x:990:989::/nonexistent:/usr/sbin/nologin\n"
-        let account = try #require(SignerHost.account("brewmdm", in: accounts))
-        #expect(account.user == 990 && account.group == 989)
-        #expect(SignerHost.account("root", in: accounts) == nil)
-        #expect(SignerHost.account("brew", in: accounts) == nil)
-        #expect(SignerHost.account("brewmdm", in: accounts + accounts) == nil)
+        let account = SignerHost.account("brewmdm", in: accounts)
+        #expect(account?.user == 990)
+        #expect(account?.group == 989)
+        #expect(SignerHost.account("root", in: accounts)?.user == nil)
+        #expect(SignerHost.account("brew", in: accounts)?.user == nil)
+        #expect(SignerHost.account("brewmdm", in: accounts + accounts)?.user == nil)
     }
 }
 #endif

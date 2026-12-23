@@ -27,7 +27,8 @@ struct SignerServiceTests {
     func signsPublishedPurposes() throws {
         let vectors = try PurposeVectors.load()
         let point = key.publicKey.x963Representation
-        #expect(try exchange(Data([1, 1])) == Data([1, 0]) + point)
+        let publicKeyAnswer = Data([1, 0]) + point
+        #expect(try exchange(Data([1, 1])) == publicKeyAnswer)
         #expect(Set(vectors.valid.map(\.purpose)) == Set(LinuxSignerPurposeV1.allCases.map(\.rawValue)))
         for vector in vectors.valid {
             let bytes = try vector.bytes(for: point)
@@ -126,8 +127,9 @@ private struct PurposeVectors: Decodable {
         func signedBytes() throws -> Data {
             let digits = Array(signedBytesHex)
             return Data(
-                try stride(from: 0, to: digits.count, by: 2).map {
-                    try #require(UInt8(String(digits[$0..<min($0 + 2, digits.count)]), radix: 16))
+                try stride(from: 0, to: digits.count, by: 2).map { start -> UInt8 in
+                    let byte = UInt8(String(digits[start..<min(start + 2, digits.count)]), radix: 16)
+                    return try #require(byte)
                 })
         }
 

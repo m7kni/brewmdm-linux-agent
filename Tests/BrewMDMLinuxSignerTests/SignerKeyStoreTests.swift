@@ -19,7 +19,8 @@ struct SignerKeyStoreTests {
         #expect(try fixture.names() == [SignerKeyStore.keyName, SignerKeyStore.markerName].sorted())
         for name in try fixture.names() {
             var status = stat()
-            #expect(lstat(fixture.path(name), &status) == 0)
+            let result = lstat(fixture.path(name), &status)
+            #expect(result == 0)
             #expect(status.st_mode & 0o7777 == 0o600)
         }
     }

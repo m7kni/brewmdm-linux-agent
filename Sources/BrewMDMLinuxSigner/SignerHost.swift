@@ -75,7 +75,7 @@ enum SignerHost {
         else { return false }
         var parent = program
         repeat {
-            parent = (parent as NSString).deletingLastPathComponent
+            parent = NSString(string: parent).deletingLastPathComponent
             var status = stat()
             guard lstat(parent, &status) == 0, status.st_mode & mode_t(S_IFMT) == mode_t(S_IFDIR),
                 status.st_uid == 0 || status.st_uid == owner, status.st_mode & 0o022 == 0
