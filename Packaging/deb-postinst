@@ -4,7 +4,8 @@ if [ "$1" = configure ]; then
     systemd-sysusers brewmdm.conf
     systemd-tmpfiles --create brewmdm.conf
     if [ -d /run/systemd/system ]; then
-        systemctl daemon-reload
+        # A failure here must not leave the package half configured.
+        systemctl daemon-reload || true
         # A signer that cannot become ready says why in the journal, and must not stop the installation.
         systemctl try-restart brewmdm-signer.service || true
     fi
