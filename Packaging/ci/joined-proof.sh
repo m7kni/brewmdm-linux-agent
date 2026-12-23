@@ -1,0 +1,160 @@
+#!/usr/bin/env bash
+# Enrol the packaged agent under a real systemd with a real control plane, and read what its console shows.
+# Called by systemd-proof.sh after enrol-proof.sh, with the package installed and the device not enrolled.
+# It needs Docker with Compose, the Homebrew that systemd-proof.sh installed, and the network.
+# BREWMDM_PROOF_SERVER_IMAGE names another control plane than the one that joined/compose.yaml pins.
+set -Eeuo pipefail
+if [[ ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted || $(id -u) != 0 ]]; then
+    echo 'joined-proof.sh changes the whole machine: run it only as root on a disposable GitHub-hosted runner' >&2
+    exit 2
+fi
+signer=brewmdm-signer.service
+daemon=brewmdm-agent.service
+observation=/run/brewmdm-report/snapshot.json
+# With its own settings only: the runner's XDG_CONFIG_HOME names a directory that this account cannot write.
+brew() {
+    sudo -u linuxbrew env -i HOME=/home/linuxbrew PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 \
+        HOMEBREW_NO_AUTO_UPDATE=1 HOMEBREW_NO_AUTOREMOVE=1 /home/linuxbrew/.linuxbrew/bin/brew "$@"
+}
+invocation() { systemctl show "$daemon" -p InvocationID --value; }
+# Waits for the run of the daemon that follows a report, and checks how it ended.
+sent() {
+    local before=$1 status=$2 state
+    for _ in $(seq 1200); do
+        state=$(systemctl show "$daemon" -p ActiveState --value)
+        if [[ $(invocation) != "$before" && ($state == inactive || $state == failed) ]]; then break; fi
+        # A report that failed starts no daemon.
+        if [[ $(systemctl show brewmdm-report.service -p Result --value) != success ]]; then return 1; fi
+        sleep 0.5
+    done
+    same "$(systemctl show "$daemon" -p ExecMainStatus --value)" "$status"
+}
+# What the console must show: the only device, with the packages in $1 and these observations, the newest first.
+shows() {
+    local packages=$1 newest=$2
+    shift
+    console devices >"$work/shown"
+    [[ -n ${device:-} ]] || device=$(sed -n 's/^id: //p' "$work/shown")
+    # shellcheck source=/dev/null
+    cat >"$work/expected" <<EOF
+devices: 1
+id: $device
+name: Build host
+platform: linux
+packages: $packages
+observed: $newest
+observations: $*
+page packages: $(sed -E 's#[^ ]+#homebrew/core/&#g' <<<"$packages")
+page observed: $newest
+page Platform: Linux
+page Homebrew prefix: /home/linuxbrew/.linuxbrew
+page Distribution: $(. /etc/os-release && echo "$ID")
+page Distribution version: $(. /etc/os-release && echo "$VERSION_ID")
+page Kernel: $(uname -r)
+page Architecture: $(uname -m | sed s/aarch64/arm64/)
+page Serial number: Not applicable
+page Apple security posture: Not applicable
+EOF
+    cat "$work/shown"
+    diff "$work/expected" "$work/shown" >&2 || failures=$((failures + 1))
+}
+collected() { python3 -c 'import json, sys; print(json.load(open(sys.argv[1]))["collectedAt"])' "$observation"; }
+
+# A failed comparison shows what it found, and the script goes on, so that one run shows every difference.
+# The end of the script fails if there was one.
+failures=0
+same() {
+    [[ $1 == "$2" ]] || {
+        failures=$((failures + 1))
+        printf 'line %s\n  expected: %s\n  found:    %s\n' "${BASH_LINENO[0]}" "$2" "$1" >&2
+    }
+}
+
+here=$(cd -- "$(dirname -- "$0")" && pwd -P)
+# Homebrew runs as another account, which must be able to read the current directory.
+cd /
+work=$(mktemp -d)
+host=mdm.example.test
+export BREWMDM_PROOF_WORK=$work COMPOSE_PROGRESS=quiet
+control() { docker compose --env-file "$work/compose.env" -f "$here/joined/compose.yaml" "$@"; }
+trap 'if ((BASH_SUBSHELL == 0)); then
+    echo "joined proof failed at line $LINENO" >&2
+    journalctl -u brewmdm-signer.service -u brewmdm-agent.service -u brewmdm-report.service -n 60 --no-pager >&2
+    control logs --no-color --tail 40 control-plane provider >&2
+fi' ERR
+console() { control exec -T browser python3 -I /proof/console.py "$@"; }
+secret() { openssl rand 32 | basenc --base64url | tr -d '=\n'; }
+
+echo '== A control plane with its database, an identity provider and HTTPS'
+openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=$host" -addext "subjectAltName=DNS:$host,DNS:id.example.test" \
+    -keyout "$work/key.pem" -out "$work/certificate.pem" 2>/dev/null
+openssl genrsa -out "$work/provider.pem" 2048 2>/dev/null
+echo "DATABASE_PASSWORD=$(openssl rand -hex 24)" >"$work/compose.env"
+for key in POLICY_WRAPPING_KEY DEK_WRAPPING_KEY SBOM_ATTESTATION_WRAPPING_KEY MAIL_QUOTA_KEY \
+    PREAUTHORIZED_ENROLLMENT_LOOKUP_KEY OIDC_CLIENT_SECRET_MATERIAL OIDC_ATTEMPT_KEY; do
+    echo "BREWMDM_$key=$(secret)"
+done >"$work/server.env"
+# The containers run as other accounts, and everything in here is thrown away with the machine.
+chmod 0755 "$work"
+chmod 0644 "$work"/*
+install -m 0644 "$work/certificate.pem" /usr/local/share/ca-certificates/brewmdm-joined-proof.crt
+update-ca-certificates >/dev/null
+grep -Fq " $host" /etc/hosts || echo "127.0.0.1 $host" >>/etc/hosts
+control up --detach --quiet-pull
+for _ in $(seq 300); do
+    if curl -fs -o /dev/null "https://$host/readyz"; then break; fi
+    sleep 1
+done
+curl -fsS "https://$host/readyz"
+echo
+
+echo '== The console has no device before the enrolment'
+same "$(console devices)" 'devices: 0'
+# From here only this script asks for a report.
+systemctl stop brewmdm-report.timer
+brew install hello tree
+brew list --formula --full-name
+
+echo '== A token from the console enrols the packaged agent'
+token=$(console token)
+printf %s "$token" | brewmdm enrol --server "https://$host" --name 'Build host' >"$work/out"
+same "$(cat "$work/out")" 'This device is enrolled.'
+before=$(invocation)
+
+echo '== The console shows the first report'
+sent "$before" 0
+first=$(collected)
+shows 'hello tree' "$first"
+# The console names the prefix that a Linux device always has. This is the one that the server stored.
+same "$(control exec -T postgres psql -U brewmdm_migration -d brewmdm -Atc \
+    'SELECT platform, homebrew_prefix FROM managed_endpoints')" 'linux|/home/linuxbrew/.linuxbrew'
+
+echo '== Offline, a report fails and the device stays enrolled'
+control stop proxy
+brew uninstall hello
+before=$(invocation)
+systemctl start brewmdm-report.service
+sent "$before" 20
+same "$(brewmdm status | head -n 1)" 'This device is enrolled.'
+lost=$(collected)
+
+echo '== Online again, the same device reports the change once'
+control start proxy
+systemctl restart "$signer"
+before=$(invocation)
+systemctl start brewmdm-report.service
+sent "$before" 0
+second=$(collected)
+[[ $second != "$first" && $second != "$lost" ]]
+shows tree "$second" "$first"
+
+control down --volumes
+systemctl stop "$daemon" "$signer"
+rm -r /var/lib/brewmdm /var/lib/brewmdm-identity
+rm -r "$work" /usr/local/share/ca-certificates/brewmdm-joined-proof.crt
+update-ca-certificates >/dev/null
+if ((failures > 0)); then
+    echo "joined proof failed: $failures differences, shown above" >&2
+    exit 1
+fi
+echo "joined proof passed: $(uname -m)"
