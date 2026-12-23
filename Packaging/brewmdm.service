@@ -9,7 +9,8 @@ ExecStart=/usr/bin/brewmdm observe
 # Inventory belongs on the CLI's stdout, not in the system journal.
 StandardOutput=null
 StandardError=journal
-TimeoutStartSec=30s
+# Several uncached Homebrew runs, one after another.
+TimeoutStartSec=2min
 TimeoutStopSec=5s
 NoNewPrivileges=yes
 CapabilityBoundingSet=
@@ -22,5 +23,7 @@ ProtectSystem=strict
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes
-RestrictAddressFamilies=AF_UNIX
+# Swift's Foundation watches child processes through a loopback socket pair and hangs without
+# AF_INET. PrivateNetwork leaves this unit a loopback interface and nothing else.
+RestrictAddressFamilies=AF_UNIX AF_INET
 RestrictSUIDSGID=yes

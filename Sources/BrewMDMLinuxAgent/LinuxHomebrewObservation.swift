@@ -229,6 +229,8 @@ public enum LinuxHomebrewObservation {
             "HOMEBREW_NO_ANALYTICS": "1",
             "HOMEBREW_NO_ASK": "1",
             "HOMEBREW_NO_AUTO_UPDATE": "1",
+            // Homebrew's Ruby load cache writes under its cache directory, which the observer cannot.
+            "HOMEBREW_NO_BOOTSNAP": "1",
         ]
         let cache = "/var/cache/brewmdm/homebrew"
         var isDirectory: ObjCBool = false
