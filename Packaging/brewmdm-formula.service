@@ -13,7 +13,7 @@ Group=brewmdm-formula
 ExecStart=/usr/bin/brewmdm formula-service
 StandardInput=null
 StandardOutput=null
-StandardError=null
+StandardError=journal
 KillMode=control-group
 TimeoutStartSec=15s
 TimeoutStopSec=5s
@@ -29,7 +29,7 @@ ProtectSystem=strict
 ProtectHome=tmpfs
 BindPaths=/home/linuxbrew/.linuxbrew
 # GNU tar needs openat2 for nested paths on some distributions. RestrictSUIDSGID blocks it.
-BindReadOnlyPaths=/usr/bin/bsdtar:/usr/bin/tar
+BindReadOnlyPaths=/usr/lib/brewmdm/brewmdm-tar:/usr/bin/tar
 StateDirectory=brewmdm-formula
 StateDirectoryMode=0700
 CacheDirectory=brewmdm-formula

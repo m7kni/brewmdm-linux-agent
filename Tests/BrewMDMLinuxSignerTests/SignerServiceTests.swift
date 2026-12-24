@@ -23,6 +23,12 @@ private struct Peers: SignerPeerChecking {
 struct SignerServiceTests {
     private let key = P256.Signing.PrivateKey()
 
+    @Test("A broken listener ends the signer instead of spinning")
+    func brokenListener() {
+        let signer = SignerService(key: key, peers: Peers([]))
+        #expect(throws: SignerFailure.self) { try signer.serveNext(on: -1) }
+    }
+
     @Test("It returns the public key and signs every published purpose")
     func signsPublishedPurposes() throws {
         let vectors = try PurposeVectors.load()
@@ -105,7 +111,7 @@ struct SignerServiceTests {
             try #require(sent == 0)
         }
 
-        SignerService(key: key, peers: Peers(admitted), patienceMilliseconds: 50).serveNext(on: listener)
+        try SignerService(key: key, peers: Peers(admitted), patienceMilliseconds: 50).serveNext(on: listener)
 
         var buffer = [UInt8](repeating: 0, count: 256)
         let count = brewmdm_receive(client, &buffer, buffer.count, 1000)

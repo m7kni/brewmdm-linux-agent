@@ -25,14 +25,18 @@ struct FormulaRuntime {
     let binding: Data
     let bootstrap: Data
 
+    static func supports(_ device: DeviceEnrollmentBindingV5, archiveProblem: String?) -> Bool {
+        archiveProblem == nil && device.platform == "linux" && device.deviceIdentityCustody == "root-key-file-root-signer/v1"
+            && device.homebrewPrefix == "/home/linuxbrew/.linuxbrew"
+    }
+
     init(report: LinuxReport, device: DeviceEnrollmentBindingV5) throws {
         let archiveProblem = FormulaArchive.problem()
         if let problem = archiveProblem {
             FileHandle.standardError.write(Data((problem + "\n").utf8))
         }
         guard Self.released else { throw Unreleased() }
-        guard archiveProblem == nil, device.platform == "linux", device.deviceIdentityCustody == "root-key-file-root-signer/v1",
-            device.homebrewPrefix == "/home/linuxbrew/.linuxbrew", let transport = report.transport as? any FormulaTransport,
+        guard Self.supports(device, archiveProblem: archiveProblem), let transport = report.transport as? any FormulaTransport,
             let binding = try report.state.read()
         else { throw FormulaJob.Refusal.unavailable }
         bootstrap = try PreviewFiles.bootstrap(in: report.settings)

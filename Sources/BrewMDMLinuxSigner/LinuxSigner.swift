@@ -39,7 +39,7 @@ package enum LinuxSigner {
 
         let rule = SignerPeerRule(user: daemon.user, service: daemonService, readyAtTick: readyAtTick)
         let service = SignerService(key: key, peers: SignerDaemonCheck(rule: rule, launchIsSafe: launchIsSafe))
-        while true { service.serveNext(on: listener) }
+        while true { try service.serveNext(on: listener) }
     }
 
     private static func launchIsSafe() -> Bool {

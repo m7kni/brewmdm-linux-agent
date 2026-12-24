@@ -6,7 +6,8 @@ booted() { [ -d /run/systemd/system ]; }
 
 case ${1:-} in
     enable)
-        owner=$(stat -c %U "$prefix" 2>/dev/null || true)
+        [ -e "$prefix" ] || exit 0
+        owner=$(stat -c %U "$prefix")
         case $owner in
             '' | root | UNKNOWN) exit 0 ;;
         esac

@@ -57,9 +57,12 @@ struct SignerService {
     }
 
     /// Serves one connection. A peer that is not admitted gets no answer at all, not even the public key.
-    func serveNext(on listener: Int32) {
+    func serveNext(on listener: Int32) throws {
         let connection = brewmdm_accept(listener)
-        guard connection >= 0 else { return }
+        guard connection >= 0 else {
+            if errno == EINTR || errno == ECONNABORTED { return }
+            throw SignerFailure.accept
+        }
         defer { close(connection) }
         guard peers.admits(connection) else { return }
         var buffer = [UInt8](repeating: 0, count: SignerMessage.maximumBytes)

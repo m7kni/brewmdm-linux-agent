@@ -5,10 +5,10 @@ if [ "$1" = configure ]; then
     systemd-tmpfiles --create brewmdm.conf
     if [ -d /run/systemd/system ]; then
         # A failure here must not leave the package half configured.
-        systemctl daemon-reload || true
+        systemctl daemon-reload || echo 'brewmdm: systemctl daemon-reload failed. Check the journal and retry this command.' >&2
         # A signer that cannot become ready says why in the journal, and must not stop the installation.
-        systemctl try-restart brewmdm-signer.service || true
-        systemctl start brewmdm-report.timer || true
+        systemctl try-restart brewmdm-signer.service || echo 'brewmdm: systemctl try-restart brewmdm-signer.service failed. Check the journal and retry this command.' >&2
+        systemctl start brewmdm-report.timer || echo 'brewmdm: systemctl start brewmdm-report.timer failed. Check the journal and retry this command.' >&2
     fi
     # First installation only, so that an upgrade keeps an administrator's choice.
     if [ -z "${2:-}" ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi

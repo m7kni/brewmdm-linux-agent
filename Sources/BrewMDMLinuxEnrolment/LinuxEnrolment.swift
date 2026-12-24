@@ -21,7 +21,7 @@ struct LinuxEnrolment {
 
     let inputs: AgentInputs
     let store: LinuxBindingStore
-    let key: any DeviceIdentitySigningKey
+    let key: LinuxSignerClient
     let transport: (EnrollmentOrigin) -> any EnrollmentHTTPTransport
     var unixSeconds: @Sendable () -> UInt64 = { UInt64(max(0, Date().timeIntervalSince1970)) }
     var pause: @Sendable (Duration) async throws -> Void = { try await Task.sleep(for: $0) }
@@ -77,6 +77,7 @@ struct LinuxEnrolment {
             try await repeating(Self.completionWaits) { try await pending.provePreapproval() }
             result = try await repeating(Self.completionWaits) { try await pending.complete() }
         } catch {
+            if await key.unavailable { throw .signerUnavailable }
             throw Self.outcome(of: error)
         }
         guard let binding = result.localBinding,

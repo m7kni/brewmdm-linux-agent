@@ -9,6 +9,7 @@ do {
 } catch {
     let reason = (error as? SignerFailure)?.rawValue ?? "it failed"
     FileHandle.standardError.write(Data("The signer is not ready: \(reason).\n".utf8))
+    if (error as? SignerFailure) == .accept { exit(EX_TEMPFAIL) }
     // The unit does not restart after this status, because only an administrator can correct the cause.
     exit(EX_CONFIG)
 }

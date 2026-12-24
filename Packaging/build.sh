@@ -34,6 +34,7 @@ install -m 0755 "$runtime/brewmdm-signer" "$tree/usr/lib/brewmdm/brewmdm-signer"
 # daemon stays in systemd's SELinux domain and cannot connect to its server.
 install -D -m 0711 "$runtime/brewmdm-agent" "$tree/usr/libexec/brewmdm-agent"
 install -m 0644 "$runtime"/*.so* "$tree/usr/lib/brewmdm/"
+install -m 0755 "$source/brewmdm-tar" "$tree/usr/lib/brewmdm/"
 commit=$(<"$runtime/source-commit")
 if [[ ! $commit =~ ^[0-9a-f]{40}$ ]]; then
     echo 'Expected the source commit of the packaged executables.' >&2

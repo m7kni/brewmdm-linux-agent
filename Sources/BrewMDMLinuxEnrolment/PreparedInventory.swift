@@ -35,6 +35,8 @@ struct PreparedInventory: DeviceHTTPTransport {
     private let bytes: Data
     private let transport: any DeviceHTTPTransport
 
+    struct ConflictingObservation: Error {}
+
     static func read(for key: Key, in folder: Int32, owner: uid_t, transport: any DeviceHTTPTransport) throws -> Self? {
         let marker = try AgentFiles.read(attempt, in: folder, owner: owner, forbidden: 0o7177, limit: 4096)
         let previous = try marker.map { try JSONDecoder().decode(Key.self, from: $0) }
@@ -46,7 +48,7 @@ struct PreparedInventory: DeviceHTTPTransport {
             let snapshot = try? HomebrewInventoryConformance.decodeSnapshotV2(from: saved.body),
             snapshot.collectedAt == key.collectedAt, try encode(snapshot) == saved.body
         else {
-            guard previous?.collectedAt != key.collectedAt else { throw AgentFiles.Unusable() }
+            guard previous?.collectedAt != key.collectedAt else { throw ConflictingObservation() }
             return nil
         }
         if previous != key { try mark(key, in: folder) }

@@ -39,7 +39,7 @@ struct LinuxPolicyStoreTests {
 
         func offer(
             _ operation: HomebrewPolicyOperationV1 = .install, kind: HomebrewPackageKindV1 = .formula,
-            id: String = UUID().uuidString.lowercased(), formulaReader: Bool = false
+            id: String = UUID().uuidString.lowercased(), formulaReader: Bool = false, lease: UInt64 = 1
         ) throws -> OperationOfferV1 {
             var store = try open()
             store.formulaReader = formulaReader
@@ -49,7 +49,7 @@ struct LinuxPolicyStoreTests {
                     operationId: id, deliveryAttemptId: UUID().uuidString.lowercased(), requestDigest: identity.authenticatedEnvelopeDigest,
                     targetBinding: store.binding, operation: operation,
                     target: HomebrewPackageReferenceV1(kind: kind, identity: kind == .formula ? "homebrew/core/tree" : "homebrew/cask/app"),
-                    policyIdentity: identity, offeredAt: now, leaseExpiresAt: now + 1))
+                    policyIdentity: identity, offeredAt: now, leaseExpiresAt: now + lease))
         }
     }
 
@@ -59,7 +59,7 @@ struct LinuxPolicyStoreTests {
         defer { machine.remove() }
         let device = try await machine.open(EnrolmentServer(), request: testRequest)
         let authority = PreviewAuthority(device: device)
-        let store = try Host(machine, authority).accept(authority.policy())
+        var store = try Host(machine, authority).accept(authority.policy())
 
         // Model a duplicate held until exec without inheriting other tests' descriptors.
         let directory = try machine.store.openDirectory()
@@ -70,14 +70,17 @@ struct LinuxPolicyStoreTests {
         let duplicate = dup(directory)
         close(directory)
         try #require(duplicate >= 0)
-        let released = DispatchSemaphore(value: 0)
-        Thread.detachNewThread {
-            usleep(20_000)
-            close(duplicate)
-            released.signal()
+        // Release only after a real failed flock, without racing a second thread against the deadline.
+        var released = false
+        defer { if !released { close(duplicate) } }
+        store.waitForWriter = {
+            if !released {
+                released = true
+                #expect(close(duplicate) == 0)
+            }
         }
         #expect(try store.recover() != nil)
-        released.wait()
+        #expect(released)
     }
 
     @Test("The signed floor survives restart and rejects a replay, conflicting revision, downgrade or replacement root")
@@ -147,7 +150,6 @@ struct LinuxPolicyStoreTests {
         let second = try host.offer(.upgrade)
         let cask = try host.offer(.uninstall, kind: .cask)
         #expect(throws: Refusal.conflict) { try store.record(cask, phase: .received, at: now) }
-        #expect(throws: Refusal.conflict) { try store.record(first, phase: .received, at: first.leaseExpiresAt) }
         let lock = try machine.store.openDirectory()
         defer { close(lock) }
         try #require(flock(lock, LOCK_EX | LOCK_NB) == 0)
@@ -157,6 +159,8 @@ struct LinuxPolicyStoreTests {
         #expect(throws: Refusal.busy) { try host.open().record(second, phase: .received, at: now) }
         #expect(throws: Refusal.invalidTransition) { try store.record(first, phase: proof.start, at: now) }
         try store.record(first, phase: proof.preflight, at: now)
+        let expired = try OperationProof(first, acknowledgedAt: first.leaseExpiresAt)
+        #expect(throws: Refusal.conflict) { try store.record(first, phase: expired.ack, at: first.leaseExpiresAt) }
         try store.record(first, phase: proof.ack, at: now)
         authority.revision += 1
         try host.accept(authority.policy())

@@ -1,0 +1,4 @@
+#!/bin/sh
+# Homebrew selects en_US.UTF-8 for extraction. Minimal hosts may only have C.UTF-8.
+export LC_ALL=C.UTF-8
+exec /usr/bin/bsdtar "$@"

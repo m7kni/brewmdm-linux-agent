@@ -30,10 +30,16 @@ restore clock synchronisation. If the server consumed the token, use a fresh one
 
 `brewmdm status` checks that the stored enrolment belongs to this device's key and to the server in the
 settings, and that the [key files](packages.md#the-device-key-signer) are in place with the right owner,
-mode and size. It also checks the local machine fingerprint and asks systemd about
-scheduled reporting and failed units. It does not open the private key or contact the
-server. Only the signer can check the key contents. For a warning, an old inventory or
-a device that looks offline, see [Check a Linux device](support.md).
+mode and size. It starts no service and never reads the private key. A successful check means the local
+enrolment is intact. Only the signer can check the private key's contents. Check the console to see
+whether the device is still active.
+
+The command checks the local machine fingerprint and the report timer. It also shows a known agent
+failure or a failed observation that prevented the agent from running. For recovery steps, see
+[Check a Linux device](support.md).
+A report failure leaves the local enrolment in place. If enrolment succeeded but the first report
+could not be queued, check `systemctl status brewmdm-report.timer` and request a report below.
+Keep the existing enrolment.
 
 ## Reports
 
@@ -71,6 +77,20 @@ These observations do not decide compliance.
 To report now, run `sudo systemctl start brewmdm-report.service`. If the console shows no report, look at
 `journalctl -u brewmdm-report.service -u brewmdm-agent.service`. To stop the reports, run
 `sudo systemctl mask --now brewmdm-report.timer`.
+
+For a failed run, check `systemctl show brewmdm-agent.service -p ExecMainStatus` and the journal.
+The agent uses these exit codes for reports.
+
+| Code | What to check |
+| --- | --- |
+| 20 | Delivery is uncertain. Check the network, server and next report in the console. |
+| 21 | The server did not confirm a request. Check server health, clock synchronisation and device status before changing the enrolment. |
+| 22 | Collect a new Homebrew observation. Check the report service's journal for errors. |
+| 23 | Check free space, permissions and competing writers in `/var/lib/brewmdm-report`. Leave the files in place. |
+| 24 | The server accepted inventory. Check the kernel and architecture on the device for missing device facts. |
+| 25 | The server accepted inventory. Check whether device facts arrive with the next report. |
+| 26 | Check for a changed machine ID or network hardware. Enrol a copy separately and leave the original device active. |
+| 27 | Free space or inodes under `/var/lib/brewmdm-report` and request a fresh report. |
 
 ## Report formula availability
 

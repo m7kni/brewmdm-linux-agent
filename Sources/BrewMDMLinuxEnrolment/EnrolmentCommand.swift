@@ -108,18 +108,24 @@ package struct EnrolmentCommand {
         var lines = [Self.enrolledStatus]
         if !store.hasMarker { lines.append(LinuxBindingStore.legacyWarning) }
         for unit in ["brewmdm-report.timer", LinuxReport.service, "brewmdm-signer.service", Self.unit] {
-            if let warning = reportingWarning(unit) { lines.append(warning) }
+            if let warning = reportingWarning(unit, agentState: state) { lines.append(warning) }
         }
         return lines.joined(separator: "\n")
     }
 
     /// A successful oneshot is normally inactive. Only the timer must stay active.
-    private func reportingWarning(_ unit: String) -> String? {
-        let answer = manage(["show", unit, "--property=LoadState,ActiveState,Result,ExecMainStatus,ConditionResult,ConditionTimestampMonotonic"])
+    private func reportingWarning(_ unit: String, agentState: String?) -> String? {
+        let answer = manage(["show", unit, "--property=LoadState,ActiveState,ConditionResult,ConditionTimestampMonotonic"])
         guard answer.status == 0 else { return "Could not check \(unit). Check systemctl status \(unit)." }
         let fields = answer.output.split(separator: "\n")
         if fields.contains("LoadState=masked") { return "\(unit) is masked. Check with your administrator before unmasking it." }
         if fields.contains("LoadState=not-found") { return "\(unit) is missing. Check the installed package." }
+        if unit == Self.unit, fields.contains("ActiveState=failed"), let failure = serviceFailure() {
+            return "Last agent failure: " + failure.explanation
+        }
+        if unit == LinuxReport.service, agentState == "inactive", fields.contains("ActiveState=failed") {
+            return "The last observation failed. See journalctl -u brewmdm-report.service and the system audit log."
+        }
         guard fields.contains("LoadState=loaded") else { return nil }
         if unit == "brewmdm-report.timer" {
             return fields.contains("ActiveState=active") ? nil : "Scheduled reporting is stopped. To resume, run sudo systemctl start brewmdm-report.timer."
@@ -128,12 +134,6 @@ package struct EnrolmentCommand {
             return "\(unit) was skipped. Check systemctl status \(unit) and the system audit log."
         }
         guard fields.contains("ActiveState=failed") else { return nil }
-        if unit == Self.unit, fields.contains("Result=exit-code"),
-            let value = fields.first(where: { $0.hasPrefix("ExecMainStatus=") }),
-            let code = Int32(value.dropFirst("ExecMainStatus=".count)), let outcome = AgentOutcome(rawValue: code), outcome != .enrolled
-        {
-            return outcome.explanation
-        }
         return "\(unit) failed. Check journalctl -u \(unit) and the system audit log."
     }
 
@@ -215,17 +215,24 @@ package struct EnrolmentCommand {
                 text: "The state of the agent service is unknown, so no enrolment was started. See systemctl status \(Self.unit).")
         }
         guard Self.endedStates.contains(state) else { throw Self.stillWorking }
+        if state == "failed", manage(["reset-failed", Self.unit]).status != 0 {
+            throw Problem(text: "The agent failure could not be cleared. See systemctl status \(Self.unit). No enrolment was started.")
+        }
         try write(settings, as: AgentSettings.name, in: settingsDirectory, directoryMode: 0o755, mode: 0o644)
         // An interruption here would not stop the service. It would only leave the token in its file.
         for number in [SIGINT, SIGTERM, SIGHUP] { signal(number, SIG_IGN) }
         let text: String
         do {
-            defer { clearRequest() }
             try write(request, as: EnrolmentRequest.name, in: requestDirectory, directoryMode: 0o700, mode: 0o600)
             text = try startService()
+        } catch {
+            try clearRequest()
+            throw error
         }
-        // The first report. If this start fails, the package's timer asks again within two hours.
-        _ = manage(["start", "--no-block", LinuxReport.service])
+        try clearRequest()
+        guard manage(["start", "--no-block", LinuxReport.service]).status == 0 else {
+            return text + "\nThe first report could not be queued. Check systemctl status brewmdm-report.timer."
+        }
         return text
     }
 
@@ -288,29 +295,52 @@ package struct EnrolmentCommand {
     }
 
     /// The file stays, empty, because the service opens it at every start.
-    private func clearRequest() {
-        try? writeBytes(Data(), as: EnrolmentRequest.name, in: requestDirectory, directoryMode: 0o700, mode: 0o600)
+    private func clearRequest() throws {
+        do {
+            try writeBytes(Data(), as: EnrolmentRequest.name, in: requestDirectory, directoryMode: 0o700, mode: 0o600)
+        } catch {
+            // Replacement can fail on a full filesystem. Remove both possible copies of the token.
+            let directory = AgentFiles.openDirectory(requestDirectory)
+            if directory >= 0 {
+                defer { close(directory) }
+                for name in [EnrolmentRequest.name, AgentFiles.temporaryName(EnrolmentRequest.name)] {
+                    _ = unlinkat(directory, name, 0)
+                }
+            }
+            throw Problem(
+                text: "Could not reset \(requestDirectory)/request.json. Check for a remaining token in request.json or .request.json.new. "
+                    + "Restore the empty request file with systemd-tmpfiles --create brewmdm.conf and check brewmdm status.")
+        }
     }
 
     /// Nil when the service manager gives no answer.
-    private func serviceState() -> String? {
+    private func serviceState(_ unit: String = Self.unit) -> String? {
         let name = "ActiveState="
-        let answer = manage(["show", Self.unit, "--property=ActiveState"])
+        let answer = manage(["show", unit, "--property=ActiveState"])
         let line = answer.output.trimmingCharacters(in: .whitespacesAndNewlines)
         guard answer.status == 0, line.hasPrefix(name), line != name else { return nil }
         return String(line.dropFirst(name.count))
     }
 
-    private func startService() throws -> String {
-        // An earlier failure must not be read as the result of this start.
-        _ = manage(["reset-failed", Self.unit])
-        if manage(["start", Self.unit]).status == 0 { return AgentOutcome.enrolled.explanation }
-        let properties = manage(["show", Self.unit, "--property=Result", "--property=ExecMainStatus"])
-            .output.split(separator: "\n")
+    private func serviceFailure() -> AgentOutcome? {
+        let answer = manage(["show", Self.unit, "--property=Result", "--property=ExecMainStatus"])
+        guard answer.status == 0 else { return nil }
+        let properties = answer.output.split(separator: "\n")
         let status = properties.first { $0.hasPrefix("ExecMainStatus=") }.flatMap { Int32($0.dropFirst(15)) }
-        guard properties.contains("Result=exit-code"), let outcome = status.flatMap(AgentOutcome.init(rawValue:)) else {
-            throw Problem(
-                text: "The agent service did not run. See journalctl -u brewmdm-agent.service -u brewmdm-signer.service.")
+        guard properties.contains("Result=exit-code"), let status, status != 0 else { return nil }
+        return AgentOutcome(rawValue: status)
+    }
+
+    private func startService() throws -> String {
+        if manage(["start", Self.unit]).status == 0 {
+            // A skipped unit can return success without running the daemon.
+            guard let record = try? store.read(), !record.isEmpty else {
+                throw Problem(text: "No stored enrolment could be confirmed. See journalctl -u brewmdm-agent.service and check brewmdm status.")
+            }
+            return AgentOutcome.enrolled.explanation
+        }
+        guard let outcome = serviceFailure() else {
+            throw Problem(text: "The agent service did not run or its result is unknown. See journalctl -u brewmdm-agent.service -u brewmdm-signer.service.")
         }
         throw Problem(text: outcome.explanation)
     }
