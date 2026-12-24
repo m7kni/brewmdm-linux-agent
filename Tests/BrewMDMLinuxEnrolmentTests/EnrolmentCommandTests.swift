@@ -267,6 +267,46 @@ struct EnrolmentCommandTests {
         #expect(throws: damaged) { try command.status() }
     }
 
+    @Test("Enrolment status distinguishes a stopped timer, an observation failure and a refused upload")
+    func reportingStatus() async throws {
+        let (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        var command = statusCommand(machine, identity)
+        for (unit, detail, expected) in [
+            ("brewmdm-report.timer", "ActiveState=inactive", "start brewmdm-report.timer"),
+            ("brewmdm-report.service", "ActiveState=failed\nResult=exit-code", "journalctl -u brewmdm-report.service"),
+            ("brewmdm-agent.service", "ActiveState=failed\nResult=exit-code\nExecMainStatus=21", AgentOutcome.reportRefused.explanation),
+            ("brewmdm-signer.service", "ActiveState=failed", "journalctl -u brewmdm-signer.service"),
+        ] {
+            command.manage = { arguments in
+                #expect(arguments.first == "show")
+                let answer = arguments.contains(unit) ? detail : "ActiveState=active"
+                return (0, "LoadState=loaded\n" + answer + "\n")
+            }
+            let output = try command.status()
+            #expect(output.hasPrefix(AgentOutcome.enrolled.explanation))
+            #expect(output.contains(expected))
+        }
+    }
+
+    @Test("A damaged or interrupted machine marker stops a copied enrolment before contacting the server")
+    func copiedState() async throws {
+        let (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        let command = statusCommand(machine, identity)
+        let record = try Data(contentsOf: URL(fileURLWithPath: machine.binding))
+        let marker = machine.state + "/machine-origin.v1"
+        try Data("foreign".utf8).write(to: URL(fileURLWithPath: marker))
+        try #require(chmod(marker, 0o600) == 0)
+        let server = EnrolmentServer()
+        #expect(try await machine.start(server) != .enrolled)
+        #expect(throws: EnrolmentCommand.Problem.self) { try command.status() }
+        try FileManager.default.moveItem(atPath: marker, toPath: machine.state + "/.machine-origin.v1.new")
+        #expect(try await machine.start(server) != .enrolled)
+        #expect(await server.requestCount == 0)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: machine.binding)) == record)
+    }
+
     enum KeyChange: CaseIterable {
         case noPrivateKey, noPublicKey, shortPrivateKey, readable, linked, pipe, another, openDirectory, otherKey, empty, gone
 
