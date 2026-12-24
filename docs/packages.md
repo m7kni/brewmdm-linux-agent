@@ -1,16 +1,15 @@
+---
+description: Download, verify, install, upgrade and remove the Linux agent on Ubuntu or Fedora.
+kind: guide
+reader: operator
+---
+
 # Native Linux packages
 
-The hosted Linux gate packages the release executable from the offline observation proof
-on amd64 and arm64. It checks that installation and upgrade leave the executable unchanged
-and that the CLI can start with its private Swift libraries, without a Swift toolchain.
-Ubuntu 24.04, Ubuntu 26.04 and Fedora 44 are test venues, not a distribution support promise.
-Fedora 46 is not covered: it rejects the unsigned RPMs that the lifecycle test builds.
-There are no signed release packages or package repository yet. A successful push to
-`main` keeps the amd64 test packages in the `linux-amd64-witness-packages` artefact
-for one day. Download it from the CI run for the commit you want to test and extract
-it before installation. The lifecycle test
-builds versions `0.0.1` and `0.0.2` from the same executables, so it checks the package
-upgrade steps without testing a migration between released agent versions.
+[GitHub releases](https://github.com/m7kni/brewmdm-linux-agent/releases) carry Debian
+and RPM packages for amd64 and arm64. The packages include the Swift libraries they need.
+The release checks run on Ubuntu 24.04, Ubuntu 26.04 and Fedora 44. Other distributions
+may require different dependencies or package signatures. There is no package repository.
 
 On amd64 and arm64 the gate also installs the Debian package on the hosted Ubuntu 24.04 runner,
 beside a fresh Homebrew from the official installer, and starts `brewmdm.service` under systemd. It
@@ -32,28 +31,60 @@ runs. It discards inventory rather
 than writing device data to the journal. Use the CLI as an unprivileged user if you need
 the snapshot. See [observation prerequisites](observe.md) for the Homebrew trust boundary.
 
-## Install a test package
+## Download and verify a package
 
-Use a disposable machine with systemd as PID 1. Check the
-[signer requirements](#the-device-key-signer) before enrolment. A container can
-test the package manager and CLI but cannot run the enrolled agent.
+Use a machine with systemd as PID 1. Check the [signer requirements](#the-device-key-signer)
+before enrolment. A container can test a package upgrade but cannot run the enrolled agent.
 
-Start in the directory containing a trusted local test build. Check the architecture
-with `uname -m`. For `x86_64`, use `amd64` on Ubuntu or `x86_64` on Fedora.
-For `aarch64`, use `arm64` on Ubuntu or `aarch64` on Fedora.
+The first release, `v0.1.0`, has source archives only. Its build did not include
+third-party notices. Choose a later release with all four packages and `SHA256SUMS`. Use a recent
+[GitHub CLI](https://cli.github.com/) with `gh attestation verify`. Run the following
+in Bash as an ordinary user. Replace `v0.1.1` with your chosen tag. Start in a fresh directory
+so an old download cannot pass for the file you just requested.
 
-On Ubuntu 24.04 or 26.04, install the local Debian package with its dependencies.
+```bash
+set -e
+repo=m7kni/brewmdm-linux-agent
+tag=v0.1.1
+version=${tag#v}
+. /etc/os-release
+case "$ID" in
+  ubuntu) file="brewmdm_${version}_$(dpkg --print-architecture).deb" ;;
+  fedora) file="brewmdm-${version}-1.$(uname -m).rpm" ;;
+  *) echo "Choose an Ubuntu or Fedora host." >&2; exit 1 ;;
+esac
+gh release download "$tag" --repo "$repo" --pattern "$file" --pattern SHA256SUMS
+sha256sum --check --ignore-missing SHA256SUMS
+gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/ci.yml"
+```
 
-```sh
-sudo apt install "./brewmdm_0.0.2_$(dpkg --print-architecture).deb"
+Check that the checksum output names your package and says `OK`. GitHub must verify that
+the package came from this repository’s CI workflow. Stop if either check fails.
+The attestation does not replace a distribution package signature. In particular,
+use the RPM only where local policy permits an unsigned RPM. Keep signature checks enabled.
+
+## Where to find the licences
+
+Both packages install `/usr/share/doc/brewmdm/THIRD-PARTY-NOTICES`. On Ubuntu,
+`/usr/share/doc/brewmdm/copyright` contains the same text. Minimised images may keep
+only the copyright file. The file lists versions,
+licences and full terms for the agent, its Swift dependencies and the Swift libraries
+it ships. For libraries supplied by your distribution, the versions describe the build
+environment. Your machine may have newer versions.
+
+## Install the verified package
+
+Use the same directory and shell. On Ubuntu 24.04 or 26.04, run
+
+```bash
+sudo apt install "./$file"
 dpkg-query -W brewmdm
 ```
 
-On Fedora 44, use the local RPM if your system permits unsigned test packages.
-Keep the system's signature policy in place.
+On Fedora 44, run
 
-```sh
-sudo dnf install "./brewmdm-0.0.2-1.$(uname -m).rpm"
+```bash
+sudo dnf install "./$file"
 rpm -q brewmdm
 ```
 
@@ -62,9 +93,21 @@ enrolled and exits with status 1. Check that `systemctl is-active brewmdm-report
 prints `active`. Set up [Homebrew observation](observe.md) before you
 [enrol and check the first report](enrol.md). Installing the package does not install Homebrew.
 
-To upgrade from the earlier test package, use the same install command with the newer
-file. Keep the existing enrolment. Check `sudo brewmdm status` and the next report in
-the console. Upgrading starts the report timer even if you previously stopped it.
+## Upgrade an enrolled machine
+
+[Download and verify](#download-and-verify-a-package) a newer tag in a new directory.
+Keep the existing enrolment. Run the command for your distribution, then check the installed
+version and the next report on the same device in the console.
+
+```bash
+case "$ID" in
+  ubuntu) sudo apt install "./$file" && dpkg-query -W brewmdm ;;
+  fedora) sudo dnf upgrade "./$file" && rpm -q brewmdm ;;
+esac
+sudo brewmdm status
+```
+
+Upgrading starts the report timer even if you previously stopped it.
 
 ## Check for Ubuntu security updates
 
@@ -177,6 +220,3 @@ Removal leaves the service account, local systemd overrides, cached metadata and
 generated files. RPM has no separate purge step. Protect the device key
 and stored reports. A reinstall can reuse the identity and resume reporting, and the old
 overrides still apply. To provision a new identity, follow [Start again](enrol.md#start-again).
-
-Before publishing packages, the release pipeline needs versioned, signed artifacts and
-update feeds, Swift runtime redistribution notices, and an explicit distro support policy.

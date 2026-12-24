@@ -50,9 +50,23 @@ tar -cf - -C "$work/input" brewmdm brewmdm-agent brewmdm-signer -C "$source/ci" 
         -euo pipefail -c 'cd /work; tar --no-same-owner -xf -; bash swift-runtime.sh' \
     | tar --no-same-owner -xf - -C "$work"
 
+if ! tar -xOf "$archive" THIRD-PARTY-NOTICES > "$work/runtime/THIRD-PARTY-NOTICES" ||
+    [[ ! -s "$work/runtime/THIRD-PARTY-NOTICES" ]]; then
+    echo 'Cannot package this build because its third-party notices are missing.' >&2
+    exit 1
+fi
+
 # The base images fetch only distro tooling during setup. All lifecycle
 # scenarios then run with no network, on the same native CPU as the build.
 machine=$(uname -m)
+version=${BREWMDM_RELEASE_TAG:-v0.0.2}
+version=${version#v}
+previous=${BREWMDM_PREVIOUS_TAG:-}
+mkdir "$work/packages"
+if [[ -n "$previous" ]]; then
+    # These are the prior release's actual installers, verified before they enter the containers.
+    cp "$BREWMDM_PREVIOUS_DIR"/* "$work/packages/"
+fi
 for venue in deb rpm deb-resolute; do
     format=${venue%%-*}
     printf 'Package lifecycle venue: %s\n' "$venue"
@@ -78,11 +92,16 @@ for venue in deb rpm deb-resolute; do
             ' venue "$release"
     fi
     package=
+    if [[ $venue == deb-resolute && -n ${BREWMDM_RELEASE_TAG:-} ]]; then
+        # Exercise the exact Debian archive built on the older distribution.
+        cp "$BREWMDM_CI_PACKAGE_OUTPUT"/brewmdm_"${version}"_*.deb "$work/packages/"
+    fi
     if [[ -n ${BREWMDM_CI_PACKAGE_OUTPUT:-} ]]; then
         case "$venue:$machine" in
-            deb:x86_64) package=brewmdm_0.0.2_amd64.deb ;;
-            rpm:x86_64) package=brewmdm-0.0.2-1.x86_64.rpm ;;
-            deb:aarch64) package=brewmdm_0.0.2_arm64.deb ;;
+            deb:x86_64) package=brewmdm_${version}_amd64.deb ;;
+            rpm:x86_64) package=brewmdm-${version}-1.x86_64.rpm ;;
+            rpm:aarch64) package=brewmdm-${version}-1.aarch64.rpm ;;
+            deb:aarch64) package=brewmdm_${version}_arm64.deb ;;
         esac
     fi
     (
@@ -90,7 +109,7 @@ for venue in deb rpm deb-resolute; do
             mkdir -p -- "$BREWMDM_CI_PACKAGE_OUTPUT"
             exec > "$BREWMDM_CI_PACKAGE_OUTPUT/$package"
         fi
-        tar -cf - -C "$work" runtime -C "$work/input" brewmdm brewmdm-agent brewmdm-signer \
+        tar -cf - -C "$work" runtime packages -C "$work/input" brewmdm brewmdm-agent brewmdm-signer \
             -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer brewmdm.conf brewmdm-tmpfiles.conf deb-postinst deb-prerm brewmdm.spec \
             'brewmdm-refresh@.service' 'brewmdm-refresh@.timer' brewmdm-refresh-cache brewmdm-refresh-timer updates.py \
             -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture updates-test.py \
@@ -103,6 +122,6 @@ for venue in deb rpm deb-resolute; do
                 bash lifecycle.sh "$@" >&2
                 test -s "packages/$package"
                 exec cat -- "packages/$package"
-                ' package-ci "$package" "$format" "$machine"
+                ' package-ci "$package" "$format" "$machine" "$version" "${previous#v}"
     )
 done

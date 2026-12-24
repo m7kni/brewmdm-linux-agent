@@ -8,8 +8,15 @@ on:
   # own required sentinel, so a title or body edit no longer restarts this workflow.
   pull_request:
     types: [opened, reopened, synchronize]
+  # release-please publishes with its GitHub App token, so this event starts CI.
+  release:
+    types: [published]
   workflow_dispatch:
     inputs:
+      release_tag:
+        description: Build packages for an existing tag that includes third-party notices (run from main)
+        required: false
+        type: string
       control_plane_image:
         description: Optional public control plane image pinned by SHA-256 digest for the joined proof
         required: false
@@ -35,6 +42,9 @@ jobs:
       swift-format: ${{ steps.swift-format.outcome }}
       manifest: ${{ steps.manifest.outcome }}
       docs-only: ${{ steps.paths.outputs.docs-only }}
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.release.outputs.commit }}
+      previous: ${{ steps.release.outputs.previous }}
     steps:
       - name: Check out repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -46,6 +56,22 @@ jobs:
       - name: Install just
         id: just
         uses: rknightion/.github/.github/actions/setup-just@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
+
+      - name: Resolve a release tag once for both native builds
+        id: release
+        if: github.repository == 'm7kni/brewmdm-linux-agent' && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != ''))
+        env:
+          TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+        run: |
+          set -euo pipefail
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
+            echo 'Choose main for a release backfill.' >&2
+            exit 1
+          fi
+          just _release resolve "$TAG" >> "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
+            grep -Fxq "commit=$GITHUB_SHA" "$GITHUB_OUTPUT"
+          fi
 
       # Make the manifest's clean checkout from the same Git objects before running policy.
       - name: Prepare the independent manifest checkout
@@ -158,6 +184,9 @@ jobs:
   linux-swift:
     name: Linux Swift build (${{ matrix.arch }})
     needs: native-checks
+    permissions:
+      contents: read
+      attestations: read
     if: ${{ !cancelled() && needs.native-checks.result == 'success' && (github.event_name != 'pull_request' || needs.native-checks.outputs.docs-only != 'true') }}
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 45
@@ -180,10 +209,19 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         timeout-minutes: 5
         with:
+          ref: ${{ needs.native-checks.outputs.commit || github.sha }}
           persist-credentials: false
 
       - name: Install just
         uses: rknightion/.github/.github/actions/setup-just@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
+
+      - name: Require notices in the tagged source
+        if: needs.native-checks.outputs.tag != ''
+        run: |
+          if [[ ! -s Packaging/notices.json || ! -s Packaging/ci/notices.py ]]; then
+            echo 'This tag cannot supply packages because it lacks third-party notices.' >&2
+            exit 1
+          fi
 
       - name: Assert native architecture
         run: |
@@ -232,12 +270,56 @@ jobs:
         timeout-minutes: 5
         run: just _ci-observe < "$RUNNER_TEMP/linux-observe.tar"
 
+      # Test the tagged installers with today's checks, including the installed
+      # notices. Never add missing notices to a historical build.
+      - name: Get the current package test harness for a backfill
+        if: github.event_name == 'workflow_dispatch' && needs.native-checks.outputs.tag != ''
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          path: .release-harness
+          sparse-checkout: Packaging/ci
+          persist-credentials: false
+
+      - name: Use the current tests with the tagged packaging script and payload
+        if: github.event_name == 'workflow_dispatch' && needs.native-checks.outputs.tag != ''
+        run: cp .release-harness/Packaging/ci/{check,lifecycle}.sh Packaging/ci/
+
+      - name: Fetch the previous release for the upgrade test
+        if: needs.native-checks.outputs.previous != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIOUS: ${{ needs.native-checks.outputs.previous }}
+          ARCH: ${{ matrix.arch }}
+        run: |
+          set -euo pipefail
+          cd "$RUNNER_TEMP"
+          mkdir previous
+          cd previous
+          gh release download "$PREVIOUS" --repo "$GITHUB_REPOSITORY" \
+            --pattern "brewmdm_${PREVIOUS#v}_${ARCH}.deb" --pattern "brewmdm-${PREVIOUS#v}-1.${EXPECTED_MACHINE}.rpm"
+          for file in *.deb *.rpm; do
+            gh attestation verify "$file" --repo "$GITHUB_REPOSITORY" --signer-workflow "$GITHUB_REPOSITORY/.github/workflows/ci.yml"
+          done
+
       # Package the exact release CLI that passed the offline proof above.
       - name: Build and exercise native Debian and RPM packages
         timeout-minutes: 12
         env:
+          BREWMDM_RELEASE_TAG: ${{ needs.native-checks.outputs.tag }}
+          BREWMDM_PREVIOUS_TAG: ${{ needs.native-checks.outputs.previous }}
+          BREWMDM_PREVIOUS_DIR: ${{ runner.temp }}/previous
           BREWMDM_CI_PACKAGE_OUTPUT: ${{ runner.temp }}/linux-witness-packages
         run: just _ci-packages "$RUNNER_TEMP/linux-observe.tar"
+
+      - name: Stage both release packages for this architecture
+        if: needs.native-checks.outputs.tag != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: release-${{ matrix.arch }}
+          path: ${{ runner.temp }}/linux-witness-packages/
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
       - name: Retain amd64 packages for the systemd witness
         if: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' && matrix.arch == 'amd64' }}
@@ -257,8 +339,9 @@ jobs:
         timeout-minutes: 15
         env:
           PACKAGE_ARCH: ${{ matrix.arch }}
+          PACKAGE_TAG: ${{ needs.native-checks.outputs.tag || 'v0.0.2' }}
           BREWMDM_PROOF_SERVER_IMAGE: ${{ inputs.control_plane_image }}
-        run: just _ci-systemd "$RUNNER_TEMP/linux-witness-packages/brewmdm_0.0.2_${PACKAGE_ARCH}.deb"
+        run: just _ci-systemd "$RUNNER_TEMP/linux-witness-packages/brewmdm_${PACKAGE_TAG#v}_${PACKAGE_ARCH}.deb"
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
   # (acceptance evidence, backlog freeze, and the shared pr-metadata job: privacy sweep, actionlint,
@@ -292,3 +375,73 @@ jobs:
             *) echo "Linux Swift builds did not succeed: $LINUX_SWIFT (docs-only=$DOCS_ONLY)"; exit 1 ;;
           esac
           echo "CI passed."
+
+  attest:
+    needs: [native-checks, ci-success]
+    if: >-
+      github.repository == 'm7kni/brewmdm-linux-agent' && needs.native-checks.outputs.tag != '' &&
+      (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      id-token: write
+      attestations: write
+    outputs:
+      artifact: ${{ steps.stage.outputs.artifact-id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: Packaging/ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: release-*
+          merge-multiple: true
+          path: packages
+      - name: Require four matching files and generate one checksum list
+        env:
+          TAG: ${{ needs.native-checks.outputs.tag }}
+        run: python3 -I Packaging/ci/release.py prepare "$TAG" packages
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-checksums: packages/SHA256SUMS
+      - name: Stage the complete set for the release writer
+        id: stage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: verified-packages
+          path: packages/
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [native-checks, attest]
+    if: >-
+      github.repository == 'm7kni/brewmdm-linux-agent' &&
+      (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    concurrency:
+      group: release-assets-${{ needs.native-checks.outputs.tag }}
+      cancel-in-progress: false
+    permissions:
+      contents: write
+      attestations: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: Packaging/ci
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          artifact-ids: ${{ needs.attest.outputs.artifact }}
+          merge-multiple: true
+          path: packages
+      - name: Verify provenance and publish the complete draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ needs.native-checks.outputs.tag }}
+          COMMIT: ${{ needs.native-checks.outputs.commit }}
+        run: python3 -I Packaging/ci/release.py publish "$TAG" "$COMMIT" packages

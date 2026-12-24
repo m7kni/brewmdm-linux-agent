@@ -3,7 +3,7 @@
 Enrolment gives a machine an identity on a BrewMDM server. An enrolled machine then
 [reports its Homebrew inventory](#reports).
 
-You need the [native package](packages.md#install-a-test-package), root on the machine,
+You need the [native package](packages.md#download-and-verify-a-package), root on the machine,
 a server that supports Linux enrolment, and a Linux enrolment token from its console.
 Keep the token file readable only by its owner and check the machine's clock and certificate
 trust before you start. Test [observation](packages.md#operate-the-service) separately.
