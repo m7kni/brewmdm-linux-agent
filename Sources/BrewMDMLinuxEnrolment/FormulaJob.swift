@@ -7,8 +7,10 @@ struct FormulaJob: Codable, Equatable {
     enum Refusal: Error { case invalid, unavailable, changed }
     let operation: HomebrewPolicyOperationV1
     let target: HomebrewPackageReferenceV1
+    let removeAllVersions: Bool
 
-    init(operation: HomebrewPolicyOperationV1, target: HomebrewPackageReferenceV1) throws {
+    init(operation: HomebrewPolicyOperationV1, target: HomebrewPackageReferenceV1, removeAllVersions: Bool = false) throws {
+        guard !removeAllVersions || operation == .uninstall else { throw Refusal.invalid }
         guard operation != .tapAdd, target.kind == .formula, target.identity.hasPrefix("homebrew/core/"),
             let name = target.identity.split(separator: "/", omittingEmptySubsequences: false).last,
             target.identity == "homebrew/core/" + name,
@@ -18,19 +20,22 @@ struct FormulaJob: Codable, Equatable {
         else { throw Refusal.invalid }
         self.operation = operation
         self.target = target
+        self.removeAllVersions = removeAllVersions
     }
 
-    private enum CodingKeys: CodingKey { case operation, target }
+    private enum CodingKeys: CodingKey { case operation, target, removeAllVersions }
 
     init(from decoder: any Decoder) throws {
         let values = try decoder.container(keyedBy: CodingKeys.self)
         try self.init(
             operation: values.decode(HomebrewPolicyOperationV1.self, forKey: .operation),
-            target: values.decode(HomebrewPackageReferenceV1.self, forKey: .target))
+            target: values.decode(HomebrewPackageReferenceV1.self, forKey: .target),
+            removeAllVersions: values.decode(Bool.self, forKey: .removeAllVersions))
     }
 
     var arguments: [String] {
-        let options = operation == .uninstall ? [] : ["--force-bottle"]
+        // Ordinary uninstall selects the linked keg and can leave older versions installed.
+        let options = operation == .uninstall ? (removeAllVersions ? ["--force"] : []) : ["--force-bottle"]
         return [operation.rawValue, "--formula"] + options + ["--", target.identity]
     }
 
@@ -80,6 +85,15 @@ struct FormulaBrew {
     static func resolve(_ job: FormulaJob, query: ([String]) throws -> Data) throws -> FormulaJob.Candidate? {
         if job.operation == .uninstall {
             guard try query(["uses", "--installed", "--recursive", "--", job.target.identity]).isEmpty else { throw FormulaJob.Refusal.invalid }
+            if job.removeAllVersions {
+                // --force also permits removing a pin. Recheck it immediately before the child.
+                let info = try query(["info", "--json=v2", "--formula", "--", job.target.identity])
+                guard let result = try JSONSerialization.jsonObject(with: info) as? [String: Any],
+                    let entries = result["formulae"] as? [[String: Any]], entries.count == 1, let formula = entries.first,
+                    let name = formula["name"] as? String, "homebrew/core/" + name == job.target.identity,
+                    formula["tap"] as? String == "homebrew/core", formula["pinned"] as? Bool == false
+                else { throw FormulaJob.Refusal.changed }
+            }
             return nil
         }
         // Ask Homebrew for the Linux resolution too. Metadata can omit implicit dependencies.

@@ -37,6 +37,9 @@ struct FormulaExecutorTests {
         #expect(throws: (any Error).self) { try FormulaJob(operation: .install, target: .init(kind: .cask, identity: "homebrew/core/tree")) }
         for operation in [HomebrewPolicyOperationV1.install, .upgrade, .uninstall] {
             let job = try FormulaJob(operation: operation, target: .init(kind: .formula, identity: "homebrew/core/tree"))
+            if operation != .uninstall {
+                #expect(throws: FormulaJob.Refusal.invalid) { try FormulaJob(operation: operation, target: job.target, removeAllVersions: true) }
+            }
             let options = operation == .uninstall ? [] : ["--force-bottle"]
             #expect(job.arguments == [operation.rawValue, "--formula"] + options + ["--", "homebrew/core/tree"])
         }

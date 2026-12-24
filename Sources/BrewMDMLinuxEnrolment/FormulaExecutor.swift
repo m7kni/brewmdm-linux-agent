@@ -230,6 +230,7 @@ struct FormulaExecutor {
 
     private func deliver(_ offer: OperationOfferV1, _ bytes: Data) async throws {
         let receipt: Data
+        var removalVerified = false
         if let report = try store.execution()?.report {
             let expected = try decodeHomebrewContainmentReportV1(report)
             let answer = try await request(.containment, report)
@@ -239,11 +240,15 @@ struct FormulaExecutor {
                 response["outcome"] as? String == expected.outcome.rawValue
             else { throw FormulaJob.Refusal.invalid }
             receipt = try await request(.result(offer.operationId), bytes)
+            removalVerified = expected.operation == .uninstall && expected.outcome == .executedContained
         } else {
             _ = try decodeOperationFailureRequestV1(bytes)
             receipt = try await request(.failure(offer.operationId), bytes)
         }
         try store.complete(offer, receipt: receipt)
+        if removalVerified {
+            FileHandle.standardError.write(Data("Removal verified. No installed versions of the requested formula remain.\n".utf8))
+        }
     }
 
     private func wire(_ message: some Encodable) throws -> Data { try LinuxPolicyStore.encoded(message) + Data("\n".utf8) }
