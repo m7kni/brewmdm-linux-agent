@@ -6,7 +6,6 @@ ConditionPathIsSymbolicLink=!/home/linuxbrew
 ConditionPathIsSymbolicLink=!/home/linuxbrew/.linuxbrew
 
 [Service]
-SupplementaryGroups=brewmdm-prefix
 Type=notify
 User=brewmdm-inspect
 Group=brewmdm-inspect

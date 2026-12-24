@@ -9,6 +9,7 @@ import Glibc
 struct FormulaRuntime {
     // Enable only after the packaged services have passed the release qualification.
     static let released = false
+    struct Unreleased: Error {}
 
     static func enabled(in settings: String) -> Bool {
         let directory = AgentFiles.openDirectory(settings)
@@ -25,7 +26,8 @@ struct FormulaRuntime {
     let bootstrap: Data
 
     init(report: LinuxReport, device: DeviceEnrollmentBindingV5) throws {
-        guard Self.released, device.platform == "linux", device.deviceIdentityCustody == "root-key-file-root-signer/v1",
+        guard Self.released else { throw Unreleased() }
+        guard device.platform == "linux", device.deviceIdentityCustody == "root-key-file-root-signer/v1",
             device.homebrewPrefix == "/home/linuxbrew/.linuxbrew", let transport = report.transport as? any FormulaTransport,
             let binding = try report.state.read()
         else { throw FormulaJob.Refusal.unavailable }

@@ -48,8 +48,8 @@ struct FormulaJob: Codable, Equatable {
     }
 
     // Restrict this first plan to one leaf. A missing dependency list cannot establish that.
-    func candidate(_ bytes: Data) throws -> Candidate {
-        guard !Self.architecture.isEmpty,
+    func candidate(_ bytes: Data, dependencies: Data) throws -> Candidate {
+        guard dependencies.isEmpty, !Self.architecture.isEmpty,
             let result = try JSONSerialization.jsonObject(with: bytes) as? [String: Any],
             let casks = result["casks"] as? [Any], casks.isEmpty,
             let entries = result["formulae"] as? [[String: Any]], entries.count == 1,
@@ -79,10 +79,9 @@ struct FormulaBrew {
             return nil
         }
         // Ask Homebrew for the Linux resolution too. Metadata can omit implicit dependencies.
-        guard try run(["deps", "--full-name", "--formula", "--include-implicit", "--", job.target.identity], capture: true).isEmpty else {
-            throw FormulaJob.Refusal.invalid
-        }
-        return try job.candidate(run(["info", "--json=v2", "--formula", "--", job.target.identity], capture: true))
+        let dependencies = try run(["deps", "--full-name", "--formula", "--include-implicit", "--", job.target.identity], capture: true)
+        let info = try run(["info", "--json=v2", "--formula", "--", job.target.identity], capture: true)
+        return try job.candidate(info, dependencies: dependencies)
     }
 
     func execute(_ job: FormulaJob, approved: FormulaJob.Candidate?, expires: UInt64) throws {
