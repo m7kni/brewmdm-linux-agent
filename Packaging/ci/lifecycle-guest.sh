@@ -4,7 +4,8 @@ set -Eeuo pipefail
 cd /root/proof
 exec 3<>/dev/ttyS1
 stty raw -echo <&3
-say() { printf '%s\n' "$1" >&3; }
+# OVMF also writes to this UART, including on reboot. Start a fresh line.
+say() { printf '\nBREWMDM %s\n' "$1" >&3; }
 trap 'say "failed line $LINENO exit $?"' ERR
 wait_for() {
     local next

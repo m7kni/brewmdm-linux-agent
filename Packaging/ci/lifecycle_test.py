@@ -100,6 +100,50 @@ class LifecycleTest(unittest.TestCase):
             drive("fedora", lambda: next(answers, ""), calls.append, calls.append, lambda: "a" * 64)
         return calls
 
+    def run_vm(self, program):
+        return subprocess.run(["python3", "-I", Path(__file__).with_name("lifecycle.py"), "fedora",
+                               "python3", "-I", "-c", program],
+                              capture_output=True, text=True, timeout=10)
+
+    def test_firmware_on_the_control_port_is_not_guest_evidence(self):
+        result = self.run_vm(r"""
+import sys
+sys.stdout.buffer.write(b'\x1b[2J\x1b[01;01H' * 12 + b'BdsDxe: loading Boot0001 "UEFI Misc Device"\r\n')
+sys.stdout.buffer.write(b'\xffprivate\nfedora enforcing\nBREWMDM fedora enforcing\nBREWMDM agent exit 23 expected 20\n')
+""")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "fedora enforcing\n")
+        self.assertIn("Guest agent exit 23, expected 20", result.stderr)
+        self.assertNotIn("private", result.stderr)
+
+    def test_early_exit_shows_status_and_filtered_stderr(self):
+        result = self.run_vm(r"""
+import sys
+print("private ::warning::" + "z" * 200000, file=sys.stderr)
+print("qemu-system-x86_64: failed to initialize kvm: Permission denied", file=sys.stderr)
+print("private " + "X" * 43, file=sys.stderr)
+sys.exit(17)
+""")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("QEMU exited with status 17", result.stderr)
+        self.assertIn("failed to initialize kvm: Permission denied", result.stderr)
+        self.assertIn("serial channel closed", result.stderr)
+        self.assertNotIn("private", result.stderr)
+        self.assertNotIn("X" * 43, result.stderr)
+        self.assertNotIn("::warning::", result.stderr)
+        self.assertLess(len(result.stderr), 4096)
+
+    def test_wrong_framed_reply_stops_a_live_guest(self):
+        result = self.run_vm(r"""
+import time
+print("BREWMDM private", flush=True)
+time.sleep(30)
+""")
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("Missing or wrong guest evidence for fedora", result.stderr)
+        self.assertIn("QEMU was still running", result.stderr)
+        self.assertNotIn("private", result.stderr)
+
     def test_guest_failure_names_the_command_and_exit_code(self):
         script = Path(__file__).with_name("lifecycle-guest.sh").read_text().splitlines()
         line = next(i for i, command in enumerate(script, 1) if command.strip() == "apt-get update")
@@ -125,12 +169,16 @@ class LifecycleTest(unittest.TestCase):
                 json.dumps({"UNIT": "brewmdm-agent.service", "EXIT_STATUS": "23", "MESSAGE": "private"}),
                 json.dumps({"UNIT": "brewmdm-agent.service", "MESSAGE": [1, 2, 3]}),
                 "broken private",
+                "\x1b[2JBdsDxe: starting Boot0001 private ::warning::",
+                "Kernel panic - not syncing: private",
             ]).encode())
             result = subprocess.run(["python3", "-I", Path(__file__).with_name("lifecycle.py"), "--journal", serial],
                                     capture_output=True, text=True, timeout=10)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("brewmdm-agent.service exit 23", result.stdout)
             self.assertIn("lifecycle.service package unavailable", result.stdout)
+            self.assertIn("BdsDxe: starting Boot0001", result.stdout)
+            self.assertIn("Kernel panic", result.stdout)
             self.assertEqual(result.stdout.count("PROOF launch"), 1)
             self.assertNotIn("private", result.stdout + result.stderr)
             self.assertNotIn("::warning::", result.stdout)
