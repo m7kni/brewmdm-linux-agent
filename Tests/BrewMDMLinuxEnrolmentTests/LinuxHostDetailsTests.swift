@@ -111,6 +111,7 @@ struct LinuxHostDetailsTests {
             storage.state(mounts: "1 2 \(number) / / rw - \(type) /dev/sda rw\n")
         }
         try disk("8:0", "sda")
+        try write("class/block/sda/dev", "8:0")
         try write("devices/sda/device", "present")
         try disk("8:1", "sda/sda1")
         try write("devices/sda/sda1/partition", "1")
@@ -126,6 +127,21 @@ struct LinuxHostDetailsTests {
         #expect(state("253:1") == .unknown)
         try write("devices/dm-0/dm/uuid", "LVM-example")
         #expect(state("253:1") == .dmCrypt)
+        // The service's private /dev hides the mapper link. Mountinfo and sysfs
+        // can use different names for the same Btrfs member.
+        let mapped = "fs/btrfs/" + UUID().uuidString
+        try write(mapped + "/devices/dm-1/dev", "253:1")
+        try write(mapped + "/devinfo/1/missing", "0")
+        try write("class/block/dm-1/dev", "253:1")
+        try write("class/block/dm-1/dm/name", "root")
+        let mount = "1 2 0:42 / / rw - btrfs /dev/mapper/root rw\n"
+        #expect(storage.state(mounts: mount) == .dmCrypt)
+        #expect(storage.state(mounts: mount.replacingOccurrences(of: "mapper/root", with: "mapper/other")) == .unknown)
+        try write("class/block/dm-1/dev", "253:8")
+        #expect(storage.state(mounts: mount) == .unknown)
+        try write("class/block/dm-1/dev", "253:1")
+        try write(mapped + "/devinfo/1/missing", "1")
+        #expect(storage.state(mounts: mount) == .unknown)
         try disk("9:0", "md0", children: ["253:1", "253:0"])
         try write("devices/md0/md/raid_disks", "2")
         try write("devices/md0/md/degraded", "0")
