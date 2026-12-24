@@ -13,6 +13,30 @@ from lifecycle import drive, check_operations
 
 
 class PackageTest(unittest.TestCase):
+    def test_rpm_install_refreshes_metadata_and_fails_after_three_attempts(self):
+        dockerfile = Path(__file__).with_name("Dockerfile.rpm").read_text()
+        install = dockerfile.split("\nRUN ", 1)[1].replace("\\\n", "")
+        script = r"""
+install_calls=0
+dnf() {
+    if [ "$1" = clean ]; then
+        echo "clean $2"
+        return 0
+    fi
+    install_calls=$((install_calls + 1))
+    echo "install $install_calls"
+    [ "$install_calls" -gt "$FAILURES" ]
+}
+sleep() { :; }
+"""
+        retries = ["install 1", "clean all", "install 2", "clean all", "install 3"]
+        for failures, expected in ((0, ["install 1", "clean all"]), (2, retries + ["clean all"]), (3, retries)):
+            with self.subTest(failures=failures):
+                result = subprocess.run(["sh", "-c", script + install], capture_output=True,
+                                        env=dict(os.environ, FAILURES=str(failures)), text=True, timeout=5)
+                self.assertEqual(result.returncode == 0, failures < 3)
+                self.assertEqual(result.stdout.splitlines(), expected)
+
     def test_private_build_feeds_each_link_trace_to_notices(self):
         # Run the actual package script without Docker, a Swift build or a guest.
         ci = Path(__file__).resolve().parent
