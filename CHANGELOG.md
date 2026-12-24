@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.1](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.0...v0.1.1) (2026-12-24)
+
+
+### Features
+
+* **packaging:** publish verified Debian and RPM packages with licence notices ([#278](https://github.com/m7kni/brewmdm-linux-agent/issues/278)) ([53056b2](https://github.com/m7kni/brewmdm-linux-agent/commit/53056b28806fa786206e86ae74593ef640e93349))
+
+
+### Bug Fixes
+
+* **packages:** let the Homebrew owner check the executable on Fedora ([#276](https://github.com/m7kni/brewmdm-linux-agent/issues/276)) ([0354f72](https://github.com/m7kni/brewmdm-linux-agent/commit/0354f72473e16a5bccdccf427c2fc697b02f988f))
+
 ## 0.1.0 (2026-12-24)
 
 
