@@ -202,6 +202,29 @@ test ! -s err
 touch "$metadata"
 echo 'Stale Homebrew metadata refused, recent metadata accepted'
 
+# Homebrew 7 omits untrusted formulae from the observer's installed JSON. The
+# owner's personal configuration cannot supply the observer's trust decision.
+touch /work/require-trust
+receipt tree/2.2.1 sample/tools
+sed -i 's@homebrew/core@sample/tools@g' "$cache/installed.fixture" "$cache/catalogue.fixture"
+sed -i 's@"name":"tree"@"name":"sample/tools/tree"@' "$cache/outdated.fixture"
+trust=/etc/brewmdm/homebrew/trust.json
+install -d -m 0755 /etc/brewmdm/homebrew /work/owner/homebrew
+echo '{"trustedformulae":["sample/tools/tree"]}' >/work/owner/homebrew/trust.json
+XDG_CONFIG_HOME=/work/owner require_unavailable --format=v2
+install -m 0644 /work/owner/homebrew/trust.json "$trust"
+observe --format=v2 >out 2>err || { echo 'Explicit observer trust was ignored' >&2; exit 1; }
+grep -Fq '"tap":"sample/tools"' out
+chmod 0666 "$trust"
+require_unavailable
+rm "$trust"
+ln -s /work/owner/homebrew/trust.json "$trust"
+require_unavailable
+rm "$trust" /work/require-trust
+sed -i 's@sample/tools@homebrew/core@g' "$cache/installed.fixture" "$cache/catalogue.fixture"
+receipt tree/2.2.1 homebrew/core
+echo 'Only administrator-provided observer trust accepted'
+
 # The refresh follows the prefix owner and goes with the package.
 chown nobody /home/linuxbrew/.linuxbrew
 /usr/lib/brewmdm/brewmdm-refresh-timer enable
