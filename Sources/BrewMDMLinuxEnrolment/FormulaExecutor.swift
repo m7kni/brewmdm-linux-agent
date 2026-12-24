@@ -82,7 +82,7 @@ struct FormulaExecutor {
         let offer = pending.offer
         // A reserved request might already have reached the server. Reconcile its
         // receipt, even when the operator has since stopped new work.
-        if !enabled(), try store.execution()?.startRequest == nil { return try await refuse(offer) }
+        if !enabled() || now() >= offer.leaseExpiresAt, try store.execution()?.startRequest == nil { return try await refuse(offer) }
         if case .received = pending.phase {
             let bytes: Data
             let checked: FormulaPlan
@@ -90,7 +90,9 @@ struct FormulaExecutor {
                 bytes = try observe()
                 checked = try await inspect(offer, bytes)
             } catch { return try await refuse(offer) }
+            // Homebrew may have spent the rest of the lease resolving the candidate.
             let time = now()
+            guard time < offer.leaseExpiresAt else { return try await refuse(offer) }
             try store.record(
                 offer, phase: .preflightAccepted(plan: LinuxPolicyStore.encoded(checked.plan), preState: bytes),
                 at: time, execution: FormulaRecord(preparedAt: time, candidate: checked.candidate))
