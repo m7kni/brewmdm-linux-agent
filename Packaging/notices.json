@@ -17,10 +17,10 @@
       }
     },
     "brewmdm-agent-core": {
-      "version": "v0.1.41",
+      "version": "v0.1.42",
       "licence": "Apache-2.0",
       "location": "https://github.com/m7kni/brewmdm-agent-core.git",
-      "revision": "c4c2159fcf3e85de5977e99d755369e7cfd1af15",
+      "revision": "b4ad8ba20f1b8aa4df68b55f1ed81b32796bd7e4",
       "inputs": [
         "BrewMDMBuild.o",
         "BrewMDMDeviceProof.o",
@@ -34,10 +34,10 @@
       }
     },
     "brewmdm-protocol": {
-      "version": "c71835d229328ad11190fb59c6d3357ab421eaae",
+      "version": "6db5c3cda055ebb513e7e8233df8672ff34fd1dc",
       "licence": "Apache-2.0",
       "location": "https://github.com/m7kni/brewmdm-protocol.git",
-      "revision": "c71835d229328ad11190fb59c6d3357ab421eaae",
+      "revision": "6db5c3cda055ebb513e7e8233df8672ff34fd1dc",
       "inputs": [
         "BrewMDMProtocol.o"
       ],
@@ -214,6 +214,7 @@
       "inputs": [
         "libc.so.6",
         "libm.so.6",
+        "libmvec.so.1",
         "libresolv.so.2",
         "ld-linux-aarch64.so.1",
         "ld-linux-x86-64.so.2"

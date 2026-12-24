@@ -87,8 +87,32 @@ package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
     }
 }
 
-extension EnrolmentHTTPClient: LinuxReportTransport {
+extension EnrolmentHTTPClient: FormulaTransport {
     private static let sessionLimit = DeviceAuthenticationV2Limits.authenticationIngressBytes
+
+    package func formula(_ route: FormulaRoute, body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
+        let limit = Int(OperationTransportLimitsV1.messageIngressBytes)
+        let path: String
+        switch route {
+        case .poll:
+            guard body.isEmpty, let url = URL(string: base.absoluteString + "/agent/v1/operations/poll") else { throw AgentHTTPTransportError.invalidRequest }
+            let wait = TimeInterval(OperationTransportLimitsV1.longPollWaitSeconds)
+            var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: wait + patienceSeconds)
+            request.httpMethod = "POST"
+            request.allHTTPHeaderFields = Self.authority(credential)
+            let answer = try await exchange(request, responseLimit: Int(OperationTransportLimitsV1.offerIngressBytes))
+            return DeviceHTTPResponse(statusCode: answer.statusCode, retryAfter: answer.retryAfter, body: answer.body)
+        case .containment:
+            return try await report(
+                body, to: "/agent/v1/policy/homebrew/containment-reports", headers: Self.authority(credential),
+                limit: Int(HomebrewContainmentReportV1Limits.ingressBytes))
+        case .acknowledge(let id): path = "\(id)/acknowledgements"
+        case .start(let id): path = "\(id)/starts"
+        case .result(let id): path = "\(id)/results"
+        case .failure(let id): path = "\(id)/failures"
+        }
+        return try await report(body, to: "/agent/v1/operations/" + path, headers: Self.authority(credential), limit: limit)
+    }
 
     package func effectivePolicy(credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
         guard let url = URL(string: base.absoluteString + "/agent/v1/policy/effective") else { throw AgentHTTPTransportError.invalidOrigin }

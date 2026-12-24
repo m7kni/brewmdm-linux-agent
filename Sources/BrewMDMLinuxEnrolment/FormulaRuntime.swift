@@ -1,0 +1,74 @@
+#if os(Linux)
+import BrewMDMDeviceReporting
+import BrewMDMProtocol
+import Foundation
+import Glibc
+
+/// Construct this before selecting the session reader. A missing service, unreadable store,
+/// personal prefix or missing independent bootstrap leaves ordinary inventory available.
+struct FormulaRuntime {
+    // Enable only after the packaged services have passed the release qualification.
+    static let released = false
+    struct Unreleased: Error {}
+
+    static func enabled(in settings: String) -> Bool {
+        let directory = AgentFiles.openDirectory(settings)
+        guard directory >= 0 else { return false }
+        defer { close(directory) }
+        return AgentFiles.isAbsent("disable-formula-operations", in: directory)
+    }
+
+    let channel: FormulaChannel
+    let store: LinuxPolicyStore
+    let transport: any FormulaTransport
+    let report: LinuxReport
+    let binding: Data
+    let bootstrap: Data
+
+    init(report: LinuxReport, device: DeviceEnrollmentBindingV5) throws {
+        guard Self.released else { throw Unreleased() }
+        guard device.platform == "linux", device.deviceIdentityCustody == "root-key-file-root-signer/v1",
+            device.homebrewPrefix == "/home/linuxbrew/.linuxbrew", let transport = report.transport as? any FormulaTransport,
+            let binding = try report.state.read()
+        else { throw FormulaJob.Refusal.unavailable }
+        bootstrap = try PreviewFiles.bootstrap(in: report.settings)
+        var store = try LinuxPolicyStore(files: report.state, device: device, bootstrap: bootstrap)
+        store.formulaReader = true
+        let pending = try store.recover()?.pending
+        guard pending != nil || Self.enabled(in: report.settings) else { throw FormulaJob.Refusal.unavailable }
+        channel = try FormulaChannel()
+        self.store = store
+        self.transport = transport
+        self.report = report
+        self.binding = binding
+    }
+
+    private func currentBinding() throws {
+        guard try report.state.read() == binding, try PreviewFiles.bootstrap(in: report.settings) == bootstrap else { throw FormulaJob.Refusal.changed }
+    }
+
+    func run(session: KeptSession) async throws {
+        let driver = FormulaExecutor(
+            store: store, now: { UInt64(max(0, report.now().timeIntervalSince1970)) }, wait: { try await report.pause(1.1) },
+            policy: {
+                try currentBinding()
+                let answer = try await transport.effectivePolicy(credential: session.acquireSession())
+                guard answer.statusCode == 200 else { throw FormulaJob.Refusal.unavailable }
+                return answer.body
+            }, observe: channel.observe, resolve: channel.resolve,
+            launch: { job, candidate, expires in
+                try currentBinding()
+                guard Self.enabled(in: report.settings) else { throw FormulaJob.Refusal.changed }
+                try channel.launch(job, candidate, expires)
+            },
+            request: { route, body in
+                let answer = try await transport.formula(route, body: body, credential: session.acquireSession())
+                if case .poll = route, answer.statusCode == 204 { return Data() }
+                if answer.statusCode == 409 { throw FormulaJob.Refusal.changed }
+                guard answer.statusCode == 200, !answer.body.isEmpty else { throw FormulaJob.Refusal.unavailable }
+                return answer.body
+            }, currentDate: report.now, enabled: { Self.enabled(in: report.settings) })
+        try await driver.run()
+    }
+}
+#endif

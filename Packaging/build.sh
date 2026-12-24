@@ -43,14 +43,15 @@ sed -e "s/@VERSION@/$version/g" -e "s/@COMMIT@/$commit/g" "$source/brewmdm-launc
 install -D -m 0755 "$work/launcher" "$tree/usr/bin/brewmdm"
 install -m 0644 "$source/updates.py" "$tree/usr/lib/brewmdm/"
 install -D -m 0644 "$source/brewmdm.service" "$tree/usr/lib/systemd/system/brewmdm.service"
-for unit in brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer \
+for unit in brewmdm-formula.service brewmdm-inspect.service brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer \
     'brewmdm-refresh@.service' 'brewmdm-refresh@.timer'; do
     install -m 0644 "$source/$unit" "$tree/usr/lib/systemd/system/$unit"
 done
 # Always on, because it does nothing before the enrolment.
 install -d "$tree/usr/lib/systemd/system/timers.target.wants"
 ln -s ../brewmdm-report.timer "$tree/usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer"
-install -m 0755 "$source/brewmdm-refresh-cache" "$source/brewmdm-refresh-timer" "$tree/usr/lib/brewmdm/"
+install -m 0755 "$source/brewmdm-refresh-cache" "$tree/usr/libexec/"
+install -m 0755 "$source/brewmdm-refresh-timer" "$tree/usr/lib/brewmdm/"
 install -D -m 0644 "$source/brewmdm.conf" "$tree/usr/lib/sysusers.d/brewmdm.conf"
 install -D -m 0644 "$source/brewmdm-tmpfiles.conf" "$tree/usr/lib/tmpfiles.d/brewmdm.conf"
 

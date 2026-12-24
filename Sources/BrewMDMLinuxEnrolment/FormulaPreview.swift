@@ -16,8 +16,8 @@ struct PreviewFiles {
         guard device.platform == "linux", device.deviceIdentityCustody == "root-key-file-root-signer/v1",
             device.homebrewPrefix == "/home/linuxbrew/.linuxbrew"
         else { throw Refusal(text: "The enrolment does not name the Linux signer and standard Homebrew prefix.") }
-        guard ownsPrefix(service: service) else {
-            throw Refusal(text: "The brewmdm service must own the standard prefix. Check its parent directories, links and write permissions.")
+        guard ownsPrefix(service: service) || (root == "/" && FormulaRole.worker.user.map { ownsPrefix(service: $0) } == true) else {
+            throw Refusal(text: "The observer or dedicated formula service must own the standard prefix. Check its parent directories, links and write permissions.")
         }
         let trust = try Self.bootstrap(in: settings)
         guard let snapshot = try? LinuxReport.readSnapshot(directory: report, owner: 0) else {

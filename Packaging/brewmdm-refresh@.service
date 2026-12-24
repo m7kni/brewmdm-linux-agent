@@ -2,13 +2,13 @@
 Description=Refresh Homebrew metadata for the BrewMDM observer (as %i)
 Wants=network-online.target
 After=network-online.target
-ConditionFileIsExecutable=/home/linuxbrew/.linuxbrew/bin/brew
 
 [Service]
+SupplementaryGroups=brewmdm-prefix
 Type=oneshot
 # The instance name is the account that owns the Homebrew prefix. The script refuses any other.
 User=%i
-ExecStart=/usr/lib/brewmdm/brewmdm-refresh-cache
+ExecStart=/usr/libexec/brewmdm-refresh-cache
 CacheDirectory=brewmdm
 CacheDirectoryMode=0755
 TimeoutStartSec=15min
@@ -17,9 +17,10 @@ CapabilityBoundingSet=
 PrivateDevices=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ProtectHome=read-only
+ProtectHome=tmpfs
+BindReadOnlyPaths=-/home/linuxbrew/.linuxbrew
 # Homebrew takes its download locks here.
-ReadWritePaths=-/home/linuxbrew/.linuxbrew/var
+BindPaths=-/home/linuxbrew/.linuxbrew/var
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

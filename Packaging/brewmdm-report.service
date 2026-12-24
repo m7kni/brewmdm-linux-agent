@@ -6,6 +6,7 @@ ConditionPathExists=/var/lib/brewmdm/enrolment-binding.v5
 OnSuccess=brewmdm-agent.service
 
 [Service]
+SupplementaryGroups=brewmdm-prefix
 Type=oneshot
 User=brewmdm
 Group=brewmdm

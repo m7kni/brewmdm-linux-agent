@@ -16,7 +16,7 @@ package enum SignerHost {
     }
 
     /// No capability in any set, and no way to gain one.
-    static func hasNoPrivileges(status: String) -> Bool {
+    package static func hasNoPrivileges(status: String) -> Bool {
         ["CapInh", "CapPrm", "CapEff", "CapBnd", "CapAmb"].allSatisfy {
             field($0, in: status).flatMap { UInt64($0, radix: 16) } == 0
         } && field("NoNewPrivs", in: status) == "1"
@@ -87,7 +87,7 @@ package enum SignerHost {
 
     /// The user and group numbers of a local account. This reads the file itself, because the usual
     /// lookup can ask other services over sockets the signer may not use.
-    static func account(_ name: String, in accounts: String) -> (user: uid_t, group: gid_t)? {
+    package static func account(_ name: String, in accounts: String) -> (user: uid_t, group: gid_t)? {
         let lines = accounts.split(separator: "\n").map { $0.split(separator: ":", omittingEmptySubsequences: false) }
             .filter { $0[0] == name }
         guard lines.count == 1, lines[0].count == 7, let user = uid_t(lines[0][2]), let group = gid_t(lines[0][3]),

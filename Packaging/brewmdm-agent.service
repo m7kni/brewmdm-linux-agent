@@ -7,7 +7,8 @@ After=network-online.target
 # The signer answers only a process that started after it was ready. When it stops or is replaced,
 # this service and everything in it stops too.
 BindsTo=brewmdm-signer.service
-After=brewmdm-signer.service
+After=brewmdm-signer.service brewmdm-formula.service brewmdm-inspect.service
+Wants=brewmdm-formula.service brewmdm-inspect.service
 
 [Service]
 Type=oneshot
