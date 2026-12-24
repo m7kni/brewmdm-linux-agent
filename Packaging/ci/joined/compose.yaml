@@ -38,7 +38,7 @@ services:
 
   control-plane:
     # The tag moves and the digest does not. Old builds are deleted after 90 days, so keep the digest recent.
-    image: ${BREWMDM_PROOF_SERVER_IMAGE:-ghcr.io/m7kni/brewmdm-control-plane:main@sha256:a7c759a7e4a9fc82a318deeda7a38b50f4a5bb06431c916a6d89deb737ada504}
+    image: ${BREWMDM_PROOF_SERVER_IMAGE:-ghcr.io/m7kni/brewmdm-control-plane:main@sha256:e56edd0416706182e4e903ffe4049a4b2335e035a8f12b2b5eff6a3ef070ecd2}
     depends_on:
       postgres: {condition: service_healthy}
       provider: {condition: service_started}
