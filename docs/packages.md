@@ -26,6 +26,41 @@ runs. It discards inventory rather
 than writing device data to the journal. Use the CLI as an unprivileged user if you need
 the snapshot. See [observation prerequisites](observe.md) for the Homebrew trust boundary.
 
+## Check for Ubuntu security updates
+
+On Ubuntu 24.04, run the packaged command as an ordinary user. No enrolment or Homebrew
+installation is needed.
+
+```sh
+brewmdm updates
+brewmdm updates --json
+brewmdm updates --help
+```
+
+The command compares the installed Debian packages with APT's candidates using Debian version
+ordering and the machine's preferences. It includes a newer candidate only when the exact binary
+appears in the signed Ubuntu security pocket for this release. General updates, third-party
+repositories and extended support alone do not count. A package such as `jq` here is a Debian
+package, independent of any formula with the same name.
+
+The Debian package uses the system Python and `python3-apt`, APT, `gpgv` and `ubuntu-keyring`.
+The command verifies the cached release and package lists without refreshing them. A security
+index expires at its signed expiry or after 48 hours from publication, whichever comes first.
+If it is stale, check the host's normal APT refresh and clock before trying again.
+
+| Exit | Meaning |
+| --- | --- |
+| 0 | Complete scan with no applicable updates, or help requested |
+| 10 | Complete scan with updates, including held or blocked packages |
+| 1 | Assessment failed, for example because an index is missing or untrusted |
+| 2 | Incorrect arguments |
+| 3 | Stale security index |
+| 4 | Unsupported operating system |
+
+Only a complete scan contains an `updates` list. The JSON includes `localPreview: true` and may
+change. Eligibility describes the candidate and local package state. The command neither simulates
+an installation nor changes packages, and it sends nothing to the server.
+
 ## The device key signer
 
 The package installs `brewmdm-signer.service`. It starts with the agent service when you

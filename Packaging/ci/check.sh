@@ -27,7 +27,10 @@ machine=$(uname -m)
 for venue in deb rpm deb-resolute; do
     format=${venue%%-*}
     printf 'Package lifecycle venue: %s\n' "$venue"
-    docker build --iidfile "$work/$venue.iid" - < "$source/ci/Dockerfile.$venue"
+    # The assessment requires current signed indexes, even on a repeated local run.
+    options=()
+    if [[ $venue == deb ]]; then options+=(--no-cache); fi
+    docker build "${options[@]}" --iidfile "$work/$venue.iid" - < "$source/ci/Dockerfile.$venue"
     image=$(<"$work/$venue.iid")
     # Each Debian venue covers its own release; a base-image bump must not merge them.
     case "$venue" in
@@ -60,8 +63,8 @@ for venue in deb rpm deb-resolute; do
         fi
         tar -cf - -C "$work" runtime -C "$work/input" brewmdm brewmdm-agent brewmdm-signer \
             -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer brewmdm.conf brewmdm-tmpfiles.conf deb-postinst deb-prerm brewmdm.spec \
-            'brewmdm-refresh@.service' 'brewmdm-refresh@.timer' brewmdm-refresh-cache brewmdm-refresh-timer \
-            -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture \
+            'brewmdm-refresh@.service' 'brewmdm-refresh@.timer' brewmdm-refresh-cache brewmdm-refresh-timer updates.py \
+            -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture updates-test.py \
             | docker run --rm -i --pull=never --network none --security-opt no-new-privileges \
                 --entrypoint /bin/bash "$image" -euo pipefail -c '
                 mkdir /work; cd /work; tar --no-same-owner -xf -
