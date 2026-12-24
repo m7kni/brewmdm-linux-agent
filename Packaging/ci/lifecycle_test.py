@@ -195,6 +195,50 @@ time.sleep(30)
             self.assertIn("Console Policy failed with HTTP 503", result.stderr)
             self.assertNotIn("private response", result.stdout + result.stderr)
 
+    def test_audit_denials_fail_with_safe_fields_from_all_segments(self):
+        guest = Path(__file__).with_name("lifecycle-guest.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            script = r"""
+set -Eeuo pipefail
+ID=fedora
+boot=fixture
+say() { echo "$1"; }
+trap 'say "failed line $LINENO exit $?"' ERR
+getenforce() { echo Enforcing; }
+systemctl() { :; }
+auditctl() {
+    if [[ $1 == -s ]]; then printf 'enabled 1\nlost 0\n'; else echo "$2" >>audit.log; fi
+}
+eval "$(sed -n '/^audit_check() {/,/^}/p' "$1" | sed 's|/var/log/audit/||g')"
+audit_check
+"""
+            def check():
+                return subprocess.run(["bash", "-c", script, "guest", guest], cwd=root,
+                                      capture_output=True, text=True, timeout=5)
+
+            (root / "audit.log").write_text("type=AVC msg=avc: granted { read }\n")
+            self.assertEqual(check().returncode, 0)
+            (root / "audit.log.1").write_text(
+                'type=AVC msg=audit(1:1): avc:  denied  { read open } for pid=42 comm="ruby" '
+                'path="/private/token" scontext=system_u:system_r:init_t:s0 '
+                'tcontext=system_u:object_r:user_home_t:s0 tclass=file permissive=0\n')
+            (root / "audit.log").write_text(
+                'type=USER_AVC msg=audit(2:2): msg=\'avc: denied { send_msg } '
+                'comm="/private/key" tclass=dbus\'\n')
+            run = check()
+            self.assertNotEqual(run.returncode, 0)
+            self.assertEqual((root / "denials").read_text().strip(), "2")
+            self.assertNotIn("private", run.stdout)
+            output = io.StringIO()
+            with contextlib.redirect_stderr(output), self.assertRaises(RuntimeError):
+                self.replay(self.events[:2] + run.stdout.splitlines())
+            for field in ("type=AVC", "type=USER_AVC", "scontext=system_u:system_r:init_t:s0",
+                          "tcontext=system_u:object_r:user_home_t:s0", "tclass=file", "comm=ruby",
+                          "permission=read,open", "permission=send_msg", "tclass=dbus"):
+                self.assertIn(field, output.getvalue())
+            self.assertNotIn("private", output.getvalue())
+
     def guest_report(self, job, status=0, expected=0):
         # A successful oneshot has already been unloaded at the first poll.
         # Only the manager's journal distinguishes it from an earlier report.
@@ -279,6 +323,7 @@ brewmdm() { echo 'allowed locally'; }
 install() { :; }
 sha256sum() { echo digest; }
 say() { :; }
+audit_check() { :; }
 launches() { :; }
 inspected() { :; }
 wait_for() { stage=$1; }

@@ -135,6 +135,17 @@ def check_operations(stage, rows):
 def drive(guest, read, send, console, bootstrap):
     def receive():
         line = read()
+        if line.startswith("avc "):
+            while line.startswith("avc "):
+                record = re.fullmatch(
+                    r"avc (AVC|USER_AVC) ([a-zA-Z0-9_:.,?-]+) ([a-zA-Z0-9_:.,?-]+) "
+                    r"([a-z0-9_?]+) ([a-z0-9_,?]+) ([a-zA-Z0-9_.()+?-]{1,15})", line)
+                if not record:
+                    raise RuntimeError("Invalid guest denial diagnostics")
+                print(f"type={record[1]} scontext={record[2]} tcontext={record[3]} "
+                      f"tclass={record[4]} permission={record[5]} comm={record[6]}", file=sys.stderr)
+                line = read()
+            raise RuntimeError("Guest recorded SELinux denials")
         if line.startswith("report "):
             logs = []
             units = []
