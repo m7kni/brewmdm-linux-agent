@@ -214,6 +214,7 @@
       "inputs": [
         "libc.so.6",
         "libm.so.6",
+        "libmvec.so.1",
         "libresolv.so.2",
         "ld-linux-aarch64.so.1",
         "ld-linux-x86-64.so.2"
