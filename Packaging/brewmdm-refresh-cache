@@ -5,6 +5,10 @@ set -eu
 prefix=/home/linuxbrew/.linuxbrew
 cache=${CACHE_DIRECTORY:?run this through brewmdm-refresh@.service}/homebrew
 
+# Check as the instance user. On Fedora, systemd cannot follow the brew
+# symlink in a home directory. A timer can outlive the installation.
+[ -x "$prefix/bin/brew" ] || exit 0
+
 if [ "$(id -u)" -eq 0 ] || [ "$(id -un)" != "$(stat -c %U "$prefix")" ]; then
     echo "brewmdm: the cache refresh runs only as the non-root owner of $prefix" >&2
     exit 1
