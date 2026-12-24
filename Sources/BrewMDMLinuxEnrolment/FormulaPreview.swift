@@ -19,6 +19,14 @@ struct PreviewFiles {
         guard ownsPrefix(service: service) else {
             throw Refusal(text: "The brewmdm service must own the standard prefix. Check its parent directories, links and write permissions.")
         }
+        let trust = try Self.bootstrap(in: settings)
+        guard let snapshot = try? LinuxReport.readSnapshot(directory: report, owner: 0) else {
+            throw Refusal(text: "The local report snapshot is missing, unsafe or invalid.")
+        }
+        return try FormulaPreview.compare(policy, bootstrap: trust, device: device, inventory: snapshot, at: clock())
+    }
+
+    static func bootstrap(in settings: String) throws -> Data {
         let directory = AgentFiles.openDirectory(settings)
         guard directory >= 0 else { throw Refusal(text: "The policy trust directory cannot be opened.") }
         defer { close(directory) }
@@ -27,10 +35,7 @@ struct PreviewFiles {
             let trust = try? AgentFiles.read(
                 "policy-bootstrap.json", in: directory, owner: 0, forbidden: 0o7022, limit: EffectivePolicyV2Generated.outerIngressBytes)
         else { throw Refusal(text: "The root-owned policy bootstrap is missing, unreadable or unsafe.") }
-        guard let snapshot = try? LinuxReport.readSnapshot(directory: report, owner: 0) else {
-            throw Refusal(text: "The local report snapshot is missing, unsafe or invalid.")
-        }
-        return try FormulaPreview.compare(policy, bootstrap: trust, device: device, inventory: snapshot, at: clock())
+        return trust
     }
 
     /// Walk from / without following even an intermediate link. Another account must not be able to replace the prefix.
@@ -55,9 +60,9 @@ struct PreviewFiles {
 enum FormulaPreview {
     private static let maximumAge: TimeInterval = 2 * 60 * 60
 
-    static func compare(
+    static func verifiedTerms(
         _ policy: Data, bootstrap: Data, device: DeviceEnrollmentBindingV5, inventory: HomebrewInventorySnapshotV2, at now: Date
-    ) throws -> String {
+    ) throws -> SignedPolicyPreview {
         guard inventory.content.installed.casks.isEmpty, inventory.content.outdated.casks.isEmpty,
             !inventory.content.catalogueMetadata.contains(where: { $0.kind == .cask })
         else { throw Refusal(text: "Linux inventory cannot include casks.") }
@@ -73,6 +78,13 @@ enum FormulaPreview {
             !terms.forbiddenPackages.contains(where: { $0.kind == .cask }), !safety.contains(where: { $0.package.kind == .cask }),
             !terms.versionCeilings.contains(where: { $0.package.kind == .cask })
         else { throw Refusal(text: "Linux cannot preview a policy with cask terms.") }
+        return terms
+    }
+
+    static func compare(
+        _ policy: Data, bootstrap: Data, device: DeviceEnrollmentBindingV5, inventory: HomebrewInventorySnapshotV2, at now: Date
+    ) throws -> String {
+        let terms = try verifiedTerms(policy, bootstrap: bootstrap, device: device, inventory: inventory, at: now)
         let rules = terms.formulae
         var lines = [
             "Offline formula preview for revision \(terms.revision). No changes made. The server may have a newer policy.",

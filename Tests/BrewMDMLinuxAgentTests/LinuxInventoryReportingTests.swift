@@ -45,6 +45,20 @@ struct LinuxInventoryReportingTests {
         #expect(snapshots.map { $0.content.installed.formulae.map(\.identity.token) } == [["tree"], ["tree"]])
         #expect(snapshots.map { $0.content.installed.formulae.flatMap(\.installed).map(\.version) } == [["2.2.1"], ["2.2.2"]])
         #expect(snapshots.map { $0.content.outdated.formulae.map(\.currentVersion) } == [["2.2.4"], ["2.2.4"]])
+        for snapshot in snapshots {
+            let metadata = snapshot.content.catalogueMetadata
+            #expect(metadata.map(\.identity) == ["homebrew/core/tree"])
+            let detail = try #require(metadata.first)
+            #expect(detail.availableVersion == "2.2.4")
+            #expect(detail.description == "List a directory")
+            #expect(detail.availability.platform == "linux")
+            #expect(detail.availability.status == "bottle")
+            #if arch(arm64)
+            #expect(detail.availability.bottleTag == "arm64_linux")
+            #else
+            #expect(detail.availability.bottleTag == "x86_64_linux")
+            #endif
+        }
     }
 
     @Test func cancellationBeforeReportDoesNotCollectOrSend() async throws {
@@ -208,10 +222,19 @@ private func probeOutput(_ probe: LinuxHomebrewObservation.Probe, installed: Str
     switch probe {
     case .version: Data("Homebrew 4.6.0\n".utf8)
     case .cellar: Data("/home/linuxbrew/.linuxbrew/Cellar\n".utf8)
-    case .installed, .catalogue:
+    case .installed:
         Data(
             #"""
             {"formulae":[{"name":"tree","tap":"homebrew/core",
+              "installed":[{"version":"\#(installed)","installed_on_request":true}],
+              "linked_keg":"\#(installed)","keg_only":false,"pinned":false,"outdated":true}],
+              "casks":[]}
+            """#.utf8)
+    case .catalogue:
+        Data(
+            #"""
+            {"formulae":[{"name":"tree","tap":"homebrew/core","full_name":"tree","desc":"List a directory",
+              "versions":{"stable":"2.2.4","bottle":true},"bottle":{"stable":{"files":{"arm64_linux":{},"x86_64_linux":{},"all":{}}}},
               "installed":[{"version":"\#(installed)","installed_on_request":true}],
               "linked_keg":"\#(installed)","keg_only":false,"pinned":false,"outdated":true}],
               "casks":[]}

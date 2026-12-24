@@ -8,6 +8,7 @@ import Glibc
 /// What the daemon sends as an enrolled device: the shared clients' messages and its facts.
 package protocol LinuxReportTransport: DeviceHTTPTransport {
     func deviceFacts(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse
+    func effectivePolicy(credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse
 }
 
 /// Sends the observation that the report service left for the daemon, then the facts of the machine.
@@ -23,7 +24,9 @@ struct LinuxReport {
     static let name = "snapshot.json"
 
     var directory = Self.directory
+    var reports = LinuxBindingStore(directory: "/var/lib/brewmdm-report")
     var owner: uid_t = 0
+    var settings = AgentSettings.directory
     let key: any DeviceIdentitySigningKey
     let transport: any LinuxReportTransport
     var facts = LinuxDeviceFacts()
@@ -34,14 +37,14 @@ struct LinuxReport {
 
     /// Returns only when the server has the observation and the facts.
     func send(for device: DeviceEnrollmentBindingV5) async throws(AgentOutcome) {
-        let snapshot = try Self.readSnapshot(directory: directory, owner: owner)
         let session = KeptSession(
             client: DeviceSessionClient(
                 instanceId: device.instanceId, deviceId: device.deviceId, keyId: device.keyId,
                 proofBuilder: DeviceIdentityProofBuilder(signingKey: key), transport: transport,
                 idempotencyKey: { UUID().uuidString.lowercased() }))
+        let prepared = try await prepare(device: device, session: session)
         let client = HomebrewInventoryReportClient(
-            collect: { snapshot }, sessionAcquirer: session, transport: transport, sleep: pause)
+            collect: { prepared.snapshot }, sessionAcquirer: session, transport: prepared, sleep: pause)
         do {
             _ = try await client.report()
         } catch {
@@ -50,6 +53,52 @@ struct LinuxReport {
         // A machine that the record cannot describe still reports its packages.
         guard let body = facts.encoded(at: now()) else { return }
         try await sendFacts(body, session: session)
+    }
+
+    private func prepare(device: DeviceEnrollmentBindingV5, session: KeptSession) async throws(AgentOutcome) -> PreparedInventory {
+        do {
+            let folder = try reports.openDirectory()
+            defer { close(folder) }
+            guard flock(folder, LOCK_EX | LOCK_NB) == 0 else { throw AgentFiles.Unusable() }
+            let observation = try Self.readSnapshot(directory: directory, owner: owner)
+            let key = PreparedInventory.Key(device: device, observation: observation)
+            if let saved = try PreparedInventory.read(for: key, in: folder, owner: reports.owner, transport: transport) { return saved }
+            let snapshot = try await scoped(observation, device: device, session: session)
+            return try PreparedInventory.save(snapshot, for: key, in: folder, transport: transport)
+        } catch {
+            throw .unusableObservation
+        }
+    }
+
+    /// The console presents catalogue rows as policy terms. An installed package is not necessarily
+    /// in scope. Without fresh, independently verified terms, report only installed and outdated facts.
+    private func scoped(
+        _ observation: HomebrewInventorySnapshotV2, device: DeviceEnrollmentBindingV5, session: KeptSession
+    ) async throws(AgentOutcome) -> HomebrewInventorySnapshotV2 {
+        guard !observation.content.catalogueMetadata.isEmpty else { return observation }
+        var scope = Set<String>()
+        if let bootstrap = try? PreviewFiles.bootstrap(in: settings),
+            let credential = try? await session.acquireSession(),
+            let response = try? await transport.effectivePolicy(credential: credential)
+        {
+            if response.statusCode == 401 { await session.invalidateSession(rejectedCredential: credential) }
+            if response.statusCode == 200,
+                let terms = try? FormulaPreview.verifiedTerms(
+                    response.body, bootstrap: bootstrap, device: device, inventory: observation, at: now())
+            {
+                scope = Set(terms.formulae.allowed + terms.formulae.required)
+                    .subtracting(terms.formulae.prohibited)
+                    .intersection(terms.installedFormulae)
+            }
+        }
+        var snapshot = observation
+        snapshot.content.catalogueMetadata.removeAll { $0.kind != .formula || !scope.contains($0.identity) }
+        do {
+            snapshot.contentHash = try HomebrewInventoryConformance.contentHash(for: snapshot.content)
+            return snapshot
+        } catch {
+            throw .unusableObservation
+        }
     }
 
     private func sendFacts(_ body: Data, session: KeptSession) async throws(AgentOutcome) {
