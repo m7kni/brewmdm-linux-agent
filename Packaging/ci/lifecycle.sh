@@ -212,6 +212,28 @@ test ! -s err
 touch "$metadata"
 echo 'Stale Homebrew metadata refused, recent metadata accepted'
 
+# Homebrew selects a platform-specific index. A second architecture's copy
+# can be newer or older than the one this host actually reads.
+case "$machine" in
+    aarch64) native=arm64_linux; other=x86_64_linux ;;
+    x86_64) native=x86_64_linux; other=arm64_linux ;;
+esac
+local_index=$cache/internal/packages.$native.jws.json
+other_index=$cache/internal/packages.$other.jws.json
+cp "$metadata" "$local_index"
+cp "$metadata" "$other_index"
+touch -d '8 days ago' "$local_index"
+status=0
+observe --format=v2 >out 2>err || status=$?
+test "$status" = 1
+test ! -s out
+grep -Fx 'unavailable: staged Homebrew metadata is more than seven days old' err
+touch "$local_index"
+touch -d '8 days ago' "$other_index"
+observe --format=v2 >out 2>err
+grep -Fq '"currentVersion":"2.2.2"' out
+rm "$local_index" "$other_index"
+
 # Homebrew 7 omits untrusted formulae from the observer's installed JSON. The
 # owner's personal configuration cannot supply the observer's trust decision.
 touch /work/require-trust
