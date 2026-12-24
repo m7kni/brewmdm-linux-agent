@@ -138,11 +138,11 @@ privacy:
 
 # Run the complete local gate.
 [group('check')]
-check: fmt-check lint test policy-check manifest-check hygiene-check
+check: fmt-check lint test policy-check manifest-check hygiene-check test-release
 
 # Run the fast local gate (no Swift): justfile format, policy tests, policy and hygiene checks.
 [group('check')]
-check-fast: fmt-check test policy-check hygiene-check
+check-fast: fmt-check test policy-check hygiene-check test-release
 
 # CI-only entry points keep each job's executable step to one Just invocation.
 [private]
@@ -233,3 +233,8 @@ _ci-packages archive:
 _ci-systemd package:
     @if [[ -n "${BREWMDM_PROOF_SERVER_IMAGE:-}" && ! "$BREWMDM_PROOF_SERVER_IMAGE" =~ ^[a-z0-9][a-zA-Z0-9._:/-]*@sha256:[0-9a-f]{64}$ ]]; then echo 'expected a control plane image pinned by digest' >&2; exit 2; fi
     @sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,BREWMDM_PROOF_SERVER_IMAGE bash Packaging/ci/systemd-proof.sh {{ quote(package) }}
+
+# Resolve the source tag, prepare checksums or publish the verified packages.
+[private]
+_release *args:
+    @python3 -I Packaging/ci/release.py "$@"

@@ -14,10 +14,17 @@ report_timer=/usr/lib/systemd/system/brewmdm-report.timer
 sysusers=/usr/lib/sysusers.d/brewmdm.conf
 cli=/usr/bin/brewmdm
 
-# Both inputs contain the same real CLI. Only the package version changes.
-for version in 0.0.1 0.0.2; do
-    BREWMDM_PACKAGE_FAST=1 bash build.sh "$format" "$version" runtime packages
-done
+# Ordinary CI and the first release have no previous published installer.
+version=$3
+previous=$4
+if [[ -z "$previous" ]]; then
+    previous=0.0.1
+    BREWMDM_PACKAGE_FAST=1 bash build.sh "$format" "$previous" runtime packages
+fi
+if [[ $version == 0.0.2 ]]; then export BREWMDM_PACKAGE_FAST=1; fi
+if [[ $format != deb || ! -f packages/brewmdm_${version}_$(dpkg --print-architecture).deb ]]; then
+    bash build.sh "$format" "$version" runtime packages
+fi
 
 install_version() {
     local version=$1 arch installed
@@ -98,15 +105,37 @@ assert_installed() {
     grep -Fxq 'This device is not enrolled.' agent.err
 }
 
-install_version 0.0.1
-assert_installed
+install_version "$previous"
+# The throwaway older package contains today's binaries. A prior release need not.
+if [[ -z $4 ]]; then assert_installed; fi
 uid=$(id -u brewmdm)
 gid=$(id -g brewmdm)
 # This is administrator-owned, not package-owned.
 settings=/etc/systemd/system/brewmdm.service.d/90-local.conf
 install -D -m 0644 local.conf.fixture "$settings"
 
-install_version 0.0.2
+# The real services refuse containers. Seed the three persistent enrolment
+# files with distinct inert bytes and check content, ownership and modes.
+binding=/var/lib/brewmdm
+identity=/var/lib/brewmdm-identity
+install -d -m 0700 -o brewmdm -g brewmdm "$binding"
+install -d -m 0700 "$identity"
+for file in "$binding/enrolment-binding.v5" "$identity/device-key.v1" "$identity/device-key.public.v1"; do
+    printf 'preserve %s\n' "$file" > "$file"
+    chmod 0600 "$file"
+done
+chown brewmdm:brewmdm "$binding/enrolment-binding.v5"
+enrolment() {
+    stat -c '%n %U:%G %a %F' "$binding" "$identity" "$binding/enrolment-binding.v5" "$identity"/device-key*.v1
+    sha256sum "$binding/enrolment-binding.v5" "$identity"/device-key*.v1
+}
+enrolment >before-upgrade
+install_version "$version"
+enrolment >after-upgrade
+cmp before-upgrade after-upgrade
+echo "Preserved enrolment during $previous to $version upgrade"
+rm "$binding/enrolment-binding.v5" "$identity/device-key.v1" "$identity/device-key.public.v1"
+rmdir "$binding" "$identity"
 assert_installed
 test "$(id -u brewmdm)" = "$uid"
 test "$(id -g brewmdm)" = "$gid"

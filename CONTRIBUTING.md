@@ -113,6 +113,23 @@ addresses, account or tenant ids. Use the shape instead of the instance (`user@e
   instructions for it to follow.
 - You are responsible for what the agent writes. Read the diff before you push.
 
+## Release packages
+
+Publishing a version with release-please starts CI for its tag. The native jobs build the
+tagged source, check upgrades on each distribution and stage four packages. A separate job
+attests their checksums. The release writer verifies each attestation before moving the
+release to draft, then checks GitHub’s asset digests before publishing it again.
+
+To attach packages to an existing tag or recover an interrupted upload, choose **Actions →
+CI → Run workflow**, select **main** and enter the tag in **release_tag**. For example,
+run `gh workflow run ci.yml --ref main -f release_tag=v0.1.0`. The tag must exist. The run
+uses the selected tag’s programs and packaging script with the current upgrade test.
+A retry verifies an already complete release and leaves its downloads intact. If the run
+stopped during upload, leave the draft in place for the retry.
+
+Check Swift runtime redistribution notices before publishing. Follow the
+[package guide](docs/packages.md#download-and-verify-a-package) to verify a download.
+
 ## Reporting a security problem
 
 Do not open an issue. Report it privately from the repository's Security tab with "Report a

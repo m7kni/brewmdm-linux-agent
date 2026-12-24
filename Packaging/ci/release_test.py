@@ -1,5 +1,7 @@
 """Exercise the release commands with GitHub replaced by an in-memory release."""
+from contextlib import redirect_stdout
 import hashlib
+from io import StringIO
 import json
 from pathlib import Path
 import subprocess
@@ -8,6 +10,17 @@ import unittest
 from unittest.mock import patch
 
 import release
+
+
+class TagsTest(unittest.TestCase):
+    def test_annotated_tag_and_numeric_predecessor(self):
+        refs = {"v0.9.1": "1" * 40, "v0.10.1": "2" * 40, "v0.10.1^{}": "3" * 40,
+                "v0.10.0": "4" * 40, "v0.10.2": "5" * 40}
+        with patch("release.tags", return_value=refs), redirect_stdout(StringIO()) as out:
+            release.resolve("v0.10.1")
+            self.assertEqual(out.getvalue().splitlines(), ["tag=v0.10.1", "commit=" + "3" * 40, "previous=v0.10.0"])
+            with self.assertRaises(ValueError):
+                release.resolve("v0.10.2\nprevious=v0.10.1")
 
 
 class ReleaseTest(unittest.TestCase):
@@ -26,6 +39,7 @@ class ReleaseTest(unittest.TestCase):
             (self.folder / name).write_text(name)
         self.remote = dict(id=1, tag_name=self.tag, draft=False, immutable=False, assets=[])
         self.uploads = 0
+        self.published = {}
         self.interrupt = False
         self.corrupt = False
         self.ref = self.commit
@@ -37,6 +51,10 @@ class ReleaseTest(unittest.TestCase):
         if args[:2] == ("attestation", "verify"):
             self.verified.add(Path(args[2]).name)
             return ""
+        if args[:2] == ("release", "download"):
+            for name, body in self.published.items():
+                (Path(args[-1]) / name).write_bytes(body)
+            return ""
         if args[:2] == ("release", "upload"):
             self.assertTrue(self.remote["draft"])
             self.assertEqual(self.verified, self.packages)
@@ -45,6 +63,7 @@ class ReleaseTest(unittest.TestCase):
             for arg in args:
                 path = Path(arg)
                 if path.name in self.packages | {"SHA256SUMS"}:
+                    self.published[path.name] = path.read_bytes()
                     digest = hashlib.sha256(path.read_bytes()).hexdigest()
                     self.remote["assets"].append(dict(name=path.name, state="uploaded", size=path.stat().st_size,
                                                       digest="sha256:" + ("0" * 64 if self.corrupt else digest)))
@@ -88,6 +107,25 @@ class ReleaseTest(unittest.TestCase):
         self.assertFalse(self.remote["draft"])
         self.publish()
         self.assertEqual(self.uploads, 2)
+
+    def test_damaged_published_package_is_reported_without_replacing_it(self):
+        release.prepare(self.tag, self.folder)
+        self.publish()
+        self.published[sorted(self.packages)[0]] = b"damaged"
+        with self.assertRaises(ValueError):
+            self.publish()
+        self.assertFalse(self.remote["draft"])
+        self.assertEqual(self.uploads, 1)
+
+    def test_refuses_to_upload_if_the_release_stays_public(self):
+        release.prepare(self.tag, self.folder)
+        def refuse_draft(*args):
+            if "draft=true" in args:
+                return json.dumps(self.remote)
+            return self.github(*args)
+        with patch("release.gh", refuse_draft), self.assertRaises(ValueError):
+            self.publish()
+        self.assertEqual(self.uploads, 0)
 
     def test_bad_remote_digest_never_publishes(self):
         release.prepare(self.tag, self.folder)
