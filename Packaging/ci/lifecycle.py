@@ -7,6 +7,7 @@ import re
 import signal
 import subprocess
 import sys
+import tempfile
 
 
 # The first serial port also carries firmware, cloud-init and arbitrary package output.
@@ -48,6 +49,18 @@ def event(entry):
     return None
 
 
+def boot_event(line):
+    # Only copy fixed markers. The rest of the console can include credentials.
+    match = re.search(r"BdsDxe: (?:loading|starting|failed to load|failed to start) Boot[0-9A-Fa-f]{4}", line)
+    if match:
+        return match[0]
+    for marker in ("Kernel panic", "Linux version", "Cloud-init v.", "Emergency mode",
+                   "VFS: Unable to mount root fs", "UEFI Interactive Shell", "No bootable device"):
+        if marker in line:
+            return marker
+    return None
+
+
 def journal(path):
     records = deque(maxlen=300)
     if path.exists():
@@ -56,10 +69,14 @@ def journal(path):
             stream.seek(max(0, path.stat().st_size - 4 * 1024 * 1024))
             for raw in stream:
                 if not raw.startswith(b"{"):
+                    if marker := boot_event(raw.decode("utf-8", "replace")):
+                        records.append("Console " + marker)
                     continue
                 try:
                     entry = json.loads(raw)
                 except (ValueError, RecursionError):
+                    continue
+                if not isinstance(entry, dict):
                     continue
                 unit = entry.get("UNIT", entry.get("_SYSTEMD_UNIT"))
                 if not isinstance(unit, str) or unit not in UNITS:
@@ -193,6 +210,47 @@ def browser(action):
     return result.stdout
 
 
+def evidence(stream):
+    # Firmware writes terminal escapes and boot messages to both serial ports.
+    # Ignore unframed bytes, including fragments of long lines, within the boot alarm.
+    start = True
+    while line := stream.readline(256):
+        if start and line.startswith("BREWMDM "):
+            if not line.endswith("\n"):
+                raise RuntimeError("Incomplete guest evidence")
+            return line.removeprefix("BREWMDM ").removesuffix("\n")
+        start = line.endswith("\n")
+    return ""
+
+
+def diagnose(vm, errors):
+    try:
+        status = vm.wait(timeout=1)
+    except subprocess.TimeoutExpired:
+        vm.kill()
+        status = vm.wait()
+        print("QEMU was still running when the driver stopped it", file=sys.stderr)
+    print(f"QEMU exited with status {status}", file=sys.stderr)
+    # Keep stderr out of the protocol pipe. A guest can produce arbitrary text,
+    # so expose only recognised diagnostics, never paths or command lines.
+    errors.seek(max(0, errors.tell() - 65536))
+    lines = errors.read().decode("utf-8", "replace").splitlines()
+    if not lines:
+        print("QEMU stderr was empty", file=sys.stderr)
+    for line in lines[-12:]:
+        failure = re.search(
+            r"(?:failed to initialize kvm|Could not access KVM kernel module): "
+            r"(?:Permission denied|No such file or directory|Operation not permitted|Device or resource busy)",
+            line)
+        label = next((part for part in (
+            "Could not open", "Permission denied", "No such file or directory", "Cannot allocate memory",
+            "cannot set up guest memory", "invalid accelerator", "doesn't support requested feature",
+            "unable to find CPU model", "Image is not in qcow2 format", "Failed to get write lock",
+            "KVM internal error", "KVM entry failed", "terminating on signal",
+        ) if part in line), "unrecognised output withheld")
+        print("QEMU stderr:", failure[0] if failure else label, file=sys.stderr)
+
+
 def main(guest, command):
     def control(*args):
         return subprocess.check_output(["docker", "compose", *args], text=True, stderr=subprocess.DEVNULL, timeout=240).strip()
@@ -211,7 +269,9 @@ def main(guest, command):
     def boot_timeout(_signum, _frame):
         raise TimeoutError("No guest response within five minutes of boot")
 
-    with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as vm:
+    with tempfile.TemporaryFile() as errors, subprocess.Popen(
+        command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=errors, text=True, errors="replace"
+    ) as vm:
         try:
             def send(label):
                 print(label, file=vm.stdin, flush=True)
@@ -219,7 +279,7 @@ def main(guest, command):
                     signal.alarm(300)
 
             def read():
-                line = vm.stdout.readline(128).strip()
+                line = evidence(vm.stdout)
                 signal.alarm(0)
                 return line
 
@@ -228,10 +288,12 @@ def main(guest, command):
             drive(guest, read, send, console, bootstrap)
             if vm.wait(timeout=90):
                 raise RuntimeError("Guest did not shut down cleanly")
+        except BaseException:
+            signal.alarm(0)
+            diagnose(vm, errors)
+            raise
         finally:
             signal.alarm(0)
-            if vm.poll() is None:
-                vm.kill()
 
 
 if __name__ == "__main__":

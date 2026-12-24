@@ -32,7 +32,7 @@ runcmd:
   - |
     set -eu
     stage=journal
-    trap 'echo "cloud-init $stage exit $?" > /dev/ttyS1' EXIT
+    trap 'printf "\nBREWMDM cloud-init %s exit %s\n" "$stage" "$?" > /dev/ttyS1' EXIT
     if command -v restorecon >/dev/null; then
         restorecon -F /etc/systemd/system/lifecycle*.service
     fi
