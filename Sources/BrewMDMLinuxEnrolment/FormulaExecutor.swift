@@ -23,10 +23,11 @@ struct FormulaExecutor {
     let policy: () async throws -> Data
     let observe: () throws -> Data
     let resolve: (FormulaJob) throws -> FormulaJob.Candidate?
-    let launch: (FormulaJob, FormulaJob.Candidate?, UInt64) throws -> Void
+    let launch: (FormulaJob, FormulaJob.Candidate?, FormulaDeadline) throws -> Void
     let request: (FormulaRoute, Data) async throws -> Data
     var currentDate: (() -> Date)?
     let enabled: () -> Bool
+    var bootTime: () throws -> UInt64 = FormulaDeadline.now
     var checkpoint: (Step) throws -> Void = { _ in }
 
     func run() async throws {
@@ -37,20 +38,28 @@ struct FormulaExecutor {
                 return try await deliver(pending.offer, bytes)
             case .startAccepted, .awaitingInventory, .observed:
                 return try await finish(pending, live: nil, exited: false)
-            default: return try await prepare(pending)
+            default:
+                // A recovered offer has no live monotonic deadline. If a start
+                // could have reached the server, replay just that request.
+                if try store.execution()?.startRequest != nil {
+                    return try await start(pending.offer, deadline: nil)
+                }
+                return try await refuse(pending.offer)
             }
         }
         guard enabled() else { return }
         let bytes = try await request(.poll, Data())
         guard !bytes.isEmpty else { return }
+        let receivedAt = try bootTime()
         let offer = try decodeOperationOfferV1(bytes)
-        guard offer.targetBinding == store.binding, verifyOperationOfferDigestV1(offer), now() >= offer.offeredAt, now() < offer.leaseExpiresAt else {
+        guard offer.targetBinding == store.binding, verifyOperationOfferDigestV1(offer) else {
             throw FormulaJob.Refusal.invalid
         }
-        _ = try await verify(offer, observation: observe())
+        let deadline = try FormulaDeadline(expires: offer.leaseExpiresAt, serverTime: offer.offeredAt, receivedAt: receivedAt)
+        _ = try await verify(offer, observation: observe(), deadline: deadline)
         try store.record(offer, phase: .received, at: now())
         try checkpoint(.received)
-        try await prepare(entry())
+        try await prepare(offer, deadline: deadline)
     }
 
     private func entry() throws -> OperationEvidence {
@@ -58,11 +67,13 @@ struct FormulaExecutor {
         return value
     }
 
-    private func verify(_ offer: OperationOfferV1, observation: Data) async throws -> FormulaPlanInputs {
+    private func verify(_ offer: OperationOfferV1, observation: Data, deadline: FormulaDeadline) async throws -> FormulaPlanInputs {
         let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: observation)
         let bytes = try await policy()
         let terms = try store.catalogueTerms(bytes, inventory: snapshot, at: currentDate?() ?? Date(timeIntervalSince1970: Double(now())))
-        guard let floor = try store.recover()?.floor, (2...4).contains(floor.version), floor.identity == offer.policyIdentity, now() < offer.leaseExpiresAt else {
+        guard let floor = try store.recover()?.floor, (2...4).contains(floor.version), floor.identity == offer.policyIdentity,
+            try bootTime() < deadline.bootNanoseconds
+        else {
             throw FormulaJob.Refusal.changed
         }
         return FormulaPlanInputs(snapshot: snapshot, terms: terms)
@@ -73,54 +84,50 @@ struct FormulaExecutor {
         let terms: SignedPolicyPreview
     }
 
-    private func inspect(_ offer: OperationOfferV1, _ observation: Data) async throws -> FormulaPlan {
-        let inputs = try await verify(offer, observation: observation)
+    private func inspect(_ offer: OperationOfferV1, _ observation: Data, deadline: FormulaDeadline) async throws -> FormulaPlan {
+        let inputs = try await verify(offer, observation: observation, deadline: deadline)
         return try FormulaPlan(offer: offer, terms: inputs.terms, inventory: inputs.snapshot, resolve: resolve)
     }
 
-    private func prepare(_ pending: OperationEvidence) async throws {
-        let offer = pending.offer
-        // A reserved request might already have reached the server. Reconcile its
-        // receipt, even when the operator has since stopped new work.
-        if !enabled() || now() >= offer.leaseExpiresAt, try store.execution()?.startRequest == nil { return try await refuse(offer) }
-        if case .received = pending.phase {
-            let bytes: Data
-            let checked: FormulaPlan
-            do {
-                bytes = try observe()
-                checked = try await inspect(offer, bytes)
-            } catch { return try await refuse(offer) }
-            // Homebrew may have spent the rest of the lease resolving the candidate.
-            let time = now()
-            guard time < offer.leaseExpiresAt else { return try await refuse(offer) }
-            try store.record(
-                offer, phase: .preflightAccepted(plan: LinuxPolicyStore.encoded(checked.plan), preState: bytes),
-                at: time, execution: FormulaRecord(preparedAt: time, candidate: checked.candidate))
-            try checkpoint(.prepared)
-        }
-        try await start(offer)
+    private func prepare(_ offer: OperationOfferV1, deadline: FormulaDeadline) async throws {
+        guard enabled() else { return try await refuse(offer) }
+        let bytes: Data
+        let checked: FormulaPlan
+        do {
+            bytes = try observe()
+            checked = try await inspect(offer, bytes, deadline: deadline)
+        } catch { return try await refuse(offer) }
+        let time = now()
+        guard try bootTime() < deadline.bootNanoseconds else { return try await refuse(offer) }
+        try store.record(
+            offer, phase: .preflightAccepted(plan: LinuxPolicyStore.encoded(checked.plan), preState: bytes),
+            at: time, execution: FormulaRecord(preparedAt: time, candidate: checked.candidate))
+        try checkpoint(.prepared)
+
+        guard try bootTime() < deadline.bootNanoseconds else { return try await refuse(offer) }
+        let journal = try journalDigest(offer)
+        let ack = OperationAcknowledgementRequestV1(
+            operationId: offer.operationId, deliveryAttemptId: offer.deliveryAttemptId,
+            offerDigest: offer.offerDigest, journalDigest: journal, acknowledgedAt: time)
+        let reply: Data
+        do { reply = try await request(.acknowledge(offer.operationId), wire(ack)) } catch FormulaJob.Refusal.changed { return try await refuse(offer) }
+        let receivedAt = try bootTime()
+        let receipt = try decodeOperationAcknowledgementReceiptV1(reply)
+        guard receipt.journalDigest == journal else { throw FormulaJob.Refusal.invalid }
+        let remaining = try FormulaDeadline(expires: offer.leaseExpiresAt, serverTime: receipt.acceptedAt, receivedAt: receivedAt)
+        guard receivedAt < deadline.bootNanoseconds else { return try await refuse(offer) }
+        try store.record(offer, phase: .startPending(acknowledgement: reply), at: now())
+        try checkpoint(.acknowledged)
+        try await start(offer, deadline: deadline.shortened(by: remaining))
     }
 
-    private func start(_ offer: OperationOfferV1) async throws {
-        var value = try entry()
+    private func start(_ offer: OperationOfferV1, deadline: FormulaDeadline?) async throws {
+        let value = try entry()
         guard let record = try store.execution(), value.events.count >= 2,
             case .preflightAccepted(let plan, let pre) = value.events[1]
         else { throw FormulaJob.Refusal.unavailable }
         let state = try FormulaPlan.state(HomebrewInventoryConformance.decodeSnapshotV2(from: pre))
         let journal = try journalDigest(offer)
-        if case .preflightAccepted = value.phase {
-            guard now() < offer.leaseExpiresAt else { return try await refuse(offer) }
-            let ack = OperationAcknowledgementRequestV1(
-                operationId: offer.operationId, deliveryAttemptId: offer.deliveryAttemptId,
-                offerDigest: offer.offerDigest, journalDigest: journal, acknowledgedAt: record.preparedAt)
-            let bytes: Data
-            do { bytes = try await request(.acknowledge(offer.operationId), wire(ack)) } catch FormulaJob.Refusal.changed { return try await refuse(offer) }
-            guard try decodeOperationAcknowledgementReceiptV1(bytes).journalDigest == journal else { throw FormulaJob.Refusal.invalid }
-            guard now() < offer.leaseExpiresAt else { return try await refuse(offer) }
-            try store.record(offer, phase: .startPending(acknowledgement: bytes), at: now())
-            try checkpoint(.acknowledged)
-            value = try entry()
-        }
         guard case .startPending(let ack) = value.phase else { throw FormulaJob.Refusal.invalid }
         let start = try OperationStartRequestV1(
             operationId: offer.operationId, deliveryAttemptId: offer.deliveryAttemptId,
@@ -133,36 +140,40 @@ struct FormulaExecutor {
             // A previous request may already have committed. Only the identical replay can tell.
             before = nil
         } else {
+            guard let deadline else { return try await refuse(offer) }
             do {
-                let fresh = try await inspect(offer, observe())
+                let fresh = try await inspect(offer, observe(), deadline: deadline)
                 guard try LinuxPolicyStore.encoded(fresh.plan) == plan, fresh.preState == state, fresh.candidate == record.candidate,
-                    now() < offer.leaseExpiresAt
+                    try bootTime() < deadline.bootNanoseconds
                 else { throw FormulaJob.Refusal.changed }
                 before = fresh
             } catch { return try await refuse(offer) }
             guard enabled() else { return try await refuse(offer) }
-            try store.reserveStart(offer, bytes: startBytes, at: now())
+            try store.reserveStart(offer, bytes: startBytes, deadline: deadline, bootTime: bootTime)
             try checkpoint(.startRequested)
         }
         let receipt: Data
         do { receipt = try await request(.start(offer.operationId), startBytes) } catch FormulaJob.Refusal.changed { return try await refuse(offer) }
         try store.record(offer, phase: .startAccepted(receipt: receipt), at: now())
         try checkpoint(.startAccepted)
+        guard let deadline, let before else {
+            return try await finish(entry(), live: nil, exited: false)
+        }
         var live: FormulaPlan?
         var exited = false
         do {
             guard enabled() else { throw FormulaJob.Refusal.changed }
-            let fresh = try await inspect(offer, observe())
+            let fresh = try await inspect(offer, observe(), deadline: deadline)
             guard try LinuxPolicyStore.encoded(fresh.plan) == plan, fresh.preState == state, fresh.candidate == record.candidate,
-                now() < offer.leaseExpiresAt
+                try bootTime() < deadline.bootNanoseconds
             else { throw FormulaJob.Refusal.changed }
-            if let mutation = (before ?? fresh).mutation {
+            if let mutation = before.mutation {
                 try mutation.recheckAfterStart(state: fresh.preState, policy: fresh.policy, prediction: fresh.plan)
             }
             // Resolution can use the network. Check the server head once more before handoff.
-            _ = try await verify(offer, observation: pre)
+            _ = try await verify(offer, observation: pre, deadline: deadline)
             live = fresh
-            if !fresh.satisfied { try launch(fresh.job, fresh.candidate, offer.leaseExpiresAt) }
+            if !fresh.satisfied { try launch(fresh.job, fresh.candidate, deadline) }
             exited = true
         } catch {
             // A lost worker reply cannot establish failure or success.
