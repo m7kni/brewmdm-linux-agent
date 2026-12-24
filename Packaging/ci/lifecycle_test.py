@@ -253,6 +253,84 @@ report "$expected"
         with self.assertRaisesRegex(RuntimeError, "exit 26.*exit-code.*machine ID is missing or changed"):
             self.replay(self.events[:2] + run.stdout.splitlines())
 
+    def test_worker_and_inspector_change_catalogues_together_after_retry(self):
+        # Run the guest's recipe setup through the upgrade handoff with a
+        # disposable prefix. The observer uses the local tap until refresh.
+        guest = Path(__file__).with_name("lifecycle-guest.sh")
+        script = r"""
+set -euo pipefail
+exec 3>&1 >/dev/null
+prefix=$PWD/prefix
+worker_home=$PWD/home
+tap=$prefix/tap
+ID=ubuntu
+mkdir -p "$prefix" "$worker_home"
+touch authorisation
+owner() {
+    case "$1" in
+        mkdir|tee) "$@" ;;
+        *) if [[ $2 == info ]]; then echo '{"formulae":[{"versions":{"stable":"2.2.1"}}]}'; fi ;;
+    esac
+}
+systemctl() {
+    if [[ $* == "start brewmdm-refresh@"* ]]; then touch published; fi
+}
+brewmdm() { echo 'allowed locally'; }
+install() { :; }
+sha256sum() { echo digest; }
+say() { :; }
+launches() { :; }
+inspected() { :; }
+wait_for() { stage=$1; }
+report() {
+    if [[ $stage == install ]]; then
+        mkdir -p "$prefix/Cellar/tree/2.2.1"
+        echo 'PROOF discarded committed result reply' > journal
+    elif [[ $stage == retry ]]; then
+        echo 'PROOF identical retry' > journal
+    fi
+    worker=api
+    if [[ -f $worker_home/.homebrew/brew.env && -d $tap ]]; then worker=tap; fi
+    inspector=tap
+    if [[ -e published ]]; then inspector=api; fi
+    echo "$stage $worker $inspector" >&3
+}
+eval "$(sed -n '/^    owner ln -s /,/^    wait_for upgrade$/p' "$1")"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            run = subprocess.run(["bash", "-c", script, "guest", guest], cwd=tmp,
+                                 capture_output=True, text=True, timeout=5)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout.splitlines(),
+                         ["trust tap tap", "cancel tap tap", "install tap tap", "retry tap tap", "retry api api"])
+
+    def test_empty_inspection_matches_removal_evidence(self):
+        guest = Path(__file__).with_name("lifecycle-guest.sh")
+        with tempfile.TemporaryDirectory() as tmp:
+            # The proof hook separates the verb and the joined versions with a space.
+            Path(tmp, "journal").write_text("PROOF inspected uninstall \n")
+            run = subprocess.run(["bash", "-ec", r"""
+say() { echo "$1"; }
+eval "$(sed -n '/^inspected() {/,/^}/p' "$1")"
+inspected uninstall
+""", "guest", guest], cwd=tmp, capture_output=True, text=True, timeout=5)
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertEqual(run.stdout, "inspected uninstall\n")
+
+    def test_failed_verdict_shows_only_safe_operation_fields(self):
+        operation = {"kind": "homebrew-install", "target": {"kind": "formula", "identity": "homebrew/core/tree"}}
+        rows = [{"operation": operation, "targetCounts": {state: 1}, "operationId": "private"}
+                for state in ("cancelled", "failed")]
+        with self.assertRaises(RuntimeError) as error:
+            check_operations("Installed", rows)
+        self.assertIn("install cancelled", str(error.exception))
+        self.assertIn("install failed", str(error.exception))
+        self.assertNotIn("private", str(error.exception))
+        rows[1]["targetCounts"] = {"private": 1}
+        with self.assertRaises(RuntimeError) as error:
+            check_operations("Installed", rows)
+        self.assertNotIn("private", str(error.exception))
+
     def test_console_and_guest_order(self):
         self.assertEqual(self.replay(self.events), [
             "trust", "Cancel", "cancel", "Cancelled", "Install", "install", "Installed",
