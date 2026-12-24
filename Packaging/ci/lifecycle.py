@@ -38,6 +38,16 @@ def event(entry):
         ("certificate verify failed|certificate problem", "certificate verification failed"),
         ("formula operations unavailable", "formula reader unavailable"),
         ("formula operation could not finish", "formula operation incomplete"),
+        ("This device is not enrolled[.]", "not enrolled"), ("stored enrolment is damaged", "damaged enrolment"),
+        ("Homebrew inventory could not be read", "inventory unreadable"),
+        ("This device is enrolled[.]", "enrolled"), ("could not start safely", "unsafe start"),
+        ("could not confirm delivery", "delivery unconfirmed"),
+        ("did not confirm the last report", "report refused"),
+        ("could not prepare its report", "report preparation failed"),
+        ("could not prepare device facts", "device facts unavailable"),
+        ("delivery of device facts is uncertain", "device facts unconfirmed"),
+        ("machine ID is missing or changed", "machine ID is missing or changed"),
+        ("report could not be stored", "report storage full"),
         ("device key service did not answer", "signer unavailable"),
         ("no usable observation", "missing inventory"), ("refused the token", "enrolment refused"),
         ("service isolation or socket", "service isolation or socket unavailable"),
@@ -115,6 +125,25 @@ def check_operations(stage, rows):
 def drive(guest, read, send, console, bootstrap):
     def receive():
         line = read()
+        if line.startswith("report "):
+            logs = []
+            units = []
+            for _ in range(9):
+                if line.startswith("report log "):
+                    label = event({"MESSAGE": line.removeprefix("report log ")})
+                    if label:
+                        logs.append(label)
+                elif re.fullmatch(r"report unit brewmdm-(?:agent|report) exit [0-9]{1,3} result "
+                                  r"(?:success|exit-code|signal|core-dump|timeout|resources|protocol|"
+                                  r"watchdog|start-limit-hit|oom-kill)", line):
+                    units.append(line.removeprefix("report unit "))
+                elif re.fullmatch(r"report failed expected [0-9]{1,3} job "
+                                  r"(?:done|failed|missing|dependency|timeout|canceled|unexpected)", line):
+                    raise RuntimeError("Guest " + ", ".join([line, *units, *logs]))
+                else:
+                    break
+                line = read()
+            raise RuntimeError("Invalid guest report diagnostics")
         if line == "failed line 0":
             raise RuntimeError("Guest cloud-init setup failed")
         if re.fullmatch(r"cloud-init (?:journal|mount|copy|start) exit [0-9]{1,3}", line):

@@ -45,28 +45,57 @@ audit_check() {
     fi
 }
 report() {
-    local before current actual result
-    before=$(systemctl show brewmdm-agent -p InvocationID --value)
-    systemctl start brewmdm-report
-    for _ in $(seq 600); do
-        current=$(systemctl show brewmdm-agent -p InvocationID --value)
-        case $(systemctl show brewmdm-agent -p ActiveState --value) in
-            failed|inactive)
-                if [[ $before != "$current" ]]; then
-                    journalctl --sync
-                    journalctl -b -u brewmdm-agent -o cat > journal
-                    actual=$(systemctl show brewmdm-agent -p ExecMainStatus --value)
-                    result=$(systemctl show brewmdm-agent -p Result --value)
-                    if [[ $actual != "${1:-0}" ]]; then
-                        say "agent exit $actual expected ${1:-0}"
-                        return 1
+    local cursor completion actual result unit line
+    # systemd can unload a successful oneshot before the first poll. Its start
+    # job remains in the journal. Exclude enrolment and every earlier report.
+    journalctl --sync
+    cursor=$(journalctl -b -n 0 --show-cursor | sed -n 's/^-- cursor: //p')
+    test -n "$cursor"
+    if systemctl start brewmdm-report; then
+        for _ in $(seq 600); do
+            completion=$(journalctl -b --after-cursor="$cursor" _PID=1 UNIT=brewmdm-agent.service JOB_TYPE=start \
+                -o cat --output-fields=JOB_RESULT --no-pager)
+            if [[ -n $completion ]]; then
+                journalctl --sync
+                journalctl -b -u brewmdm-agent -o cat > journal
+                actual=$(systemctl show brewmdm-agent -p ExecMainStatus --value)
+                result=$(systemctl show brewmdm-agent -p Result --value)
+                if [[ $actual == "${1:-0}" ]]; then
+                    if [[ $actual == 0 && $completion == done && $result == success ||
+                          $actual != 0 && $completion == failed && $result == exit-code ]]; then
+                        return 0
                     fi
-                    [[ $actual == 0 && $result == success || $actual != 0 && $result == exit-code ]]
-                    return
-                fi ;;
-        esac
-        sleep 1
+                fi
+                break
+            fi
+            sleep 1
+        done
+    fi
+
+    # The console journal can stop streaming during package installation.
+    # Send only fixed fragments from this attempt over the control port.
+    journalctl -b --after-cursor="$cursor" -u brewmdm-agent -u brewmdm-report -o cat --no-pager > report-log
+    # No matching text is normal. Keep the ERR trap from interrupting the unit results.
+    while IFS= read -r line; do
+        say "report log $line"
+    done < <(grep -oF \
+        -e 'This device is enrolled.' -e 'This device is not enrolled.' -e 'stored enrolment is damaged' \
+        -e 'device key service did not answer' -e 'could not start safely' -e 'could not confirm delivery' \
+        -e 'did not confirm the last report' -e 'no usable observation' -e 'could not prepare its report' \
+        -e 'could not prepare device facts' -e 'delivery of device facts is uncertain' \
+        -e 'machine ID is missing or changed' -e 'report could not be stored' -e 'Permission denied' \
+        -e 'PROOF launch' -e 'Formula operation could not finish' -e 'Homebrew inventory could not be read' \
+        report-log | tail -6 || :)
+    for unit in brewmdm-report brewmdm-agent; do
+        actual=$(systemctl show "$unit" -p ExecMainStatus --value)
+        result=$(systemctl show "$unit" -p Result --value)
+        say "report unit $unit exit $actual result $result"
     done
+    case ${completion:-missing} in
+        done|failed|missing|dependency|timeout|canceled) ;;
+        *) completion=unexpected ;;
+    esac
+    say "report failed expected ${1:-0} job ${completion:-missing}"
     return 1
 }
 launches() {
