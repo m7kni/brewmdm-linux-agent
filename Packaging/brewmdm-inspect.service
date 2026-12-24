@@ -1,0 +1,48 @@
+[Unit]
+Description=BrewMDM independent formula inventory
+ConditionVirtualization=!container
+ConditionPathExists=/etc/brewmdm/policy-bootstrap.json
+ConditionPathIsSymbolicLink=!/home/linuxbrew
+ConditionPathIsSymbolicLink=!/home/linuxbrew/.linuxbrew
+ConditionFileIsExecutable=/home/linuxbrew/.linuxbrew/bin/brew
+
+[Service]
+Type=notify
+User=brewmdm-inspect
+Group=brewmdm-inspect
+ExecStart=/usr/lib/brewmdm/brewmdm inspection-service
+Environment=LD_LIBRARY_PATH=/usr/lib/brewmdm
+StandardInput=null
+StandardOutput=null
+StandardError=null
+KillMode=control-group
+TimeoutStartSec=15s
+TimeoutStopSec=5s
+RuntimeMaxSec=26min
+UMask=0022
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindReadOnlyPaths=/home/linuxbrew/.linuxbrew
+PrivateNetwork=yes
+ReadWritePaths=/run/brewmdm-inspect
+InaccessiblePaths=-/run/brewmdm-identity -/var/lib/brewmdm-identity -/var/lib/brewmdm -/var/lib/brewmdm-report -/run/brewmdm-enrolment
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service

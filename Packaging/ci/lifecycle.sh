@@ -10,6 +10,8 @@ unit=/usr/lib/systemd/system/brewmdm.service
 signer_unit=/usr/lib/systemd/system/brewmdm-signer.service
 agent_unit=/usr/lib/systemd/system/brewmdm-agent.service
 report_unit=/usr/lib/systemd/system/brewmdm-report.service
+worker_unit=/usr/lib/systemd/system/brewmdm-formula.service
+inspect_unit=/usr/lib/systemd/system/brewmdm-inspect.service
 report_timer=/usr/lib/systemd/system/brewmdm-report.timer
 sysusers=/usr/lib/sysusers.d/brewmdm.conf
 refresh_unit=/usr/lib/systemd/system/brewmdm-refresh@.service
@@ -81,7 +83,17 @@ assert_installed() {
         echo 'A program other than the daemon links the network library' >&2
         exit 1
     fi
-    systemd-analyze verify "$unit" "$signer_unit" "$agent_unit" "$report_unit" "$report_timer"
+    systemd-analyze verify "$unit" "$signer_unit" "$agent_unit" "$report_unit" "$report_timer" "$worker_unit" "$inspect_unit"
+    test "$(stat -c '%U:%G %a' /run/brewmdm-prefix.lock)" = 'root:root 444'
+    for account in brewmdm-formula brewmdm-inspect; do
+        test "$(id -u "$account")" != 0
+        test "$(id -u "$account")" != "$(id -u brewmdm)"
+        test "$(stat -c '%U:%G %a' "/run/$account")" = "$account:brewmdm 2750"
+        grep -Fxq "User=$account" "/usr/lib/systemd/system/$account.service"
+    done
+    test "$(id -u brewmdm-formula)" != "$(id -u brewmdm-inspect)"
+    grep -Fxq 'PrivateNetwork=yes' "$inspect_unit"
+    grep -Fxq 'BindReadOnlyPaths=/home/linuxbrew/.linuxbrew' "$inspect_unit"
     confinement "$unit" >observer.settings
     confinement "$report_unit" | cmp observer.settings -
     test "$(readlink -f /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer)" = "$report_timer"
@@ -353,6 +365,8 @@ test ! -L "$cli"
 test ! -e "$unit"
 test ! -e "$signer_unit"
 test ! -e "$agent_unit"
+test ! -e "$worker_unit"
+test ! -e "$inspect_unit"
 test ! -e "$report_unit"
 test ! -L /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer
 test ! -e "$sysusers"

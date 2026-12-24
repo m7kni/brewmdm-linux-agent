@@ -39,9 +39,10 @@ struct LinuxPolicyStoreTests {
 
         func offer(
             _ operation: HomebrewPolicyOperationV1 = .install, kind: HomebrewPackageKindV1 = .formula,
-            id: String = UUID().uuidString.lowercased()
+            id: String = UUID().uuidString.lowercased(), formulaReader: Bool = false
         ) throws -> OperationOfferV1 {
-            let store = try open()
+            var store = try open()
+            store.formulaReader = formulaReader
             let identity = try #require(try store.recover()?.floor.identity)
             return try buildOperationOfferV1(
                 OperationOfferDraftV1(

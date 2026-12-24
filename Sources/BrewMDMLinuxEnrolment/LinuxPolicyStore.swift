@@ -17,7 +17,7 @@ struct LinuxPolicyStore {
         let version: UInt64
         let baseline: UInt64
         let revision: UInt64
-        // The legacy display format has no operation identity.
+        // A display-only v2 read does not opt into the operation reader.
         let identity: PolicyIdentityV1?
     }
 
@@ -32,6 +32,7 @@ struct LinuxPolicyStore {
         let binding: TargetBindingV1
         var policy: Data
         var pending: Entry?
+        var execution: FormulaRecord?
         var completed: [String] = []
     }
 
@@ -43,6 +44,7 @@ struct LinuxPolicyStore {
     private let bootstrap: Data
     private let pinned: PolicyPinnedTrustV2
     let binding: TargetBindingV1
+    var formulaReader = false
     enum Boundary: String, Codable { case prepare, state, commit }
     var checkpoint: (Boundary, AgentFiles.Publication) -> Void = { _, _ in }
 
@@ -70,6 +72,9 @@ struct LinuxPolicyStore {
         }
         let header = try JSONDecoder().decode(Header.self, from: bytes)
         switch header.protocolVersion {
+        case 2 where formulaReader, 3, 4:
+            let value = try VerifiedOperationPolicy.authenticate(bytes, pinned: pinned, now: header.issuedAt)
+            return Floor(version: value.protocolVersion, baseline: value.baselineRevision, revision: value.identity.effectiveRevision, identity: value.identity)
         case 2:
             let value = try EffectivePolicyProtocolV2.decodeEffectivePolicyEnvelope(from: bytes)
             guard try EffectivePolicyProtocolV2.verifyEffectivePolicy(value, pinned: pinned) else { throw Refusal.unsafe }
@@ -109,7 +114,7 @@ struct LinuxPolicyStore {
             let terms = try FormulaPreview.verifiedTerms(policy, bootstrap: bootstrap, device: device, inventory: inventory, at: now)
             let next = try floor(policy)
             if let previous {
-                guard next.version >= previous.version, next.baseline >= previous.baseline, next.revision >= previous.revision else {
+                guard next.version >= previous.version || (formulaReader && previous.version <= 4), next.baseline >= previous.baseline, next.revision >= previous.revision else {
                     throw Refusal.rollback
                 }
                 guard next.revision > previous.revision else { throw Refusal.conflict }
@@ -123,16 +128,35 @@ struct LinuxPolicyStore {
 
     /// A journal records evidence only. The caller must obtain the server decision and check
     /// current effective policy and containment separately before recording a start.
-    func record(_ offer: OperationOfferV1, phase: Event, at now: UInt64) throws {
+    func reserveStart(_ offer: OperationOfferV1, bytes: Data, at now: UInt64) throws {
+        try locked { directory, state, floor, digest in
+            guard var state, let pending = state.pending, pending.offer == offer, case .startPending = pending.phase,
+                var record = state.execution, record.startRequest == nil, floor?.identity == offer.policyIdentity,
+                now < offer.leaseExpiresAt
+            else { throw Refusal.conflict }
+            record.startRequest = bytes
+            state.execution = record
+            try save(state, replacing: digest, in: directory)
+        }
+    }
+
+    func execution() throws -> FormulaRecord? {
+        try locked { _, state, _, _ in state?.execution }
+    }
+
+    func record(_ offer: OperationOfferV1, phase: Event, at now: UInt64, execution: FormulaRecord? = nil) throws {
         try locked { directory, state, floor, digest in
             guard var state, offer.targetBinding == binding, !state.completed.contains(offer.operationId) else { throw Refusal.conflict }
             let initial = try Entry(offer: offer)
             var entry = state.pending ?? initial
             guard entry.offer == offer else { throw Refusal.busy }
-            // Nothing is launched yet, so a start under a replaced policy is refused here.
-            if case .startAccepted = phase, floor?.identity != offer.policyIdentity { throw Refusal.conflict }
+            // A changed head can only retain a late receipt for an already dispatched start.
+            if case .startAccepted = phase, floor?.identity != offer.policyIdentity, state.execution?.startRequest == nil {
+                throw Refusal.conflict
+            }
             try entry.append(phase, at: now, currentPolicy: floor?.identity)
             state.pending = entry
+            if let execution { state.execution = execution }
             try save(state, replacing: digest, in: directory)
         }
     }
@@ -143,6 +167,7 @@ struct LinuxPolicyStore {
             try entry.checkCompletion(receipt)
             state.completed.append(offer.operationId)
             state.pending = nil
+            state.execution = nil
             try save(state, replacing: digest, in: directory)
         }
     }

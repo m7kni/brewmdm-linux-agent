@@ -31,7 +31,7 @@ install -m 0644 "$runtime"/*.so* "$tree/usr/lib/brewmdm/"
 install -D -m 0755 "$source/brewmdm-launcher" "$tree/usr/bin/brewmdm"
 install -m 0644 "$source/updates.py" "$tree/usr/lib/brewmdm/"
 install -D -m 0644 "$source/brewmdm.service" "$tree/usr/lib/systemd/system/brewmdm.service"
-for unit in brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer \
+for unit in brewmdm-formula.service brewmdm-inspect.service brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer \
     'brewmdm-refresh@.service' 'brewmdm-refresh@.timer'; do
     install -m 0644 "$source/$unit" "$tree/usr/lib/systemd/system/$unit"
 done

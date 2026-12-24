@@ -11,6 +11,10 @@ package protocol LinuxReportTransport: DeviceHTTPTransport {
     func effectivePolicy(credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse
 }
 
+package protocol FormulaTransport: LinuxReportTransport {
+    func formula(_ route: FormulaRoute, body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse
+}
+
 /// Sends the observation that the report service left for the daemon, then the facts of the machine.
 ///
 /// The daemon runs no Homebrew itself. It opens a session with the device key, and repeats the same bytes
@@ -38,10 +42,12 @@ struct LinuxReport {
 
     /// Returns only when the server has the observation and the facts.
     func send(for device: DeviceEnrollmentBindingV5) async throws(AgentOutcome) {
+        let runtime = try? FormulaRuntime(report: self, device: device)
         let session = KeptSession(
             client: DeviceSessionClient(
                 instanceId: device.instanceId, deviceId: device.deviceId, keyId: device.keyId,
                 proofBuilder: DeviceIdentityProofBuilder(signingKey: key), transport: transport,
+                reader: runtime == nil ? .automatic : .linuxFormulaOperations,
                 idempotencyKey: { UUID().uuidString.lowercased() }))
         let prepared = try await prepare(device: device, session: session)
         let client = HomebrewInventoryReportClient(
@@ -52,8 +58,10 @@ struct LinuxReport {
             throw Self.outcome(of: error)
         }
         // A machine that the record cannot describe still reports its packages.
-        guard let body = facts.encoded(at: now()) else { return }
-        try await sendFacts(body, session: session)
+        if let body = facts.encoded(at: now()) { try await sendFacts(body, session: session) }
+        if let runtime {
+            do { try await runtime.run(session: session) } catch { throw .reportNotSent }
+        }
     }
 
     private func prepare(device: DeviceEnrollmentBindingV5, session: KeptSession) async throws(AgentOutcome) -> PreparedInventory {
@@ -162,7 +170,7 @@ struct LinuxReport {
 }
 
 /// One session for everything that a run sends, until the server refuses it.
-private actor KeptSession: DeviceSessionAcquiring {
+actor KeptSession: DeviceSessionAcquiring {
     private let client: DeviceSessionClient
     private var credential: DeviceSessionCredential?
 

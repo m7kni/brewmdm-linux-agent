@@ -1,0 +1,51 @@
+[Unit]
+Description=BrewMDM Homebrew formula worker
+ConditionVirtualization=!container
+ConditionPathExists=/etc/brewmdm/policy-bootstrap.json
+ConditionPathIsSymbolicLink=!/home/linuxbrew
+ConditionPathIsSymbolicLink=!/home/linuxbrew/.linuxbrew
+ConditionFileIsExecutable=/home/linuxbrew/.linuxbrew/bin/brew
+
+[Service]
+Type=notify
+User=brewmdm-formula
+Group=brewmdm-formula
+ExecStart=/usr/lib/brewmdm/brewmdm formula-service
+Environment=LD_LIBRARY_PATH=/usr/lib/brewmdm
+StandardInput=null
+StandardOutput=null
+StandardError=null
+KillMode=control-group
+TimeoutStartSec=15s
+TimeoutStopSec=5s
+RuntimeMaxSec=26min
+UMask=0022
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=tmpfs
+BindPaths=/home/linuxbrew/.linuxbrew
+StateDirectory=brewmdm-formula
+StateDirectoryMode=0700
+CacheDirectory=brewmdm-formula
+CacheDirectoryMode=0700
+ReadWritePaths=/run/brewmdm-formula
+InaccessiblePaths=-/run/brewmdm-identity -/var/lib/brewmdm-identity -/var/lib/brewmdm -/var/lib/brewmdm-report -/run/brewmdm-enrolment
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service

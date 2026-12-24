@@ -53,7 +53,7 @@ private final class LoopbackServer: Sendable {
             let count = recv(connection, &buffer, buffer.count, 0)
             guard count > 0 else { return }
             request += buffer[..<count]
-            if request.starts(with: "GET ".utf8), request.suffix(4).elementsEqual("\r\n\r\n".utf8) { break }
+            if request.starts(with: "GET ".utf8) || request.starts(with: "POST /agent/v1/operations/poll ".utf8), request.suffix(4).elementsEqual("\r\n\r\n".utf8) { break }
         }
         received.withLock { $0.append(String(bytes: request, encoding: .utf8) ?? "") }
         var remaining = [UInt8](answer)
@@ -114,6 +114,19 @@ struct EnrolmentHTTPClientTests {
         let response = try await EnrolmentHTTPClient(base: server.base).createClaim(body: request)
         #expect(response.statusCode == 307)
         #expect(server.requests.count == 1)
+    }
+
+    @Test("A formula poll carries only the session and no request body")
+    func formulaPoll() async throws {
+        let server = try LoopbackServer(answer: answer("204 No Content"))
+        defer { server.stop() }
+        let bytes = Data(repeating: 9, count: DeviceAuthenticationV2Limits.credentialBytes)
+        let response = try await EnrolmentHTTPClient(base: server.base).formula(.poll, body: Data(), credential: DeviceSessionCredential(bytes: bytes))
+        #expect(response.statusCode == 204)
+        let sent = try #require(server.requests.first).lowercased()
+        #expect(sent.hasPrefix("post /agent/v1/operations/poll http/1.1\r\n"))
+        #expect(sent.hasSuffix("\r\n\r\n") && sent.contains("authorization: bearer "))
+        #expect(!sent.contains("content-type:") && !sent.contains("idempotency-key:"))
     }
 
     @Test("An inventory carries its session, and none of the headers that the server refuses")

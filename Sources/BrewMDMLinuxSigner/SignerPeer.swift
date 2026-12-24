@@ -11,7 +11,7 @@ protocol SignerPeerChecking {
 package struct SignerPeerFacts: Equatable {
     package var user: uid_t
     package var controlGroup: String
-    var status: String
+    package var status: String
     var startedAtTick: UInt64
 
     /// Nil when any fact is missing, or when the process ended while its records were read.
