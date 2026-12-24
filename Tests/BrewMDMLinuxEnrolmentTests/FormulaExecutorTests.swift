@@ -347,6 +347,21 @@ extension FormulaExecutorTests {
         #expect(!admits(125, unit, status.replacingOccurrences(of: "CapBnd: 0", with: "CapBnd: 1")))
     }
 
+    @Test("Preflight queries Linux dependencies even when the metadata lists none", arguments: [HomebrewPolicyOperationV1.install, .upgrade])
+    func dependencyQuery(_ operation: HomebrewPolicyOperationV1) throws {
+        let job = try FormulaJob(operation: operation, target: .init(kind: .formula, identity: "homebrew/core/tree"))
+        let dependencies = ["deps", "--full-name", "--formula", "--include-implicit", "--", job.target.identity]
+        let metadata = ["info", "--json=v2", "--formula", "--", job.target.identity]
+        var queries: [[String]] = []
+        #expect(throws: FormulaJob.Refusal.invalid) {
+            try FormulaBrew.resolve(job) { arguments in
+                queries.append(arguments)
+                return arguments == dependencies ? Data("gdbm\n".utf8) : Data(Self.metadata.utf8)
+            }
+        }
+        #expect(queries == [dependencies, metadata])
+    }
+
     @Test("Implicit dependencies prevent an install or upgrade even with empty metadata")
     func implicitDependency() async throws {
         let machine = try Machine()

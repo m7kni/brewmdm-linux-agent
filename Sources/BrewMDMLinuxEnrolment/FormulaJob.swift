@@ -74,13 +74,17 @@ struct FormulaBrew {
     var ownsPrefix: () -> Bool = { PreviewFiles().ownsPrefix(service: geteuid()) }
 
     func resolve(_ job: FormulaJob) throws -> FormulaJob.Candidate? {
+        try Self.resolve(job) { try run($0, capture: true) }
+    }
+
+    static func resolve(_ job: FormulaJob, query: ([String]) throws -> Data) throws -> FormulaJob.Candidate? {
         if job.operation == .uninstall {
-            guard try run(["uses", "--installed", "--recursive", "--", job.target.identity], capture: true).isEmpty else { throw FormulaJob.Refusal.invalid }
+            guard try query(["uses", "--installed", "--recursive", "--", job.target.identity]).isEmpty else { throw FormulaJob.Refusal.invalid }
             return nil
         }
         // Ask Homebrew for the Linux resolution too. Metadata can omit implicit dependencies.
-        let dependencies = try run(["deps", "--full-name", "--formula", "--include-implicit", "--", job.target.identity], capture: true)
-        let info = try run(["info", "--json=v2", "--formula", "--", job.target.identity], capture: true)
+        let dependencies = try query(["deps", "--full-name", "--formula", "--include-implicit", "--", job.target.identity])
+        let info = try query(["info", "--json=v2", "--formula", "--", job.target.identity])
         return try job.candidate(info, dependencies: dependencies)
     }
 
