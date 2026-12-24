@@ -195,6 +195,57 @@ time.sleep(30)
             self.assertIn("Console Policy failed with HTTP 503", result.stderr)
             self.assertNotIn("private response", result.stdout + result.stderr)
 
+    def guest_report(self, job, status=0, expected=0):
+        # A successful oneshot has already been unloaded at the first poll.
+        # Only the manager's journal distinguishes it from an earlier report.
+        guest = Path(__file__).with_name("lifecycle-guest.sh")
+        script = r"""
+set -euo pipefail
+say() { echo "$1"; }
+sleep() { :; }
+seq() { echo 1; }
+systemctl() {
+    case "$*" in
+        "start brewmdm-report") touch started ;;
+        *InvocationID*) echo ;;
+        *ActiveState*) echo inactive ;;
+        *ExecMainStatus*) echo "$status" ;;
+        *Result*) if [[ $status == 0 ]]; then echo success; else echo exit-code; fi ;;
+    esac
+}
+journalctl() {
+    case "$*" in
+        *--show-cursor*) test ! -e started && echo '-- cursor: initial' ;;
+        *--after-cursor=initial*"_PID=1 UNIT=brewmdm-agent.service JOB_TYPE=start"*JOB_RESULT*)
+            test -e started && echo "$job" ;;
+        *"-u brewmdm-agent"*) echo 'private data'; echo 'The machine ID is missing or changed. Reporting stopped.' ;;
+        *--sync*) : ;;
+        *) echo done ;;
+    esac
+}
+eval "$(sed -n '/^report() {/,/^}/p' "$1")"
+report "$expected"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            return subprocess.run(["bash", "-c", script, "guest", guest], cwd=tmp,
+                                  env=dict(os.environ, job=job, status=str(status), expected=str(expected)),
+                                  timeout=5, capture_output=True, text=True)
+
+    def test_report_survives_unloaded_agent_and_requires_fresh_completion(self):
+        run = self.guest_report("done")
+        self.assertEqual(run.returncode, 0, run.stderr)
+        self.assertNotEqual(self.guest_report("").returncode, 0)
+        self.assertNotEqual(self.guest_report("failed").returncode, 0)
+        self.assertEqual(self.guest_report("failed", 77, 77).returncode, 0)
+        self.assertNotEqual(self.guest_report("done", 77, 77).returncode, 0)
+
+    def test_report_failure_preserves_reason_without_journal_text(self):
+        run = self.guest_report("failed", 26)
+        self.assertNotEqual(run.returncode, 0)
+        self.assertNotIn("private", run.stdout)
+        with self.assertRaisesRegex(RuntimeError, "exit 26.*exit-code.*machine ID is missing or changed"):
+            self.replay(self.events[:2] + run.stdout.splitlines())
+
     def test_console_and_guest_order(self):
         self.assertEqual(self.replay(self.events), [
             "trust", "Cancel", "cancel", "Cancelled", "Install", "install", "Installed",
