@@ -1,0 +1,35 @@
+name: Joined Linux formula lifecycle
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '23 5 * * 2'
+
+permissions:
+  contents: read
+
+jobs:
+  lifecycle:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        guest: [ubuntu, fedora]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: rknightion/.github/.github/actions/setup-just@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
+      - name: Require native virtualisation
+        run: |
+          set -euo pipefail
+          test -c /dev/kvm
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends acl qemu-system-x86 qemu-utils ovmf cloud-image-utils genisoimage
+          sudo setfacl -m "u:$(id -un):rw" /dev/kvm
+      - name: Exercise the packaged worker through the console
+        env:
+          GUEST: ${{ matrix.guest }}
+        run: just _ci-joined-lifecycle

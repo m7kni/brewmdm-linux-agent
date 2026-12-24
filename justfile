@@ -128,6 +128,16 @@ test-notices:
     @python3 -I Packaging/ci/notices.py check
     @python3 -B Packaging/ci/notices_test.py
 
+# Check the joined proof's verdict without starting a guest.
+[group('check')]
+test-lifecycle:
+    @python3 -B Packaging/ci/lifecycle_test.py
+
+# Run the two-boot proof on one disposable hosted runner.
+[private]
+_ci-joined-lifecycle: test-lifecycle
+    @SWIFT_IMAGE={{ quote(swift_format_image) }} bash Packaging/ci/joined-lifecycle.sh
+
 # Parse the Swift package manifest.
 [group('check')]
 [no-exit-message]
@@ -156,11 +166,11 @@ privacy:
 
 # Run the complete local gate.
 [group('check')]
-check: fmt-check lint test policy-check manifest-check hygiene-check test-release test-notices
+check: fmt-check lint test policy-check manifest-check hygiene-check test-release test-notices test-lifecycle
 
 # Run the fast local gate (no Swift): justfile format, policy tests, policy and hygiene checks.
 [group('check')]
-check-fast: fmt-check test policy-check hygiene-check test-release test-notices
+check-fast: fmt-check test policy-check hygiene-check test-release test-notices test-lifecycle
 
 # CI-only entry points keep each job's executable step to one Just invocation.
 [private]
@@ -176,7 +186,7 @@ _ci-policy-python:
     test "$actual" = "Python $version"
 
 [private]
-_ci-host: fmt-check test policy-check hygiene-check test-release test-notices
+_ci-host: fmt-check test policy-check hygiene-check test-release test-notices test-lifecycle
 
 # Stream only lint inputs; no runner paths, dependency checkouts or credentials enter the containers.
 [private]

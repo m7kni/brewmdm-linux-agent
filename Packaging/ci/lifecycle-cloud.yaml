@@ -1,0 +1,30 @@
+#cloud-config
+users: []
+ssh_pwauth: false
+write_files:
+  - path: /etc/systemd/system/lifecycle.service
+    content: |
+      [Unit]
+      Wants=network-online.target
+      After=network-online.target auditd.service
+      [Service]
+      Type=oneshot
+      ExecStart=/usr/local/bin/lifecycle
+      TimeoutStartSec=30min
+      [Install]
+      WantedBy=multi-user.target
+runcmd:
+  - |
+    set -eu
+    trap 'echo "failed line 0" > /dev/ttyS1' EXIT
+    mount -o ro LABEL=PROOF /mnt
+    install -d -m700 /root/proof
+    cp /mnt/* /root/proof/
+    install -m755 /mnt/lifecycle-guest.sh /usr/local/bin/lifecycle
+    umount /mnt
+    if command -v restorecon >/dev/null; then
+        restorecon -RF /root/proof /usr/local/bin/lifecycle /etc/systemd/system/lifecycle.service
+    fi
+    systemctl daemon-reload
+    systemctl enable --now --no-block lifecycle.service
+    trap - EXIT

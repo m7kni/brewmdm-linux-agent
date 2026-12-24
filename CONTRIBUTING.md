@@ -147,6 +147,41 @@ The package tests compare the installed notices with the build output after the 
 The Debian test also compares the copyright file. The [package guide](docs/packages.md#download-and-verify-a-package)
 describes how to verify a download.
 
+## Qualify Linux formula operations
+
+Run **Actions → Joined Linux formula lifecycle → Run workflow** on **main**.
+It also runs every Tuesday. Each job needs an amd64 hosted runner with KVM.
+The 45-minute limit allows twice the slowest measured guest sequence
+(964 seconds under software emulation), plus time to build, download and reboot.
+The job requires hardware virtualisation. It never falls back to emulation.
+
+Both jobs must pass on the revision you want to qualify. A green pair proves that
+the Debian package on Ubuntu 26.04 and the RPM on Fedora 44 each did the following
+against the pinned public server.
+
+- A test Owner cancelled a queued install in the console. No worker launched.
+- From the device’s Software tab the Owner installed the real `tree` 2.2.1 bottle.
+  The agent discarded the first successful result reply, retried the same bytes
+  and issued one worker request.
+- The Owner upgraded to a newer bottle. The independent inspector found both
+  versions. The daemon stopped with the result saved and the server still showed
+  a running target. After a guest reboot the daemon delivered that result without
+  repeating the upgrade.
+- Removal left no installed version. The inspector, the device inventory and the
+  server outcomes agreed. Fedora stayed enforcing at the checks on both boots
+  and recorded zero SELinux denials or lost audit events.
+
+The job builds a disposable source copy with the formula reader enabled. It
+injects the two interruptions and checks the enrolment bootstrap against the
+server before installing it. No test package enters release assembly. The proof
+covers these two amd64 guests and this bootstrap setup. It leaves arm64 and
+operator provisioning unverified.
+
+Use `just test-lifecycle` to check the verdict logic offline. After both hosted
+jobs pass, enabling the reader still needs a separate reviewed change to
+`FormulaRuntime.released` in `Sources/BrewMDMLinuxEnrolment/FormulaRuntime.swift`.
+The local isolation and policy checks still apply.
+
 ## Reporting a security problem
 
 Do not open an issue. Report it privately from the repository's Security tab with "Report a
