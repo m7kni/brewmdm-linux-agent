@@ -23,6 +23,11 @@ sudo brewmdm status
   for several minutes, so do not restart the machine during that time.
 - Only one enrolment runs at a time. A second command is refused and changes nothing.
 
+If the command says the server ended the enrolment, compare the machine's UTC time
+with the server's before resetting anything. Even a small delay can make the server's
+challenge look as though it came from the future. Check `timedatectl status` and
+restore clock synchronisation. If the server consumed the token, use a fresh one.
+
 `brewmdm status` checks that the stored enrolment belongs to this device's key and to the server in the
 settings, and that the [key files](packages.md#the-device-key-signer) are in place with the right owner,
 mode and size. It reads files only, and does not open the private key. It cannot tell you that:

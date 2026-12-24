@@ -6,7 +6,9 @@ and that the CLI can start with its private Swift libraries, without a Swift too
 Ubuntu 24.04, Ubuntu 26.04 and Fedora 44 are test venues, not a distribution support promise.
 Fedora 46 is not covered: it rejects the unsigned RPMs that the lifecycle test builds.
 There are no signed release packages or package repository yet. A successful push to
-`main` keeps the amd64 test packages as a CI artefact for one day. The lifecycle test
+`main` keeps the amd64 test packages in the `linux-amd64-witness-packages` artefact
+for one day. Download it from the CI run for the commit you want to test and extract
+it before installation. The lifecycle test
 builds versions `0.0.1` and `0.0.2` from the same executables, so it checks the package
 upgrade steps without testing a migration between released agent versions.
 
@@ -150,7 +152,7 @@ Installing or upgrading the package makes systemd read its units again. If you m
 An upgrade keeps the `brewmdm` service account and local overrides. The package does not
 trigger an observation when it upgrades.
 
-Run `systemctl start brewmdm.service` to request one observation. A successful start returns
+Run `sudo systemctl start brewmdm.service` to request one observation. A successful start returns
 and the unit becomes inactive. Inactive after a successful start is normal. If the start
 fails, use `systemctl status brewmdm.service` and `journalctl -u brewmdm.service` to distinguish
 unit startup errors from Homebrew errors. The packaged unit does not log the inventory.
