@@ -89,6 +89,12 @@ assert_installed() {
     for service in "$worker_unit" "$inspect_unit" "$report_unit" /usr/lib/systemd/system/brewmdm-refresh@.service; do
         grep -Fxq 'SupplementaryGroups=brewmdm-prefix' "$service"
     done
+    grep -Fxq 'ExecStart=/usr/bin/brewmdm formula-service' "$worker_unit"
+    grep -Fxq 'ExecStart=/usr/bin/brewmdm inspection-service' "$inspect_unit"
+    if grep -q '^ConditionFileIsExecutable=' "$worker_unit" "$inspect_unit"; then
+        echo 'Only the service accounts can check the executable in the Homebrew prefix' >&2
+        exit 1
+    fi
     test -z "$(getent group brewmdm-prefix | cut -d: -f4)"
     ! grep -q brewmdm-prefix "$agent_unit"
     grep -Fxq 'SystemCallFilter=@system-service landlock_create_ruleset landlock_add_rule landlock_restrict_self' "$worker_unit"
@@ -310,7 +316,7 @@ systemd-analyze verify "brewmdm-refresh@$owner.service" "brewmdm-refresh@$owner.
 touch /work/empty-refresh
 install -d -o "$owner" /work/test-cache
 refresh() {
-    setpriv --reuid "$owner" --regid "$(id -g "$owner")" --clear-groups --no-new-privs \
+    setpriv --reuid "$owner" --regid "$(id -g "$owner")" --groups brewmdm-prefix --no-new-privs \
         env CACHE_DIRECTORY=/work/test-cache "$refresh_command"
 }
 refresh
