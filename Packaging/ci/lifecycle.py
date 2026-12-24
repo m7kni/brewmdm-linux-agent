@@ -195,6 +195,14 @@ def drive(guest, read, send, console, bootstrap):
         return line.rsplit(" ", 1)[1]
 
     expect("fedora enforcing" if guest == "fedora" else "ubuntu")
+    if guest == "fedora":
+        policy = receive()
+        version = re.fullmatch(r"selinux-policy-targeted-([0-9]{2})\.([0-9]{1,4})-[0-9.]+\.fc44\.noarch", policy)
+        if not version:
+            raise RuntimeError("Missing or invalid Fedora SELinux policy version")
+        print(policy, flush=True)
+        if tuple(map(int, version.groups())) < (44, 4):
+            raise RuntimeError("The guest requires selinux-policy-targeted 44.4 or later")
     # Wait for enrolment before looking up the one issued bootstrap.
     line = receive()
     digest = bootstrap()

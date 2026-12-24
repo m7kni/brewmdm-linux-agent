@@ -149,6 +149,11 @@ if [[ ! -e previous ]]; then
         fedora-44)
             test "$(getenforce)" = Enforcing
             say 'fedora enforcing'
+            # journalctl --sync asks journald to inspect its socket queue.
+            # Fedora added the permission in selinux-policy 44.4 (RHBZ 2467668).
+            dnf upgrade -y selinux-policy selinux-policy-targeted
+            policy=$(rpm -q selinux-policy-targeted)
+            say "$policy"
             dnf install -y audit git-core file procps-ng gcc gcc-c++ make ./*.rpm
             systemctl enable --now auditd
             audit_check
