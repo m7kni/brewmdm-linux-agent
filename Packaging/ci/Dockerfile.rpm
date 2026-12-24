@@ -1,6 +1,15 @@
 FROM registry.fedoraproject.org/fedora:44@sha256:6bd89eced4fc98766abb5cced89899520fb4bed71e6c393e889b06bfb951bcd1
 # Match the RPM's libcurl requirement without replacing the base image's provider.
-RUN dnf install -y --setopt=install_weak_deps=False \
-    bsdtar ca-certificates libatomic 'libcurl.so.4()(64bit)' libselinux-utils libstdc++ libxml2 python3 rpm-build \
-    selinux-policy-targeted systemd tar tzdata util-linux \
-    && dnf clean all
+# A mirror can change between fetching metadata and fetching the packages.
+RUN set -eu; \
+    for attempt in 1 2 3; do \
+        if dnf install -y --refresh --setopt=install_weak_deps=False \
+            bsdtar ca-certificates libatomic 'libcurl.so.4()(64bit)' libselinux-utils libstdc++ libxml2 python3 rpm-build \
+            selinux-policy-targeted systemd tar tzdata util-linux; then \
+            dnf clean all; \
+            exit 0; \
+        fi; \
+        if [ "$attempt" -eq 3 ]; then exit 1; fi; \
+        dnf clean all; \
+        sleep "$attempt"; \
+    done

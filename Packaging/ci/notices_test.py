@@ -1,10 +1,15 @@
 """Keep source-only tags and unreviewed link inputs out of release packages."""
 from contextlib import redirect_stdout
+import hashlib
+from http.server import BaseHTTPRequestHandler, HTTPServer
 from io import StringIO
 import json
 from pathlib import Path
+from threading import Thread
 import unittest
 from unittest.mock import patch
+from urllib.error import HTTPError
+from urllib.request import urlopen
 
 import release
 
@@ -58,6 +63,54 @@ class Notices(unittest.TestCase):
     def test_digest_checks_the_bytes_that_ship(self):
         with self.assertRaisesRegex(ValueError, "LICENSE"):
             self.notices.verified("LICENSE", b"changed", "0" * 64)
+
+    def test_notice_download_retries_only_transient_failures(self):
+        source = "https://raw.githubusercontent.com/example/project/revision/LICENSE"
+        digest = hashlib.sha256(b"licence").hexdigest()
+
+        class Handler(BaseHTTPRequestHandler):
+            def do_GET(self):
+                attempts.append(self.path)
+                reply = replies.pop(0) if replies else 500
+                if reply == "disconnect":
+                    self.close_connection = True
+                    return
+                self.send_response(reply)
+                self.end_headers()
+                if reply == 200:
+                    self.wfile.write(body)
+
+            def log_message(self, *args):
+                pass
+
+        with HTTPServer(("127.0.0.1", 0), Handler) as server:
+            def local(url, timeout):
+                self.assertEqual(url, source)
+                return urlopen(f"http://127.0.0.1:{server.server_port}/LICENSE", timeout=timeout)
+
+            thread = Thread(target=server.serve_forever, args=(0.01,))
+            thread.start()
+            try:
+                for responses, body, error, count in (
+                    ([503, 429, 200], b"licence", None, 3),
+                    (["disconnect", 200], b"licence", None, 2),
+                    ([503] * 3, b"", HTTPError, 3),
+                    ([404, 200], b"licence", HTTPError, 1),
+                    ([200, 200], b"changed", ValueError, 1),
+                ):
+                    replies, attempts = list(responses), []
+                    with self.subTest(responses=responses), patch("notices.urlopen", local), patch("time.sleep") as sleep:
+                        if error:
+                            with self.assertRaises(error):
+                                self.notices.read_text(source, digest)
+                        else:
+                            self.assertEqual(self.notices.read_text(source, digest), "licence")
+                        self.assertEqual(attempts, ["/LICENSE"] * count)
+                        self.assertEqual(sleep.call_count, count - 1)
+                        self.assertTrue(all(0 < call.args[0] <= 2 for call in sleep.call_args_list))
+            finally:
+                server.shutdown()
+                thread.join()
 
     def test_unknown_static_and_dynamic_inputs_fail(self):
         for name in ("libextra.a", "Extra.o", "libextra.so.2"):

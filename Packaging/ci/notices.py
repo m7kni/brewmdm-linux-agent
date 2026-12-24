@@ -1,10 +1,14 @@
 """Account for release linker inputs, the Swift runtime and its system dependencies."""
 import hashlib
+from http.client import IncompleteRead
 import json
 from pathlib import Path
 import re
+import socket
 import subprocess
 import sys
+import time
+from urllib.error import HTTPError, URLError
 from urllib.request import urlopen
 
 
@@ -54,10 +58,26 @@ def verified(source, data, expected):
     return data.decode("utf-8")
 
 
+def download(source):
+    for attempt in range(3):
+        try:
+            with urlopen(source, timeout=30) as response:
+                return response.read()
+        except HTTPError as error:
+            error.close()
+            if attempt == 2 or not (error.code == 429 or 500 <= error.code < 600):
+                raise
+        except (URLError, ConnectionError, TimeoutError, IncompleteRead) as error:
+            reason = error.reason if isinstance(error, URLError) else error
+            temporary_dns = isinstance(reason, socket.gaierror) and reason.errno == socket.EAI_AGAIN
+            if attempt == 2 or not (temporary_dns or isinstance(reason, (ConnectionError, TimeoutError, IncompleteRead))):
+                raise
+        time.sleep(attempt + 1)
+
+
 def read_text(source, digest):
     if source.startswith("https://raw.githubusercontent.com/"):
-        with urlopen(source, timeout=30) as response:
-            data = response.read()
+        data = download(source)
     else:
         data = Path(source).read_bytes()
     text = verified(source, data, digest)
