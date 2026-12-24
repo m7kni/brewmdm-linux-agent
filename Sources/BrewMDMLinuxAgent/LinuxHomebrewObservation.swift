@@ -37,6 +37,11 @@ public enum LinuxHomebrewObservation {
         return body
     }
 
+    package static func formulaList(outdatedOnly: Bool) throws -> Data {
+        let snapshot = try JSONDecoder().decode(HomebrewInventorySnapshotV2.self, from: collectSnapshot())
+        return try Data(LinuxFormulaList.render(snapshot.content, outdatedOnly: outdatedOnly).utf8)
+    }
+
     package static func encodeLine(_ snapshot: HomebrewInventorySnapshotV1) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = .withoutEscapingSlashes

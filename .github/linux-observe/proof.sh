@@ -52,6 +52,7 @@ observe install tree >usage.out 2>usage.err || status=$?
 test "$status" -eq 2
 test ! -s usage.out
 printf '%s\n' 'Usage: brewmdm observe' \
+    '       brewmdm formulae [--outdated]' \
     '       brewmdm enrol --server URL [--name NAME] [--token-file FILE]' \
     '       brewmdm status' \
     '       brewmdm preview < effective-policy.json' | cmp - usage.err
@@ -76,4 +77,14 @@ observe --format=v2 >snapshot.out 2>snapshot.err
 after=$(date +%s%3N)
 test ! -s snapshot.err
 ./verify snapshot.out "$before" "$after" v2
+for option in '' --outdated; do
+    timeout -k 2s 20s ./brewmdm formulae ${option:+"$option"} >list.out 2>list.err
+    test ! -s list.err
+    printf 'FORMULA\tINSTALLED\tAVAILABLE\tSTATE\tBOTTLE\nfixture_owner/local.tap/tree\t2.2.1\t2.2.2\toutdated\tunknown\n' | cmp - list.out
+done
+status=0
+timeout -k 2s 20s ./brewmdm formulae install tree >invalid.out 2>invalid.err || status=$?
+test "$status" -eq 2
+test ! -s invalid.out
+cmp usage.err invalid.err
 printf 'Offline observation proof passed on %s (UID %s)\n' "$(uname -m)" "$(id -u)"

@@ -11,6 +11,7 @@ import Glibc
 package struct EnrolmentCommand {
     package static let usage = """
         Usage: brewmdm observe
+               brewmdm formulae [--outdated]
                brewmdm enrol --server URL [--name NAME] [--token-file FILE]
                brewmdm status
                brewmdm preview < effective-policy.json

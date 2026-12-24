@@ -32,6 +32,10 @@ Run the CLI as an unprivileged user (root is rejected by the observer). Publishe
 do not exist yet; build and verify locally against checked-out dependencies or via hosted CI.
 
 ```sh
+# List formulae, installed versions and Linux bottle availability from the local catalogue
+brewmdm formulae
+brewmdm formulae --outdated
+
 # Emit a v1 Homebrew formula inventory snapshot (one JSON line on stdout)
 brewmdm observe
 
