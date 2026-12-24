@@ -197,9 +197,7 @@ struct FormulaExecutor {
         if case .observed(let saved) = pending.phase {
             post = saved
         } else {
-            try await wait()
-            post = try observe()
-            try store.record(offer, phase: .observed(post), at: now())
+            post = try await postLaunchInventory(offer)
             try checkpoint(.observed)
         }
         let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: post)
@@ -230,6 +228,30 @@ struct FormulaExecutor {
         try store.record(offer, phase: .resultPending(bytes), at: now(), execution: record)
         try checkpoint(.resultPending)
         try await deliver(offer, bytes)
+    }
+
+    private func postLaunchInventory(_ offer: OperationOfferV1) async throws -> Data {
+        try await wait()
+        let first = try observe()
+        let finished = now()
+        do {
+            try store.record(offer, phase: .observed(first), at: finished)
+            return first
+        } catch LinuxPolicyStore.Refusal.conflict {
+            // The journal permits a new marker only if the clock moved behind the old one.
+            // An unrelated conflict must not widen the observation window.
+            do {
+                try store.record(offer, phase: .awaitingInventory, at: finished)
+            } catch LinuxPolicyStore.Refusal.invalidTransition {
+                throw LinuxPolicyStore.Refusal.conflict
+            }
+        }
+        try checkpoint(.awaitingInventory)
+        // Retry once. Another correction leaves the marker for the next report.
+        try await wait()
+        let fresh = try observe()
+        try store.record(offer, phase: .observed(fresh), at: now())
+        return fresh
     }
 
     private func refuse(_ offer: OperationOfferV1) async throws {
