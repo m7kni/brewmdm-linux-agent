@@ -104,6 +104,10 @@ extension FormulaExecutorTests {
         let marker: String
         let brew: FormulaBrew
         var clock = now
+        enum Correction: CaseIterable { case waiting, collecting, repeated }
+        var correction: Correction?
+        var waits = 0
+        var scans: [Data] = []
         var serverClock: UInt64?
         var bootNanoseconds: UInt64 = 123
         var pollDelay: UInt64 = 0
@@ -263,8 +267,22 @@ extension FormulaExecutorTests {
             store.formulaReader = true
             var postStartChecks = 0
             let driver = FormulaExecutor(
-                store: store, now: { self.clock }, wait: { self.clock += 2 },
-                policy: { self.started ? self.headAfterStart ?? self.policy : self.policy }, observe: observe,
+                store: store, now: { self.clock },
+                wait: {
+                    self.waits += 1
+                    if self.waits == 1 && self.correction == .waiting { self.clock -= 300 }
+                    self.clock += 2
+                },
+                policy: { self.started ? self.headAfterStart ?? self.policy : self.policy },
+                observe: {
+                    let bytes = try self.observe()
+                    if let correction = self.correction, self.waits > 0 {
+                        self.scans.append(bytes)
+                        if correction == .repeated || (correction == .collecting && self.waits == 1) { self.clock -= 300 }
+                        self.clock += 8
+                    }
+                    return bytes
+                },
                 resolve: { job in
                     if self.expireDuringResolution { self.bootNanoseconds += 1_000_000_000 }
                     if geteuid() == 0 && job.operation == .uninstall { return nil }
@@ -489,6 +507,42 @@ extension FormulaExecutorTests {
         try await harness.run(store)
         #expect(harness.launches == (changed ? 0 : 1))
         #expect(harness.outcomes == [changed ? .containmentUnknown : .executionFailedContained])
+    }
+
+    @Test("A backward clock step discards the first scan and reports only a fresh inventory", arguments: Harness.Correction.allCases)
+    func correctedInventory(_ step: Harness.Correction) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true), policy: policy)
+        harness.serverClock = now
+        harness.correction = step
+        if step == .repeated {
+            await #expect(throws: LinuxPolicyStore.Refusal.conflict) { try await harness.run(store) }
+            #expect(harness.waits == 2 && harness.scans.count == 2)
+            #expect(try store.recover()?.pending?.phase == .awaitingInventory)
+            #expect(harness.resultBytes.isEmpty && harness.outcomes.isEmpty)
+            harness.correction = .collecting
+            try await harness.run(host.open())
+            #expect(harness.outcomes == [.containmentUnknown])
+        } else {
+            harness.stop = .resultPending
+            await #expect(throws: Crash.self) { try await harness.run(store) }
+            try #require(harness.waits == 2 && harness.scans.count == 2)
+            let pending = try #require(try store.recover()?.pending)
+            #expect(!pending.events.contains(.observed(harness.scans[0])))
+            #expect(pending.events.contains(.observed(harness.scans[1])))
+            harness.stop = nil
+            try await harness.run(host.open())
+            #expect(harness.waits == 2 && harness.outcomes == [.executedContained])
+        }
+        #expect(harness.polls == 1 && harness.startBytes.count == 1 && harness.launches == 1)
+        #expect(harness.resultBytes.count == 1)
+        #expect(try store.recover()?.pending == nil)
     }
 
     @Test("Rolling back the wall clock after start cannot change the boot deadline", arguments: [false, true])
