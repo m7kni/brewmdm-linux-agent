@@ -137,6 +137,12 @@ its own database and a stand-in identity provider. A browser signs in to the con
 token. The console must then show one device with its packages and the time of the observation, before
 and after a report that fails offline. `Packaging/ci/joined/compose.yaml` holds the default image pins.
 
+If a control plane build has expired, choose **Actions → CI → Run workflow** and set
+`control_plane_image` to the full public image name followed by `@sha256:` and its
+64 lowercase hexadecimal digits. Both architectures must be able to pull that digest.
+A tag alone is refused. Leave the field empty to use the checked-in pin. The override
+applies to this manual run only. Update the pin for subsequent push and pull request runs.
+
 ## Operate the service
 
 Installing or upgrading the package makes systemd read its units again. If you maintain local overrides, use
