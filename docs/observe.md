@@ -35,6 +35,28 @@ components on its own. The command is not a sandbox for Homebrew: run it against
 installation in a read-only environment with no external network access. See the
 [Linux reader](../Sources/BrewMDMLinuxAgent) for the probes and the typed collection interface.
 
+## Third-party formulae on Homebrew 7
+
+The observer runs separately from the Homebrew owner. Homebrew can leave an
+untrusted tap out of both JSON queries while still listing its installed kegs.
+The observer then refuses the incomplete inventory. Check `brew list --formula`
+and the owner's `brew trust` output if an inventory stops after a tap install.
+
+Only after reviewing the formula and its source, an administrator can add a
+separate Homebrew grant for observation. This lets Homebrew load the formula's
+Ruby code as the observing account. Use a root-owned `/etc/brewmdm/homebrew/trust.json`
+with the following content, replacing the example with the exact formula name.
+
+```json
+{"trustedformulae":["sample/tools/tree"]}
+```
+
+Keep both directories under `/etc` owned by root with mode `0755` and the file
+readable with mode `0644`. Links and group or world writable paths are ignored.
+Do not copy a user's entire trust store. Remove the entry to revoke the grant.
+Run `sudo -u brewmdm brewmdm formulae` to check the result. This file grants
+no authority to install packages or to attach catalogue details to a report.
+
 ## Standard Homebrew 7 installs
 
 The observer uses Homebrew's [installed JSON inventory](https://docs.brew.sh/Querying-Brew).
@@ -67,7 +89,9 @@ The `brewmdm-refresh@` timer, instantiated with the name of the account that own
 prefix, runs twice a day. Its service runs as that account, never as root, and is separate from the observer.
 It asks Homebrew for the installed and outdated JSON with an empty
 [`HOMEBREW_CACHE`](https://docs.brew.sh/Manpage#environment), which downloads current metadata
-without updating Homebrew or any package, and then switches
+without updating Homebrew or any package. If the lookup files are missing, as they
+can be on an empty installation, it runs a local formula name search so Homebrew
+builds them before the observer needs them. It then switches
 `/var/cache/brewmdm/homebrew/api` to the result. If the download fails, the previous metadata
 stays. It needs network access to Homebrew's API, directly or through the settings in Homebrew's
 [environment files](https://docs.brew.sh/Manpage#environment).
