@@ -37,6 +37,10 @@ runcmd:
         restorecon -F /etc/systemd/system/lifecycle*.service
     fi
     systemctl daemon-reload
+    # Reserve the console for the journal on both boots. Starting a serial
+    # login hangs up existing writers and journalctl exits successfully.
+    console=ttyS0
+    systemctl mask --now "serial-getty@$console.service"
     systemctl start lifecycle-journal.service
     stage=mount
     mount -o ro LABEL=PROOF /mnt
