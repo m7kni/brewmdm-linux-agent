@@ -105,6 +105,11 @@ test filter="":
 policy-check *args:
     @sh Scripts/check-dependency-policy.sh "$@"
 
+# Exercise release assembly, interruption and retries without contacting GitHub.
+[group('check')]
+test-release:
+    @python3 -B Packaging/ci/release_test.py
+
 # Parse the Swift package manifest.
 [group('check')]
 [no-exit-message]
@@ -153,7 +158,7 @@ _ci-policy-python:
     test "$actual" = "Python $version"
 
 [private]
-_ci-host: fmt-check test policy-check hygiene-check
+_ci-host: fmt-check test policy-check hygiene-check test-release
 
 # Stream only lint inputs; no runner paths, dependency checkouts or credentials enter the containers.
 [private]
