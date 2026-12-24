@@ -86,7 +86,8 @@ fi
 
 class LifecycleTest(unittest.TestCase):
     events = [
-        "fedora enforcing", "bootstrap " + "a" * 64, "reader ready", "cancelled launches=0",
+        "fedora enforcing", "selinux-policy-targeted-44.13-1.fc44.noarch", "bootstrap " + "a" * 64,
+        "reader ready", "cancelled launches=0",
         "inspected install 2.2.1", "discarded committed result reply", "identical retry launches=1",
         "inspected upgrade 2.2.1,2.3.2", "result pending 11111111-1111-1111-1111-111111111111",
         "rebooted 22222222-2222-2222-2222-222222222222",
@@ -195,6 +196,45 @@ time.sleep(30)
             self.assertIn("Console Policy failed with HTTP 503", result.stderr)
             self.assertNotIn("private response", result.stdout + result.stderr)
 
+    def test_fedora_updates_policy_without_passing_the_control_port_to_load_policy(self):
+        guest = Path(__file__).with_name("lifecycle-guest.sh")
+        script = r"""
+set -eu
+exec 3<>control
+say() { echo "$1" >&3; }
+rpm() { test -f updated && echo selinux-policy-targeted-44.4-1.fc44.noarch; }
+eval "$(sed -n "/say 'fedora enforcing'/,/dnf install /p" "$1")"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            dnf = Path(tmp) / "dnf"
+            dnf.write_text("""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+if sys.argv[1] == "upgrade":
+    assert os.getsid(0) != int(os.environ["GUEST_SESSION"]), "inherited the guest terminal session"
+    assert not Path("/dev/fd/3").exists(), "inherited the control port"
+    Path("updated").touch()
+else:
+    assert "selinux-policy-targeted-44.4-1.fc44.noarch" in Path("control").read_text()
+""")
+            dnf.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], GUEST_SESSION=str(os.getsid(0)))
+            result = subprocess.run(["bash", "-c", script, "guest", guest], cwd=tmp, env=env,
+                                    capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
+    def test_fedora_checks_policy_before_enrolment(self):
+        for version in ("43.3", "44.3"):
+            with self.subTest(version=version), self.assertRaisesRegex(RuntimeError, "44.4 or later"):
+                self.replay(["fedora enforcing", f"selinux-policy-targeted-{version}-1.fc44.noarch"])
+        result = self.run_vm(r"""
+print("BREWMDM fedora enforcing")
+print("BREWMDM selinux-policy-targeted-44.4-1.fc44.noarch")
+print("BREWMDM agent exit 23 expected 20")
+""")
+        self.assertIn("selinux-policy-targeted-44.4-1.fc44.noarch", result.stdout)
+        self.assertIn("Guest agent exit 23", result.stderr)
+
     def test_audit_denials_fail_with_safe_fields_from_all_segments(self):
         guest = Path(__file__).with_name("lifecycle-guest.sh")
         with tempfile.TemporaryDirectory() as tmp:
@@ -232,7 +272,7 @@ audit_check
             self.assertNotIn("private", run.stdout)
             output = io.StringIO()
             with contextlib.redirect_stderr(output), self.assertRaises(RuntimeError):
-                self.replay(self.events[:2] + run.stdout.splitlines())
+                self.replay(self.events[:3] + run.stdout.splitlines())
             for field in ("type=AVC", "type=USER_AVC", "scontext=system_u:system_r:init_t:s0",
                           "tcontext=system_u:object_r:user_home_t:s0", "tclass=file", "comm=ruby",
                           "permission=read,open", "permission=send_msg", "tclass=dbus"):
@@ -285,7 +325,7 @@ report "$expected"
         missing = self.guest_report("")
         self.assertNotEqual(missing.returncode, 0)
         with self.assertRaisesRegex(RuntimeError, "job missing.*brewmdm-agent exit 0 result success"):
-            self.replay(self.events[:2] + missing.stdout.splitlines())
+            self.replay(self.events[:3] + missing.stdout.splitlines())
         self.assertNotEqual(self.guest_report("failed").returncode, 0)
         self.assertEqual(self.guest_report("failed", 77, 77).returncode, 0)
         self.assertNotEqual(self.guest_report("done", 77, 77).returncode, 0)
@@ -295,7 +335,7 @@ report "$expected"
         self.assertNotEqual(run.returncode, 0)
         self.assertNotIn("private", run.stdout)
         with self.assertRaisesRegex(RuntimeError, "exit 26.*exit-code.*machine ID is missing or changed"):
-            self.replay(self.events[:2] + run.stdout.splitlines())
+            self.replay(self.events[:3] + run.stdout.splitlines())
 
     def test_worker_and_inspector_change_catalogues_together_after_retry(self):
         # Run the guest's recipe setup through the upgrade handoff with a
@@ -397,14 +437,15 @@ inspected uninstall
             with self.subTest(i=i), self.assertRaisesRegex(RuntimeError, "Guest failed line 10"):
                 self.replay(self.events[:i] + ["failed line 10"])
         with self.assertRaises(RuntimeError):
-            self.replay(self.events[:7] + ["inspected upgrade 2.2.1,2.1.0"] + self.events[8:])
+            self.replay(self.events[:8] + ["inspected upgrade 2.2.1,2.1.0"] + self.events[9:])
 
     def test_false_successes(self):
         for i, answer in {
-            0: "fedora permissive", 1: "bootstrap " + "b" * 64, 3: "cancelled launches=1",
-            4: "inspected install 2.3.2", 6: "identical retry launches=2",
-            7: "inspected upgrade 2.2.1,2.2.1", 9: "rebooted 11111111-1111-1111-1111-111111111111",
-            10: "recovered launches=3", 11: "inspected uninstall 2.2.1", 13: "denials=1",
+            0: "fedora permissive", 1: "selinux-policy-targeted-44.4-1.fc44.noarch private",
+            2: "bootstrap " + "b" * 64, 4: "cancelled launches=1",
+            5: "inspected install 2.3.2", 7: "identical retry launches=2",
+            8: "inspected upgrade 2.2.1,2.2.1", 10: "rebooted 11111111-1111-1111-1111-111111111111",
+            11: "recovered launches=3", 12: "inspected uninstall 2.2.1", 14: "denials=1",
         }.items():
             with self.subTest(answer=answer), self.assertRaises(RuntimeError):
                 self.replay(self.events[:i] + [answer] + self.events[i + 1:])
