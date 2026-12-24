@@ -101,7 +101,7 @@ public enum LinuxHomebrewObservation {
 
         do {
             let content = try LinuxAgentCore.InventorySource.decodeAndProject(run(.installed))
-            try requireCompleteInventory(content, receiptTap: receiptTap, run: run)
+            _ = try verifiedCatalogue(content, receiptTap: receiptTap, run: run)
             let snapshot = HomebrewInventorySnapshotV1(
                 collectedAt: collectionTime(date),
                 agentVersion: agentVersion,
@@ -134,25 +134,44 @@ public enum LinuxHomebrewObservation {
                 endpointUpdateVariant: BrewMDMAgentBuild.variant.endpointUpdateVariant
             )
             // Reuse the pinned encoder's installed projection for the Linux completeness checks.
-            let snapshot = try JSONDecoder().decode(HomebrewInventorySnapshotV2.self, from: body)
-            try requireCompleteInventory(snapshot.content.installed, receiptTap: receiptTap, run: run)
-            return body
+            var snapshot = try JSONDecoder().decode(HomebrewInventorySnapshotV2.self, from: body)
+            guard let catalogue = try verifiedCatalogue(snapshot.content.installed, receiptTap: receiptTap, run: run) else {
+                return body
+            }
+            // The lookup used the receipt's tap. A bare token or the installed keg's recipe alone
+            // cannot establish the version and bottle that this host's catalogue offers.
+            let details = try LinuxAgentCore.InventorySource.decodeCatalogueMetadata(catalogue)
+            snapshot.content.catalogueMetadata = details.filter { entry in
+                guard entry.kind == .formula, let version = entry.availableVersion, !version.isEmpty else { return false }
+                // Some installed taps are valid in Homebrew but outside the policy identity grammar.
+                return (try? canonicalizeHomebrewPackageReferencesV1([.init(kind: .formula, identity: entry.identity)])) != nil
+            }
+            guard !snapshot.content.catalogueMetadata.isEmpty else { return body }
+            // Optional presentation fields can exceed the protocol limits. In that case keep the
+            // original verified installed and outdated evidence, without a partial catalogue.
+            guard let hash = try? HomebrewInventoryConformance.contentHash(for: snapshot.content) else { return body }
+            snapshot.contentHash = hash
+            let enriched = try JSONEncoder().encode(snapshot)
+            guard enriched.count < HomebrewInventoryLimits.maximumSnapshotV2EncodedBytes,
+                (try? HomebrewInventoryConformance.decodeSnapshotV2(from: enriched)) != nil
+            else { return body }
+            return enriched
         } catch {
             throw Unavailable.inventory
         }
     }
 
-    private static func requireCompleteInventory(
+    private static func verifiedCatalogue(
         _ content: HomebrewInventoryContentV1,
         receiptTap: ReceiptTap,
         run: (Probe) throws -> Data
-    ) throws {
+    ) throws -> Data? {
         // `info --installed` can omit a rack. `list` can enumerate racks without metadata.
         guard content.casks.isEmpty,
             let names = String(data: try run(.formulaNames), encoding: .utf8),
             names.split(separator: "\n").map(String.init).sorted() == content.formulae.map(\.identity.token).sorted()
         else { throw Unavailable.inventory }
-        guard !content.formulae.isEmpty else { return }
+        guard !content.formulae.isEmpty else { return nil }
 
         // Use Homebrew's default Cellar locations only. A namesake from another tap can match
         // the rack and outdated probes, so confirm each keg's original tap before querying.
@@ -162,8 +181,9 @@ public enum LinuxHomebrewObservation {
         let qualifiedNames = try content.formulae.map { formula in
             try catalogueName(for: formula, cellar: cellar, receiptTap: receiptTap)
         }
-        let catalogue = try LinuxAgentCore.InventorySource.decodeAndProject(run(.catalogue(qualifiedNames)))
-        guard catalogue == content else { throw Unavailable.inventory }
+        let catalogue = try run(.catalogue(qualifiedNames))
+        guard try LinuxAgentCore.InventorySource.decodeAndProject(catalogue) == content else { throw Unavailable.inventory }
+        return catalogue
     }
 
     private static func catalogueName(

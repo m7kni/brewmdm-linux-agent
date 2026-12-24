@@ -11,6 +11,46 @@ import Testing
 
 @Suite("Reports of an enrolled device")
 struct LinuxReportTests {
+    @Test("Only verified policy terms carry the installed formula catalogue through the device session")
+    func scopesCatalogue() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        let device = try await machine.open(EnrolmentServer())
+        var authority = PreviewAuthority(device: device)
+        let prohibited = try authority.policy()
+        authority.allowsTree = true
+        let allowed = try authority.policy()
+        let trust = URL(fileURLWithPath: machine.root + "/settings/policy-bootstrap.json")
+        func report(_ secondsAgo: UInt64, policy: Data?) async throws -> [String] {
+            await server.setPolicy(policy)
+            let line = try homebrew(installed: "2.2.1", at: now - secondsAgo, catalogue: true)
+            let local = try HomebrewInventoryConformance.decodeSnapshotV2(from: line)
+            #expect(local.content.catalogueMetadata.map(\.identity) == ["homebrew/core/tree"])
+            #expect(try await machine.report(bytes: line, to: server) == .enrolled)
+            let sent = try #require(await server.stored[local.collectedAt])
+            #expect(sent.content.installed == local.content.installed)
+            #expect(sent.content.outdated == local.content.outdated)
+            return sent.content.catalogueMetadata.map(\.identity)
+        }
+        #expect(try await report(9, policy: allowed).isEmpty)
+        #expect(await server.policyReads == 0)
+        try authority.bootstrap().write(to: trust)
+        await server.loseNextAnswer()
+        #expect(try await report(8, policy: allowed) == ["homebrew/core/tree"])
+        #expect(await server.policyReads == 1)
+        #expect(await Set(server.uploads.suffix(2)).count == 1)
+        #expect(try await report(7, policy: prohibited).isEmpty)
+        #expect(try await report(6, policy: authority.policy(issued: now - 7201)).isEmpty)
+        #expect(try await report(5, policy: authority.policy(cask: true)).isEmpty)
+        #expect(try await report(4, policy: authority.policy(target: device.keyId)).isEmpty)
+        #expect(try await report(3, policy: Data("invalid".utf8)).isEmpty)
+        #expect(try await report(2, policy: nil).isEmpty)
+        let reads = await server.policyReads
+        try #require(chmod(trust.path, 0o666) == 0)
+        #expect(try await report(1, policy: allowed).isEmpty)
+        #expect(await server.policyReads == reads)
+    }
+
     @Test("An enrolled device reports its observation with a session of its own key")
     func sendsTheFirstReport() async throws {
         let (machine, server) = try await enrolledMachine()
@@ -260,7 +300,7 @@ struct LinuxReportTests {
     }
 
     /// The line that `brewmdm observe --format=v2` prints for one formula.
-    func homebrew(installed version: String, at seconds: UInt64) throws -> Data {
+    func homebrew(installed version: String, at seconds: UInt64, catalogue: Bool = false) throws -> Data {
         let formula = #"""
             {"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"\#(version)","installed_on_request":true}],
               "linked_keg":"\#(version)","keg_only":false,"pinned":false,"outdated":true,"license":"GPL-2.0-only"}],"casks":[]}
@@ -275,7 +315,12 @@ struct LinuxReportTests {
                 switch probe {
                 case .version: Data("Homebrew 7.0.0\n".utf8)
                 case .cellar: Data("/home/linuxbrew/.linuxbrew/Cellar\n".utf8)
-                case .installed, .catalogue: Data(formula.utf8)
+                case .installed: Data(formula.utf8)
+                case .catalogue:
+                    Data(
+                        (catalogue
+                            ? formula.replacingOccurrences(of: #""name":"tree""#, with: #""name":"tree","versions":{"stable":"2.2.4","bottle":false}"#)
+                            : formula).utf8)
                 case .formulaNames: Data("tree\n".utf8)
                 case .outdated: Data(outdated.utf8)
                 }
@@ -334,7 +379,7 @@ extension Machine {
         try Data("ID=ubuntu\nVERSION_ID=\"24.04\"\n".utf8).write(to: URL(fileURLWithPath: root + "/os-release"))
         do {
             try await LinuxReport(
-                directory: directory, owner: geteuid(), key: key, transport: server, facts: facts,
+                directory: directory, owner: geteuid(), settings: root + "/settings", key: key, transport: server, facts: facts,
                 now: { Date(timeIntervalSince1970: TimeInterval(now)) }, pause: { _ in }
             ).send(for: device)
             return .enrolled
@@ -359,6 +404,17 @@ private actor ReportServer: LinuxReportTransport {
     private var isRetired = false
     private var losesAnswer = false
     private var losesFactsAnswer = false
+    private var policy: Data?
+    private(set) var policyReads = 0
+
+    func setPolicy(_ body: Data?) { policy = body }
+
+    func effectivePolicy(credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
+        guard isCurrent(credential) else { return try answer(401, [:]) }
+        policyReads += 1
+        guard let policy else { return try answer(404, [:]) }
+        return DeviceHTTPResponse(statusCode: 200, retryAfter: nil, body: policy)
+    }
 
     init(device: DeviceEnrollmentBindingV5, publicKey: Data) {
         self.device = device

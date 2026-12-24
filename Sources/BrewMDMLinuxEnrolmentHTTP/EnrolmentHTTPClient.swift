@@ -62,14 +62,17 @@ package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
         request.httpBody = body
         request.setValue("application/json", forHTTPHeaderField: "Content-Type")
         for (name, value) in headers { request.setValue(value, forHTTPHeaderField: name) }
+        return try await exchange(request, responseLimit: Self.bodyLimit)
+    }
 
+    private func exchange(_ request: URLRequest, responseLimit: Int) async throws -> EnrollmentHTTPResponse {
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
         configuration.httpShouldSetCookies = false
         configuration.httpCookieAcceptPolicy = .never
         configuration.urlCredentialStorage = nil
-        let exchange = HTTPExchange(bodyLimit: Self.bodyLimit)
+        let exchange = HTTPExchange(bodyLimit: responseLimit)
         let session = URLSession(configuration: configuration, delegate: exchange, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let task = session.dataTask(with: request)
@@ -82,6 +85,15 @@ package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
 
 extension EnrolmentHTTPClient: LinuxReportTransport {
     private static let sessionLimit = DeviceAuthenticationV2Limits.authenticationIngressBytes
+
+    package func effectivePolicy(credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
+        guard let url = URL(string: base.absoluteString + "/agent/v1/policy/effective") else { throw AgentHTTPTransportError.invalidOrigin }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: patienceSeconds)
+        request.httpMethod = "GET"
+        request.allHTTPHeaderFields = Self.authority(credential)
+        let answer = try await exchange(request, responseLimit: EffectivePolicyV2Generated.outerIngressBytes)
+        return DeviceHTTPResponse(statusCode: answer.statusCode, retryAfter: answer.retryAfter, body: answer.body)
+    }
 
     package func challenge(body: Data) async throws -> DeviceHTTPResponse {
         try await report(body, to: "/agent/v1/authentication/challenges", limit: Self.sessionLimit)

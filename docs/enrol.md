@@ -64,6 +64,19 @@ To report now, run `sudo systemctl start brewmdm-report.service`. If the console
 `journalctl -u brewmdm-report.service -u brewmdm-agent.service`. To stop the reports, run
 `sudo systemctl mask --now brewmdm-report.timer`.
 
+## Report formula availability
+
+The v2 observer checks the catalogue for each installed formula. Its local snapshot
+includes the stable version and Linux bottle availability where known. The console
+shows catalogue entries as policy terms, so the daemon sends only installed formulae
+listed as allowed or required and outside the prohibited list.
+
+To enable that comparison, provision the bootstrap described below so the service
+account can read it. The daemon uses its existing device session to request the
+effective policy. If trust is missing, the policy is unavailable or either input fails
+the preview checks, inventory and outdated facts still report without catalogue details.
+The daemon does not acknowledge application, start Homebrew or change packages.
+
 ## Preview a signed formula policy
 
 Use this offline comparison on an enrolled host where the `brewmdm` service account owns
@@ -72,7 +85,7 @@ writable by the group or others are refused. A user-owned installation can still
 
 Your administrator must first provision the device's authenticated v2 policy trust bootstrap in
 `/etc/brewmdm/policy-bootstrap.json`. Root must own the file and directory and be their only writer.
-Obtain the bootstrap independently of the policy file. The agent does not fetch either file.
+Obtain the bootstrap independently of the policy file. The preview command reads both locally.
 
 Pass the signed effective policy for this enrolment (v2, v11 or v12) on standard input.
 

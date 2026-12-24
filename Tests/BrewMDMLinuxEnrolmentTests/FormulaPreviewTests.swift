@@ -10,6 +10,7 @@ import Testing
 struct PreviewAuthority {
     let device: DeviceEnrollmentBindingV5
     let key = P256.Signing.PrivateKey()
+    var allowsTree = false
 
     private func sign(_ data: Data) throws -> String {
         try DeviceAuthenticationProtocolV2.normalizeP1363Signature(
@@ -28,7 +29,9 @@ struct PreviewAuthority {
     }
 
     func policy(version: Int = 12, issued: UInt64 = now, target: String? = nil, cask: Bool = false, indirect: Bool = false) throws -> Data {
-        let rules = EffectivePolicyRulesV2(admission: .open, allowed: [], required: ["homebrew/core/git"], prohibited: ["homebrew/core/tree"])
+        let rules = EffectivePolicyRulesV2(
+            admission: allowsTree ? .allowlist : .open, allowed: allowsTree ? ["homebrew/core/git", "homebrew/core/tree"] : [], required: ["homebrew/core/git"],
+            prohibited: allowsTree ? [] : ["homebrew/core/tree"])
         let empty = EffectivePolicyRulesV2(admission: .open, allowed: [], required: cask ? ["homebrew/cask/app"] : [], prohibited: [])
         let terms = EffectivePolicyPayloadV2(
             formulae: rules, casks: empty, forbiddenPackages: indirect ? [.init(kind: .cask, identity: "homebrew/cask/other")] : nil)

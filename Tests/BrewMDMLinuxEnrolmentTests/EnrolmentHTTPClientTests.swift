@@ -45,7 +45,7 @@ private final class LoopbackServer: Sendable {
     /// Ends the thread, which waits for a connection.
     func stop() { shutdown(listener, Int32(SHUT_RDWR)) }
 
-    /// Reads one request to the end of its body, which these tests end with a full stop.
+    /// GET ends at the empty line. The POST fixtures end with a full stop.
     private func serve(_ connection: Int32, _ answer: Data) {
         var request = [UInt8]()
         var buffer = [UInt8](repeating: 0, count: 4096)
@@ -53,6 +53,7 @@ private final class LoopbackServer: Sendable {
             let count = recv(connection, &buffer, buffer.count, 0)
             guard count > 0 else { return }
             request += buffer[..<count]
+            if request.starts(with: "GET ".utf8), request.suffix(4).elementsEqual("\r\n\r\n".utf8) { break }
         }
         received.withLock { $0.append(String(bytes: request, encoding: .utf8) ?? "") }
         var remaining = [UInt8](answer)
@@ -115,6 +116,22 @@ struct EnrolmentHTTPClientTests {
         #expect(sent.contains("\r\nauthorization: bearer \(token)\r\n"))
         #expect(sent.contains("\r\ncontent-type: application/json\r\n"))
         #expect(!sent.contains("idempotency-key") && !sent.contains("content-encoding"))
+    }
+
+    @Test("The policy read has a device session, no body or write headers, and refuses redirects")
+    func requestsPolicy() async throws {
+        let server = try LoopbackServer(answer: answer("307 Temporary Redirect", headers: ["Location: /elsewhere"]))
+        defer { server.stop() }
+        let bytes = Data(repeating: 9, count: DeviceAuthenticationV2Limits.credentialBytes)
+        let response = try await EnrolmentHTTPClient(base: server.base).effectivePolicy(credential: DeviceSessionCredential(bytes: bytes))
+        #expect(response.statusCode == 307)
+        #expect(server.requests.count == 1)
+        let sent = try #require(server.requests.first).lowercased()
+        #expect(sent.hasPrefix("get /agent/v1/policy/effective http/1.1\r\n"))
+        let token = DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(bytes).lowercased()
+        #expect(sent.contains("\r\nauthorization: bearer \(token)\r\n"))
+        #expect(!sent.contains("idempotency-key") && !sent.contains("content-encoding") && !sent.contains("content-type"))
+        #expect(sent.hasSuffix("\r\n\r\n"))
     }
 
     @Test("A report without an answer may be repeated")
