@@ -80,20 +80,37 @@ struct LinuxRootStorage {
         return paths
     }
 
+    // PrivateDevices hides /dev/mapper links. The kernel exposes both the mapper
+    // name and its device number in sysfs, independently of the service's /dev.
+    private func deviceNumber(for source: String) -> String? {
+        guard source.hasPrefix("/dev/") else { return nil }
+        let block = sys + "/class/block"
+        let name = String(source.dropFirst(5))
+        if name.hasPrefix("mapper/") {
+            let alias = String(name.dropFirst(7))
+            guard !alias.isEmpty, !alias.contains("/"), let entries = list(block) else { return nil }
+            let matches = entries.filter { $0.hasPrefix("dm-") && LinuxHostDetails.line(block + "/" + $0 + "/dm/name") == alias }
+            guard matches.count == 1 else { return nil }
+            return LinuxHostDetails.line(block + "/" + matches[0] + "/dev")
+        }
+        guard !name.isEmpty, !name.contains("/"), name != ".", name != ".." else { return nil }
+        return LinuxHostDetails.line(block + "/" + name + "/dev")
+    }
+
     // Btrfs uses an anonymous mount device number. Identify one complete filesystem by
     // its mount source and require every member to be present, including during replacement.
     private func members(of source: String) -> [String]? {
-        guard source.hasPrefix("/dev/"), !source.dropFirst(5).contains("/"), let filesystems = list(sys + "/fs/btrfs") else { return nil }
+        guard let number = deviceNumber(for: source), let filesystems = list(sys + "/fs/btrfs") else { return nil }
         var match: [String]?
         for id in filesystems where UUID(uuidString: id) != nil {
             let path = sys + "/fs/btrfs/" + id
             guard let names = list(path + "/devices") else { return nil }
-            guard names.contains(String(source.dropFirst(5))) else { continue }
+            let devices = names.compactMap { LinuxHostDetails.line(path + "/devices/" + $0 + "/dev") }
+            guard Set(devices).count == names.count else { return nil }
+            guard devices.contains(number) else { continue }
             guard match == nil, let info = list(path + "/devinfo"), info.count == names.count,
                 info.allSatisfy({ LinuxHostDetails.line(path + "/devinfo/" + $0 + "/missing") == "0" })
             else { return nil }
-            let devices = names.compactMap { LinuxHostDetails.line(path + "/devices/" + $0 + "/dev") }
-            guard Set(devices).count == names.count else { return nil }
             match = devices
         }
         return match
