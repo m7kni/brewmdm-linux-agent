@@ -52,7 +52,8 @@ struct FormulaPlan {
         case .uninstall:
             guard !terms.formulae.required.contains(target), installed?.pinned != true else { throw FormulaJob.Refusal.invalid }
             satisfied = installed == nil
-            candidate = nil
+            // Removal has no bottle, but resolution checks dependants and binds the job to this connection.
+            candidate = satisfied ? nil : try resolve(job)
         }
         if !satisfied && offer.operation != .uninstall {
             guard let candidate, !policy.requiresCandidateLicenceEvidence,

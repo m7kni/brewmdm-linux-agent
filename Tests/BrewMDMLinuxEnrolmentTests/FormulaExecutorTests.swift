@@ -414,13 +414,45 @@ extension FormulaExecutorTests {
         harness.retainedKeg = retained
         let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: harness.observe())
         let terms = try store.catalogueTerms(policy, inventory: snapshot, at: Date(timeIntervalSince1970: Double(now)))
+        var sockets: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, Int32(SOCK_SEQPACKET.rawValue), 0, &sockets) == 0)
+        defer {
+            for socket in sockets { close(socket) }
+        }
+
+        func transfer(_ message: FormulaMessage, from: Int, to: Int) throws -> FormulaMessage {
+            let bytes = try LinuxPolicyStore.encoded(message)
+            let sent = bytes.withUnsafeBytes { brewmdm_send(sockets[from], $0.baseAddress, bytes.count) }
+            try #require(sent == 0)
+            var buffer = [UInt8](repeating: 0, count: 32768)
+            let count = brewmdm_receive(sockets[to], &buffer, buffer.count, 1000)
+            try #require(count == bytes.count)
+            return try JSONDecoder().decode(FormulaMessage.self, from: Data(buffer.prefix(count)))
+        }
+
+        var session = FormulaService.WorkerSession()
         var planned: FormulaJob?
+        var executed: [FormulaJob] = []
+        func request(_ message: FormulaMessage) throws -> FormulaMessage {
+            let reply = try session.reply(
+                to: transfer(message, from: 0, to: 1),
+                resolve: { job in
+                    planned = job
+                    return nil
+                }, execute: { job, _, _ in executed.append(job) })
+            return try transfer(reply, from: 1, to: 0)
+        }
         let plan = try FormulaPlan(offer: offer, terms: terms, inventory: snapshot) { job in
-            planned = job
-            return nil
+            guard case .resolved(let candidate) = try request(.resolve(job)) else { throw FormulaJob.Refusal.invalid }
+            return candidate
         }
         #expect(planned == plan.job)
         #expect(plan.job.removeAllVersions == retained)
+        let deadline = try FormulaDeadline(expires: 110, serverTime: 100, sentAt: 0)
+        let execute = FormulaMessage.execute(plan.job, plan.candidate, deadline)
+        guard case .accepted = try request(execute) else { throw FormulaJob.Refusal.unavailable }
+        #expect(throws: FormulaJob.Refusal.invalid) { try request(execute) }
+        #expect(executed == [plan.job])
     }
 
     @Test("Removing a formula includes retained versions and fails if any keg remains", arguments: [false, true])
