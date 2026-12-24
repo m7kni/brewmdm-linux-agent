@@ -10,7 +10,7 @@ struct LinuxPolicyStoreTests {
     private typealias Refusal = LinuxPolicyStore.Refusal
 
     /// Only public binding bytes and an independent bootstrap cross the crash-test process boundary.
-    private struct Host: Codable, Sendable {
+    struct Host: Codable, Sendable {
         let directory: String
         let binding: Data
         let bootstrap: Data
@@ -28,9 +28,9 @@ struct LinuxPolicyStoreTests {
         }
 
         @discardableResult
-        func accept(_ policy: Data, checkpoint: AgentFiles.Publication? = nil) throws -> LinuxPolicyStore {
+        func accept(_ policy: Data, checkpoint: AgentFiles.Publication? = nil, boundary: LinuxPolicyStore.Boundary = .state) throws -> LinuxPolicyStore {
             var store = try open()
-            store.checkpoint = { if $0 == checkpoint { kill(getpid(), SIGKILL) } }
+            store.checkpoint = { if $0 == boundary && $1 == checkpoint { kill(getpid(), SIGKILL) } }
             let line = try LinuxReportTests().homebrew(installed: "2.2.1", at: now)
             let inventory = try HomebrewInventoryConformance.decodeSnapshotV2(from: line)
             try store.accept(policy, inventory: inventory, at: Date(timeIntervalSince1970: TimeInterval(now)))
@@ -115,6 +115,7 @@ struct LinuxPolicyStoreTests {
         let host = try Host(machine, authority)
         let store = try host.accept(authority.policy())
         let first = try host.offer()
+        let proof = try OperationProof(first)
         let second = try host.offer(.upgrade)
         let cask = try host.offer(.uninstall, kind: .cask)
         #expect(throws: Refusal.conflict) { try store.record(cask, phase: .received, at: now) }
@@ -126,13 +127,14 @@ struct LinuxPolicyStoreTests {
         try #require(flock(lock, LOCK_UN) == 0)
         try store.record(first, phase: .received, at: now)
         #expect(throws: Refusal.busy) { try host.open().record(second, phase: .received, at: now) }
-        #expect(throws: Refusal.invalidTransition) { try store.record(first, phase: .startAccepted, at: now) }
-        try store.record(first, phase: .preflightAccepted, at: now)
+        #expect(throws: Refusal.invalidTransition) { try store.record(first, phase: proof.start, at: now) }
+        try store.record(first, phase: proof.preflight, at: now)
+        try store.record(first, phase: proof.ack, at: now)
         authority.revision += 1
         try host.accept(authority.policy())
-        #expect(throws: Refusal.conflict) { try store.record(first, phase: .startAccepted, at: now) }
-        try store.record(first, phase: .resultPending, at: now + 60)
-        try host.open().complete(first)
+        #expect(throws: Refusal.conflict) { try store.record(first, phase: proof.start, at: now) }
+        try store.record(first, phase: .resultPending(proof.failure), at: now + 60)
+        try host.open().complete(first, receipt: proof.failureReceipt)
         let redelivery = try host.offer(id: first.operationId)
         #expect(throws: Refusal.conflict) { try store.record(redelivery, phase: .received, at: now) }
         let removal = try host.offer(.uninstall)
@@ -175,19 +177,22 @@ struct LinuxPolicyStoreTests {
         let host = try Host(machine, authority)
         let store = try host.accept(authority.policy())
         let offer = try host.offer(.upgrade)
+        let proof = try OperationProof(offer)
         try store.record(offer, phase: .received, at: now)
-        try store.record(offer, phase: .preflightAccepted, at: now)
+        try store.record(offer, phase: proof.preflight, at: now)
+        try store.record(offer, phase: proof.ack, at: now)
         await #expect(processExitsWith: .signal(SIGKILL)) { [host = host as Host, offer = offer as OperationOfferV1] in
-            try host.open().record(offer, phase: .startAccepted, at: now)
+            try host.open().record(offer, phase: OperationProof(offer).start, at: now)
             kill(getpid(), SIGKILL)
         }
         let restarted = try host.open()
-        #expect(try restarted.recover()?.pending?.phase == .startAccepted)
-        #expect(throws: Refusal.invalidTransition) { try restarted.record(offer, phase: .startAccepted, at: now) }
-        #expect(throws: Refusal.invalidTransition) { try restarted.complete(offer) }
+        #expect(try restarted.recover()?.pending?.phase == proof.start)
+        #expect(throws: Refusal.invalidTransition) { try restarted.record(offer, phase: proof.start, at: now) }
+        #expect(throws: Refusal.invalidTransition) { try restarted.complete(offer, receipt: proof.resultReceipt) }
         try restarted.record(offer, phase: .awaitingInventory, at: now + 60)
-        try restarted.record(offer, phase: .resultPending, at: now + 90)
-        try host.open().complete(offer)
+        try restarted.record(offer, phase: proof.observed, at: now + 75)
+        try restarted.record(offer, phase: proof.result, at: now + 90)
+        try host.open().complete(offer, receipt: proof.resultReceipt)
         #expect(try host.open().recover()?.pending == nil)
         #expect(throws: Refusal.conflict) { try store.record(offer, phase: .received, at: now) }
     }

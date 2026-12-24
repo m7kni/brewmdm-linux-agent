@@ -41,6 +41,7 @@ let package = Package(
             dependencies: [
                 "BrewMDMLinuxSigner",
                 "CBrewMDMLinuxSystem",
+                .product(name: "Crypto", package: "swift-crypto"),
                 .product(name: "BrewMDMDeviceProof", package: "brewmdm-agent-core"),
                 .product(name: "BrewMDMDeviceReporting", package: "brewmdm-agent-core"),
                 .product(name: "BrewMDMEnrollmentCore", package: "brewmdm-agent-core"),

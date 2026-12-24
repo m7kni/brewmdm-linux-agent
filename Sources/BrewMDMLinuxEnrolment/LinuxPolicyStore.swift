@@ -1,6 +1,7 @@
 #if os(Linux)
 import BrewMDMDeviceReporting
 import BrewMDMProtocol
+import Crypto
 import Foundation
 import Glibc
 
@@ -17,16 +18,14 @@ struct LinuxPolicyStore {
         let identity: PolicyIdentityV1?
     }
 
-    struct Entry: Codable, Equatable {
-        enum Phase: String, Codable {
-            case received, preflightAccepted, startAccepted, awaitingInventory, resultPending
-        }
-
-        let offer: OperationOfferV1
-        var phase: Phase
+    private struct Anchor: Codable {
+        let root: String
+        let committed: Data?
+        let proposed: Data?
     }
 
     private struct State: Codable {
+        var format: Int?
         let binding: TargetBindingV1
         var policy: Data
         var pending: Entry?
@@ -34,14 +33,15 @@ struct LinuxPolicyStore {
     }
 
     static let name = "policy-state.v1"
-    private static let anchor = "policy-root.v1"
-    private static let limit = 2 * EffectivePolicyV2Generated.outerIngressBytes
+    static let anchor = "policy-root.v1"
+    private static let limit = 2 * EffectivePolicyV2Generated.outerIngressBytes + 3 * HomebrewInventoryLimits.maximumSnapshotV2EncodedBytes
     private let files: LinuxBindingStore
     private let device: DeviceEnrollmentBindingV5
     private let bootstrap: Data
     private let pinned: PolicyPinnedTrustV2
     let binding: TargetBindingV1
-    var checkpoint: (AgentFiles.Publication) -> Void = { _ in }
+    enum Boundary: String, Codable { case prepare, state, commit }
+    var checkpoint: (Boundary, AgentFiles.Publication) -> Void = { _, _ in }
 
     init(files: LinuxBindingStore, device: DeviceEnrollmentBindingV5, bootstrap: Data) throws {
         guard device.platform == "linux", let epoch = device.expectedPolicyKeyEpoch, epoch > 0 else { throw Refusal.unsafe }
@@ -84,7 +84,7 @@ struct LinuxPolicyStore {
     }
 
     func recover() throws -> (floor: Floor, pending: Entry?)? {
-        try locked { _, state, floor in floor.map { ($0, state?.pending) } }
+        try locked { _, state, floor, _ in floor.map { ($0, state?.pending) } }
     }
 
     @discardableResult
@@ -98,7 +98,7 @@ struct LinuxPolicyStore {
     }
 
     private func update(_ policy: Data, inventory: HomebrewInventorySnapshotV2, at now: Date, displayCurrent: Bool) throws -> SignedPolicyPreview {
-        try locked { directory, state, previous in
+        try locked { directory, state, previous, digest in
             if let state, state.policy == policy {
                 guard displayCurrent else { throw Refusal.replay }
                 return try FormulaPreview.verifiedTerms(state.policy, bootstrap: bootstrap, device: device, inventory: inventory, at: now)
@@ -113,38 +113,32 @@ struct LinuxPolicyStore {
             }
             var updated = state ?? State(binding: binding, policy: policy)
             updated.policy = policy
-            try save(updated, in: directory)
+            try save(updated, replacing: digest, in: directory)
             return terms
         }
     }
 
     /// A journal records evidence only. The caller must obtain the server decision and check
     /// current effective policy and containment separately before recording a start.
-    func record(_ offer: OperationOfferV1, phase: Entry.Phase, at now: UInt64) throws {
-        try locked { directory, state, floor in
+    func record(_ offer: OperationOfferV1, phase: Event, at now: UInt64) throws {
+        try locked { directory, state, floor, digest in
             guard var state, valid(offer), !state.completed.contains(offer.operationId) else { throw Refusal.conflict }
-            if let pending = state.pending, pending.offer != offer { throw Refusal.busy }
-            switch (state.pending?.phase, phase) {
-            case (nil, .received), (.received, .preflightAccepted), (.preflightAccepted, .startAccepted):
-                guard floor?.identity == offer.policyIdentity, offer.offeredAt <= now, now < offer.leaseExpiresAt else { throw Refusal.conflict }
-            case (.startAccepted, .awaitingInventory), (.awaitingInventory, .resultPending),
-                (.received, .resultPending), (.preflightAccepted, .resultPending):
-                // An expired or superseded offer can still be reconciled or refused.
-                break
-            default: throw Refusal.invalidTransition
-            }
-            state.pending = Entry(offer: offer, phase: phase)
-            try save(state, in: directory)
+            var entry = state.pending ?? Entry(offer: offer)
+            guard entry.offer == offer else { throw Refusal.busy }
+            if phase.requiresCurrentPolicy, floor?.identity != offer.policyIdentity { throw Refusal.conflict }
+            try entry.append(phase, at: now)
+            state.pending = entry
+            try save(state, replacing: digest, in: directory)
         }
     }
 
-    /// Only after acknowledgement of the result. Keep the operation ID across delivery attempts.
-    func complete(_ offer: OperationOfferV1) throws {
-        try locked { directory, state, _ in
-            guard var state, state.pending == Entry(offer: offer, phase: .resultPending) else { throw Refusal.invalidTransition }
+    func complete(_ offer: OperationOfferV1, receipt: Data) throws {
+        try locked { directory, state, _, digest in
+            guard var state, let entry = state.pending, entry.offer == offer else { throw Refusal.invalidTransition }
+            try entry.checkCompletion(receipt)
             state.completed.append(offer.operationId)
             state.pending = nil
-            try save(state, in: directory)
+            try save(state, replacing: digest, in: directory)
         }
     }
 
@@ -152,51 +146,79 @@ struct LinuxPolicyStore {
         offer.targetBinding == binding && offer.target.kind == .formula && verifyOperationOfferDigestV1(offer)
     }
 
-    private func locked<Result>(_ body: (Int32, State?, Floor?) throws -> Result) throws -> Result {
+    private func locked<Result>(_ body: (Int32, State?, Floor?, Data?) throws -> Result) throws -> Result {
         let directory = try files.openDirectory()
         defer { close(directory) }
         guard flock(directory, LOCK_EX | LOCK_NB) == 0 else { throw Refusal.busy }
-        let root = try AgentFiles.read(Self.anchor, in: directory, owner: files.owner, forbidden: 0o7177, limit: 128)
-        guard let bytes = try AgentFiles.read(Self.name, in: directory, owner: files.owner, forbidden: 0o7177, limit: Self.limit) else {
-            guard root == nil else { throw Refusal.unsafe }
-            return try body(directory, nil, nil)
+        // A concurrent fork can hold a duplicate of this descriptor until exec.
+        defer { _ = flock(directory, LOCK_UN) }
+        let marker = try AgentFiles.read(Self.anchor, in: directory, owner: files.owner, forbidden: 0o7177, limit: 512)
+        let bytes = try AgentFiles.read(Self.name, in: directory, owner: files.owner, forbidden: 0o7177, limit: Self.limit)
+        guard let marker else {
+            guard bytes == nil else { throw Refusal.unsafe }
+            return try body(directory, nil, nil, nil)
+        }
+        let digest = bytes.map { Data(SHA256.hash(data: $0)) }
+        let legacy = marker == Data(pinned.policyRootFingerprint.utf8)
+        var unfinished = legacy
+        if !legacy {
+            let head = try JSONDecoder().decode(Anchor.self, from: marker)
+            guard head.root == pinned.policyRootFingerprint, try Self.encoded(head) == marker,
+                head.proposed?.count == 32 || head.proposed == nil,
+                head.committed?.count == 32 || (head.committed == nil && head.proposed != nil)
+            else { throw Refusal.unsafe }
+            guard digest == head.committed || (digest != nil && digest == head.proposed) else { throw Refusal.unsafe }
+            unfinished = head.proposed != nil
+        }
+        guard let bytes, let digest else {
+            // Only an interrupted first publication can have a proposal with no committed floor.
+            guard !legacy else { throw Refusal.unsafe }
+            return try body(directory, nil, nil, nil)
         }
         let state = try JSONDecoder().decode(State.self, from: bytes)
-        guard state.binding == binding, try encoded(state) == bytes else { throw Refusal.unsafe }
+        guard state.binding == binding, try Self.encoded(state) == bytes,
+            state.format == nil || (!legacy && state.format == 2)
+        else { throw Refusal.unsafe }
         if let pending = state.pending {
             guard valid(pending.offer), !state.completed.contains(pending.offer.operationId) else { throw Refusal.unsafe }
+            try pending.validate()
         }
         let current = try floor(state.policy)
-        try anchor(root, in: directory)
-        // A previous writer may have died after rename but before syncing the directory.
+        // A killed writer may have renamed either file without syncing the directory.
         guard fsync(directory) == 0 else { throw Refusal.unsafe }
-        return try body(directory, state, current)
+        if unfinished { try anchor(digest, in: directory) }
+        return try body(directory, state, current, digest)
     }
 
-    private func encoded(_ state: State) throws -> Data {
+    static func encoded(_ value: some Encodable) throws -> Data {
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys, .withoutEscapingSlashes]
-        let bytes = try encoder.encode(state)
+        let bytes = try encoder.encode(value)
         guard bytes.count <= Self.limit else { throw Refusal.unsafe }
         return bytes
     }
 
-    private func save(_ state: State, in directory: Int32) throws {
-        guard AgentFiles.publish(try encoded(state), as: Self.name, in: directory, mode: 0o600, replacing: true, checkpoint: checkpoint) else {
+    /// Prepare the only two acceptable images, publish one, then retire the old digest
+    /// before returning. A crash can leave either complete image while the intent is open.
+    private func save(_ state: State, replacing previous: Data?, in directory: Int32) throws {
+        var next = state
+        next.format = 2
+        let bytes = try Self.encoded(next)
+        let digest = Data(SHA256.hash(data: bytes))
+        try anchor(previous, proposing: digest, in: directory)
+        guard AgentFiles.publish(bytes, as: Self.name, in: directory, mode: 0o600, replacing: true, checkpoint: { checkpoint(.state, $0) }) else {
             throw Refusal.unsafe
         }
-        if AgentFiles.isAbsent(Self.anchor, in: directory) { try anchor(nil, in: directory) }
+        try anchor(digest, in: directory)
     }
 
-    /// Once initialised, losing the state file must never look like first use. A crash between
-    /// the two publications leaves a signed floor from which the anchor can be finished.
-    private func anchor(_ root: Data?, in directory: Int32) throws {
-        let fingerprint = Data(pinned.policyRootFingerprint.utf8)
-        if let root {
-            guard root == fingerprint else { throw Refusal.unsafe }
-        } else {
-            guard AgentFiles.publish(fingerprint, as: Self.anchor, in: directory, mode: 0o600, replacing: true) else { throw Refusal.unsafe }
-        }
+    private func anchor(_ committed: Data?, proposing proposed: Data? = nil, in directory: Int32) throws {
+        let marker = Anchor(root: pinned.policyRootFingerprint, committed: committed, proposed: proposed)
+        guard
+            AgentFiles.publish(
+                try Self.encoded(marker), as: Self.anchor, in: directory, mode: 0o600, replacing: true,
+                checkpoint: { checkpoint(proposed == nil ? .commit : .prepare, $0) })
+        else { throw Refusal.unsafe }
     }
 }
 #endif
