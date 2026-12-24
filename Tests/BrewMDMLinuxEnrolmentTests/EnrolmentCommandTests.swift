@@ -307,6 +307,31 @@ struct EnrolmentCommandTests {
         #expect(try Data(contentsOf: URL(fileURLWithPath: machine.binding)) == record)
     }
 
+    @Test("Only an existing machine can reuse an enrolment. A legacy enrolment is reported without being adopted")
+    func machineOrigin() async throws {
+        var (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        let server = EnrolmentServer()
+        let marker = machine.state + "/" + LinuxBindingStore.marker
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: marker))
+        #expect(bytes.range(of: Data("adapter".utf8)) == nil)
+        for origin in [MachineOrigin(machine: "copy", addresses: ["adapter"]), MachineOrigin(machine: "fixture", addresses: ["other"]), nil] {
+            machine.origin = origin
+            #expect(try await machine.start(server) == .machineChanged)
+            #expect(throws: EnrolmentCommand.Problem(text: AgentOutcome.machineChanged.explanation)) {
+                try statusCommand(machine, identity).status()
+            }
+        }
+        machine.origin = MachineOrigin(machine: "fixture", addresses: ["adapter", "added"])
+        #expect(try await machine.start(server) == .enrolled)
+        #expect(await server.requestCount == 0)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: marker)) == bytes)
+        try FileManager.default.removeItem(atPath: marker)
+        #expect(try statusCommand(machine, identity).status().contains(LinuxBindingStore.legacyWarning))
+        #expect(try await machine.start(server) == .enrolled)
+        #expect(!FileManager.default.fileExists(atPath: marker))
+    }
+
     enum KeyChange: CaseIterable {
         case noPrivateKey, noPublicKey, shortPrivateKey, readable, linked, pipe, another, openDirectory, otherKey, empty, gone
 
@@ -365,7 +390,7 @@ struct EnrolmentCommandTests {
         let parent = machine.root + "/home/linuxbrew"
         let prefix = parent + "/.linuxbrew"
         try FileManager.default.createDirectory(atPath: prefix, withIntermediateDirectories: true)
-        for file in [machine.binding, machine.state, prefix] { try #require(chown(file, service, gid_t.max) == 0) }
+        for file in [machine.binding, machine.state + "/" + LinuxBindingStore.marker, machine.state, prefix] { try #require(chown(file, service, gid_t.max) == 0) }
         let policy = machine.root + "/input"
         let bootstrap = command.settingsDirectory + "/policy-bootstrap.json"
         let snapshot = machine.root + "/" + LinuxReport.name

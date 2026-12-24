@@ -15,6 +15,8 @@ package enum AgentOutcome: Int32, Error, CaseIterable {
     case reportNotSent = 20
     case reportRefused = 21
     case unusableObservation = 22
+    case machineChanged = 23
+    case storageFull = 24
 
     /// What to tell the administrator. It names no token, key or server answer.
     package var explanation: String {
@@ -41,10 +43,14 @@ package enum AgentOutcome: Int32, Error, CaseIterable {
         case .enrolmentNotStored:
             "The server enrolled this device, but the enrolment could not be stored here. See \"Start again\" in the enrolment guide."
         case .reportNotSent:
-            "This device is enrolled, but its last report did not reach the server. The next one is due within two hours."
+            "This device is enrolled, but its last report did not reach the server. Check journalctl -u brewmdm-agent.service and the report timer."
         case .reportRefused:
             "This device is enrolled here, but the server did not accept its last report. "
                 + "Check in the console that the device is still active."
+        case .machineChanged:
+            "The machine identity is missing or changed. Reporting stopped. Check the machine ID and network hardware. Enrol a copy separately and leave the original device active."
+        case .storageFull:
+            "The report could not be stored. Free space or inodes under /var/lib/brewmdm-report and start brewmdm-report.service."
         case .unusableObservation:
             "This device is enrolled, but there is no usable observation to report. See journalctl -u brewmdm-report.service."
         }

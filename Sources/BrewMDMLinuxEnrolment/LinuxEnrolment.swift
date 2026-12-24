@@ -39,6 +39,7 @@ struct LinuxEnrolment {
         }
         guard let settings, let request = try inputs.readRequest() else { throw .notEnrolled }
         let origin = try settings.origin()
+        guard store.machine() != nil else { throw .machineChanged }
         let binding = try await enrol(request, origin: origin)
         try store.create(binding)
         // Report only what a later start will find.

@@ -73,7 +73,17 @@ struct LinuxReport {
             let key = PreparedInventory.Key(device: device, observation: observation)
             if let saved = try PreparedInventory.read(for: key, in: folder, owner: reports.owner, transport: transport) { return saved }
             let snapshot = try await scoped(observation, device: device, session: session)
-            return try PreparedInventory.save(snapshot, for: key, in: folder, transport: transport)
+            do {
+                return try PreparedInventory.save(snapshot, for: key, in: folder, transport: transport)
+            } catch {
+                var space = statvfs()
+                if fstatvfs(folder, &space) == 0, space.f_bavail == 0 || (space.f_files > 0 && space.f_favail == 0) {
+                    throw AgentOutcome.storageFull
+                }
+                throw error
+            }
+        } catch AgentOutcome.storageFull {
+            throw .storageFull
         } catch {
             throw .unusableObservation
         }

@@ -29,7 +29,7 @@ package struct EnrolmentCommand {
     /// The status of an enrolled device, with what the command cannot know.
     static let enrolledStatus = """
         \(AgentOutcome.enrolled.explanation)
-        This is what the files on this machine say. It does not show that the device key works, or that the server still knows the device.
+        This local check cannot confirm server access or distinguish a copy with identical machine identifiers. Enrol copies separately.
         """
     static let unusableKey = Problem(
         text: "This device has an enrolment, but the files of its device key are missing or changed, so the key service cannot start "
@@ -105,7 +105,36 @@ package struct EnrolmentCommand {
             }
             throw Self.stillWorking
         }
-        return Self.enrolledStatus
+        var lines = [Self.enrolledStatus]
+        if !store.hasMarker { lines.append(LinuxBindingStore.legacyWarning) }
+        for unit in ["brewmdm-report.timer", LinuxReport.service, "brewmdm-signer.service", Self.unit] {
+            if let warning = reportingWarning(unit) { lines.append(warning) }
+        }
+        return lines.joined(separator: "\n")
+    }
+
+    /// A successful oneshot is normally inactive. Only the timer must stay active.
+    private func reportingWarning(_ unit: String) -> String? {
+        let answer = manage(["show", unit, "--property=LoadState,ActiveState,Result,ExecMainStatus,ConditionResult,ConditionTimestampMonotonic"])
+        guard answer.status == 0 else { return "Could not check \(unit). Check systemctl status \(unit)." }
+        let fields = answer.output.split(separator: "\n")
+        if fields.contains("LoadState=masked") { return "\(unit) is masked. Check with your administrator before unmasking it." }
+        if fields.contains("LoadState=not-found") { return "\(unit) is missing. Check the installed package." }
+        guard fields.contains("LoadState=loaded") else { return nil }
+        if unit == "brewmdm-report.timer" {
+            return fields.contains("ActiveState=active") ? nil : "Scheduled reporting is stopped. To resume, run sudo systemctl start brewmdm-report.timer."
+        }
+        if fields.contains("ConditionResult=no"), !fields.contains("ConditionTimestampMonotonic=0") {
+            return "\(unit) was skipped. Check systemctl status \(unit) and the system audit log."
+        }
+        guard fields.contains("ActiveState=failed") else { return nil }
+        if unit == Self.unit, fields.contains("Result=exit-code"),
+            let value = fields.first(where: { $0.hasPrefix("ExecMainStatus=") }),
+            let code = Int32(value.dropFirst("ExecMainStatus=".count)), let outcome = AgentOutcome(rawValue: code), outcome != .enrolled
+        {
+            return outcome.explanation
+        }
+        return "\(unit) failed. Check journalctl -u \(unit) and the system audit log."
     }
 
     /// Whether the signer would refuse its files for a reason that shows without opening them. The private
