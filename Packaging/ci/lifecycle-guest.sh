@@ -151,7 +151,9 @@ if [[ ! -e previous ]]; then
             say 'fedora enforcing'
             # journalctl --sync asks journald to inspect its socket queue.
             # Fedora added the permission in selinux-policy 44.4 (RHBZ 2467668).
-            dnf upgrade -y selinux-policy selinux-policy-targeted
+            # SELinux rechecks the controlling tty as well as open descriptors
+            # when the RPM script enters load_policy_t. Detach from ttyS1.
+            setsid --wait dnf upgrade -y selinux-policy selinux-policy-targeted 3>&-
             policy=$(rpm -q selinux-policy-targeted)
             say "$policy"
             dnf install -y audit git-core file procps-ng gcc gcc-c++ make ./*.rpm

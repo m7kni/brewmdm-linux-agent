@@ -196,6 +196,33 @@ time.sleep(30)
             self.assertIn("Console Policy failed with HTTP 503", result.stderr)
             self.assertNotIn("private response", result.stdout + result.stderr)
 
+    def test_fedora_updates_policy_without_passing_the_control_port_to_load_policy(self):
+        guest = Path(__file__).with_name("lifecycle-guest.sh")
+        script = r"""
+set -eu
+exec 3<>control
+say() { echo "$1" >&3; }
+rpm() { test -f updated && echo selinux-policy-targeted-44.4-1.fc44.noarch; }
+eval "$(sed -n "/say 'fedora enforcing'/,/dnf install /p" "$1")"
+"""
+        with tempfile.TemporaryDirectory() as tmp:
+            dnf = Path(tmp) / "dnf"
+            dnf.write_text("""#!/usr/bin/env python3
+import os, sys
+from pathlib import Path
+if sys.argv[1] == "upgrade":
+    assert os.getsid(0) != int(os.environ["GUEST_SESSION"]), "inherited the guest terminal session"
+    assert not Path("/dev/fd/3").exists(), "inherited the control port"
+    Path("updated").touch()
+else:
+    assert "selinux-policy-targeted-44.4-1.fc44.noarch" in Path("control").read_text()
+""")
+            dnf.chmod(0o755)
+            env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"], GUEST_SESSION=str(os.getsid(0)))
+            result = subprocess.run(["bash", "-c", script, "guest", guest], cwd=tmp, env=env,
+                                    capture_output=True, text=True, timeout=5)
+        self.assertEqual(result.returncode, 0, result.stderr)
+
     def test_fedora_checks_policy_before_enrolment(self):
         for version in ("43.3", "44.3"):
             with self.subTest(version=version), self.assertRaisesRegex(RuntimeError, "44.4 or later"):
