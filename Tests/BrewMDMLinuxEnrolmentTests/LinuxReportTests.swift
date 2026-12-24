@@ -11,6 +11,32 @@ import Testing
 
 @Suite("Reports of an enrolled device")
 struct LinuxReportTests {
+    @Test("Two daemon starts send the same bytes for one observation even if policy disappears")
+    func replaysPreparedInventory() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        let device = try await machine.open(EnrolmentServer())
+        var authority = PreviewAuthority(device: device)
+        authority.allowsTree = true
+        try authority.bootstrap().write(to: URL(fileURLWithPath: machine.root + "/settings/policy-bootstrap.json"))
+        await server.setPolicy(try authority.policy())
+        let line = try homebrew(installed: "2.2.1", at: now, catalogue: true)
+        #expect(try await machine.report(bytes: line, to: server) == .enrolled)
+        let first = try #require(await server.uploads.first)
+        #expect(try HomebrewInventoryConformance.decodeSnapshotV2(from: first).content.catalogueMetadata.count == 1)
+
+        await server.setPolicy(nil)
+        #expect(try await machine.report(bytes: nil, to: server) == .enrolled)
+        #expect(await server.uploads == [first, first])
+        #expect(await server.facts.count == 2)
+        #expect(await server.policyReads == 1)
+
+        let next = try homebrew(installed: "2.2.1", at: now - 1, catalogue: true)
+        #expect(try await machine.report(bytes: next, to: server) == .enrolled)
+        let last = try #require(await server.uploads.last)
+        #expect(try HomebrewInventoryConformance.decodeSnapshotV2(from: last).content.catalogueMetadata.isEmpty)
+    }
+
     @Test("Only verified policy terms carry the installed formula catalogue through the device session")
     func scopesCatalogue() async throws {
         let (machine, server) = try await enrolledMachine()
