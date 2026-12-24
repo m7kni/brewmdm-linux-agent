@@ -1,6 +1,24 @@
 #!/bin/sh
 set -eu
 
+# With an empty Cellar Homebrew can fetch the signed package data without
+# materialising the lookup files needed by a later named formula query.
+if [ -f /work/empty-refresh ]; then
+    api=$HOMEBREW_CACHE/api
+    case "$*" in
+        'info --json=v2 --installed'|'outdated --json=v2')
+            mkdir -p "$api/internal"
+            echo data >"$api/internal/packages.fixture.jws.json"
+            echo '{"formulae":[],"casks":[]}' ;;
+        'search --formula /./')
+            test ! -e /work/failed-lookup || exit 1
+            echo tree >"$api/formula_names.txt"
+            echo 'tree:tree' >"$api/internal/executables.txt" ;;
+        *) exit 2 ;;
+    esac
+    exit
+fi
+
 # Model Homebrew 7's API lock refusal when the observer cannot see a prepared cache.
 if [ -f /work/cache-required ]; then
     case "$*" in
