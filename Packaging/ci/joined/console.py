@@ -132,6 +132,9 @@ def devices(browser):
         print("page observed:", software["observed"])
         browser.open(f"/devices/{device['id']}?tab=inventory")
         facts = browser.wait(FACTS)
+        for label in ("Memory", "Free storage"):
+            if not any(character.isdigit() for character in facts.get(label, "")):
+                sys.exit(f"No capacity shown for {label}")
         for name in FACT_NAMES:
             print(f"page {name}:", facts.get(name))
 

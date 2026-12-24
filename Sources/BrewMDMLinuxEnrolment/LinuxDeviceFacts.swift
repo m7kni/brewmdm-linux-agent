@@ -4,7 +4,7 @@ import BrewMDMProtocol
 import Foundation
 import Glibc
 
-/// The machine's distribution, version, kernel and architecture.
+/// The machine's operating system and hardware.
 ///
 /// The daemon reads them itself, without another program. A null or `unknown` member is one that this
 /// agent does not read. It never stands for a negative finding.
@@ -18,6 +18,7 @@ struct LinuxDeviceFacts {
     var readSecurity: () -> LinuxKernelSecurity = LinuxKernelSecurity.read
     var releaseFiles = ["/etc/os-release", "/usr/lib/os-release"]
     var kernel: Kernel? = Self.runningKernel()
+    var readCapacity: () -> LinuxCapacity = LinuxCapacity.read
 
     /// Nil when the kernel or the architecture has no place in the record. The reader of the protocol
     /// checks every other member.
@@ -32,9 +33,11 @@ struct LinuxDeviceFacts {
             "name": "Linux", "distributionId": Self.member(distribution), "version": Self.member(version),
             "kernelRelease": kernel.release,
         ]
+        let capacity = readCapacity()
         let hardware: [String: Any] = [
             "architecture": architecture, "modelIdentifier": NSNull(), "marketingName": NSNull(), "chip": NSNull(),
-            "physicalMemoryBytes": NSNull(), "storageCapacityBytes": NSNull(), "storageFreeBytes": NSNull(),
+            "physicalMemoryBytes": Self.member(capacity.memory), "storageCapacityBytes": Self.member(capacity.storage),
+            "storageFreeBytes": Self.member(capacity.available),
             "serialNumber": NSNull(),
         ]
         let runtime: [String: Any] = [
@@ -71,7 +74,7 @@ struct LinuxDeviceFacts {
         withUnsafeBytes(of: characters) { String(bytes: $0.prefix { $0 != 0 }, encoding: .utf8) }
     }
 
-    private static func member(_ value: String?) -> Any {
+    private static func member<Value>(_ value: Value?) -> Any {
         if let value { return value }
         return NSNull()
     }

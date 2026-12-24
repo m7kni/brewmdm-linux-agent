@@ -36,7 +36,12 @@ A device reports as soon as it is enrolled and then once an hour, at a minute of
    and has no network. It leaves the result in `/run/brewmdm-report`, which only root and the `brewmdm`
    group can read.
 2. `brewmdm-agent.service` checks the observation, proves the device's identity and sends it. It then sends
-   the machine's distribution, version, kernel release and architecture. It runs no Homebrew.
+   the machine's distribution, version, kernel release, architecture, physical memory and root filesystem
+   capacity. It runs no Homebrew.
+
+In the console, **Free storage** is the space on the root filesystem available to an unprivileged
+account. A separate Homebrew mount can have a different amount of space. An unreadable measurement
+stays unreported. A zero means the filesystem has no space available to that account.
 
 When the server does not answer, the agent repeats the same observation a few times, waiting longer each
 time. The server stores a repeated observation once. If no attempt succeeds, the next hour's observation
