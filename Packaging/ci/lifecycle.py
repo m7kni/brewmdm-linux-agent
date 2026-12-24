@@ -107,19 +107,29 @@ def check_operations(stage, rows):
         expected.append(("upgrade", "running" if stage == "Running" else "succeeded"))
     if stage == "Removed":
         expected.append(("uninstall", "succeeded"))
+    # Only emit known verbs and target states. The response also carries
+    # identifiers, creator details and arbitrary package names.
+    states = {"queued", "offered", "acknowledged", "running", "succeeded", "failed",
+              "cancelled", "expired", "targetAuthorityRevoked"}
     actual = []
     for row in rows:
         operation = row["operation"]
-        if not operation["kind"].startswith("homebrew-"):
-            raise RuntimeError("Unexpected operation kind")
+        kind = operation["kind"]
+        verb = kind.removeprefix("homebrew-") if kind in (
+            "homebrew-install", "homebrew-upgrade", "homebrew-uninstall") else "unknown"
         if operation["target"] != {"kind": "formula", "identity": "homebrew/core/tree"}:
-            raise RuntimeError("Unexpected operation target")
+            verb = "unexpected-target"
         counts = row["targetCounts"]
-        if sum(counts.values()) != 1:
-            raise RuntimeError("Expected a single target")
-        actual.append((operation["kind"].removeprefix("homebrew-"), next(k for k, v in counts.items() if v)))
+        if not all(key in states and type(value) is int and value in (0, 1) for key, value in counts.items()):
+            outcome = "invalid-counts"
+        elif sum(counts.values()) != 1:
+            outcome = "not-single-target"
+        else:
+            outcome = next(key for key, value in counts.items() if value)
+        actual.append((verb, outcome))
     if sorted(actual) != sorted(expected):
-        raise RuntimeError(f"Wrong operation outcomes at {stage}")
+        summary = ", ".join(f"{verb} {outcome}" for verb, outcome in actual) or "no rows"
+        raise RuntimeError(f"Wrong operation outcomes at {stage}, received {summary}")
 
 
 def drive(guest, read, send, console, bootstrap):

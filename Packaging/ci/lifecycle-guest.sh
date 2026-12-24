@@ -107,7 +107,8 @@ inspected() {
     local answer
     answer=$(sed -n "s/^PROOF \\(inspected $1.*\\)/\\1/p" journal)
     test -n "$answer"
-    say "$answer"
+    # The inspection hook leaves the separator after an empty version list.
+    say "${answer% }"
 }
 if [[ ! -e previous ]]; then
     previous=0
@@ -144,8 +145,8 @@ if [[ ! -e previous ]]; then
     owner "$prefix/bin/brew" fetch --formula --force-bottle tree
     if [[ $ID == fedora ]]; then restorecon -RF /home/linuxbrew "$cache" "$worker_home"; fi
     prefix_owner=$(stat -c %U "$prefix")
-    systemctl start "brewmdm-refresh@$prefix_owner.service"
-    # Start one version behind the public API. Only the owner sees the historical recipe.
+    # Without a staged API cache the inspector uses the same local tap as
+    # the worker. A newer catalogue would mark the fresh install outdated.
     owner mkdir -p "$tap/Formula/t" "$worker_home/.homebrew"
     owner git init -q "$tap"
     owner git -C "$tap" remote add origin https://github.com/Homebrew/homebrew-core
@@ -188,6 +189,8 @@ if [[ ! -e previous ]]; then
     launches 1
     mv "$worker_home/.homebrew/brew.env" old.env
     mv "$tap" oldtap
+    # Publish current metadata for the first time before reporting the upgrade.
+    systemctl start "brewmdm-refresh@$prefix_owner.service"
     report
     say 'identical retry launches=1'
     wait_for upgrade
