@@ -45,6 +45,11 @@ takes its place, so a machine that was offline catches up with one current repor
 Every start of `brewmdm-agent.service` on an enrolled device sends the last observation. The start that enrols
 the device sends none.
 
+Inventory can include the machine model, CPU model, uptime at collection and last boot time. The agent
+leaves conflicting CPU names unreported. It reads Secure Boot from the firmware variable and checks the
+storage behind the root filesystem. A mixed, incomplete or unrecognised storage layout gives **Unknown**.
+Root encryption describes only that filesystem. A separate Homebrew or state volume can differ.
+
 The device inventory also shows the kernel lockdown mode and the state of SELinux and AppArmor.
 **Not active** means the kernel's list of active security modules excludes that module. **Unknown**
 means the agent lacks enough evidence. AppArmor can be enabled without enforcing a profile.
