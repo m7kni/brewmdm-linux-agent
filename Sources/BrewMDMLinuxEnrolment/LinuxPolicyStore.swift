@@ -8,6 +8,9 @@ import Glibc
 /// One durable record per enrolment. The signed envelope is the floor. No unsigned revision
 /// counter, local preview or journal transition can confer authority to run a program.
 struct LinuxPolicyStore {
+    typealias Entry = OperationEvidence
+    typealias Event = OperationEvidence.Event
+
     enum Refusal: Error { case unsafe, rollback, replay, conflict, busy, invalidTransition }
 
     struct Floor {
@@ -122,11 +125,11 @@ struct LinuxPolicyStore {
     /// current effective policy and containment separately before recording a start.
     func record(_ offer: OperationOfferV1, phase: Event, at now: UInt64) throws {
         try locked { directory, state, floor, digest in
-            guard var state, valid(offer), !state.completed.contains(offer.operationId) else { throw Refusal.conflict }
-            var entry = state.pending ?? Entry(offer: offer)
+            guard var state, offer.targetBinding == binding, !state.completed.contains(offer.operationId) else { throw Refusal.conflict }
+            let initial = try Entry(offer: offer)
+            var entry = state.pending ?? initial
             guard entry.offer == offer else { throw Refusal.busy }
-            if phase.requiresCurrentPolicy, floor?.identity != offer.policyIdentity { throw Refusal.conflict }
-            try entry.append(phase, at: now)
+            try entry.append(phase, at: now, currentPolicy: floor?.identity)
             state.pending = entry
             try save(state, replacing: digest, in: directory)
         }
@@ -142,11 +145,19 @@ struct LinuxPolicyStore {
         }
     }
 
-    private func valid(_ offer: OperationOfferV1) -> Bool {
-        offer.targetBinding == binding && offer.target.kind == .formula && verifyOperationOfferDigestV1(offer)
+    private func locked<Result>(_ body: (Int32, State?, Floor?, Data?) throws -> Result) throws -> Result {
+        do {
+            return try withLockedState(body)
+        } catch let refusal as OperationEvidence.Refusal {
+            switch refusal {
+            case .unsafe: throw Refusal.unsafe
+            case .conflict: throw Refusal.conflict
+            case .invalidTransition: throw Refusal.invalidTransition
+            }
+        }
     }
 
-    private func locked<Result>(_ body: (Int32, State?, Floor?, Data?) throws -> Result) throws -> Result {
+    private func withLockedState<Result>(_ body: (Int32, State?, Floor?, Data?) throws -> Result) throws -> Result {
         let directory = try files.openDirectory()
         defer { close(directory) }
         guard flock(directory, LOCK_EX | LOCK_NB) == 0 else { throw Refusal.busy }
@@ -180,8 +191,7 @@ struct LinuxPolicyStore {
             state.format == nil || (!legacy && state.format == 2)
         else { throw Refusal.unsafe }
         if let pending = state.pending {
-            guard valid(pending.offer), !state.completed.contains(pending.offer.operationId) else { throw Refusal.unsafe }
-            try pending.validate()
+            guard pending.offer.targetBinding == binding, !state.completed.contains(pending.offer.operationId) else { throw Refusal.unsafe }
         }
         let current = try floor(state.policy)
         // A killed writer may have renamed either file without syncing the directory.

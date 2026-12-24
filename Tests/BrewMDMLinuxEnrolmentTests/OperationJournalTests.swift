@@ -164,7 +164,7 @@ struct OperationJournalTests {
         let store = try host.open()
         let offer = try host.offer(.upgrade)
         let proof = try OperationProof(offer)
-        var expected = Store.Entry(offer: offer)
+        var expected = try Store.Entry(offer: offer)
         let events: [Store.Event?] = [.received, proof.preflight, proof.ack, proof.start, .awaitingInventory, proof.observed, proof.result, nil]
         for event in events {
             let before = try host.open().recover()?.pending
@@ -181,7 +181,7 @@ struct OperationJournalTests {
                 child.checkpoint = { if $0 == crash.boundary && $1 == crash.point { kill(getpid(), SIGKILL) } }
                 if let event { try child.record(offer, phase: event, at: time) } else { try child.complete(offer, receipt: OperationProof(offer).resultReceipt) }
             }
-            if let event { try expected.append(event, at: time) }
+            if let event { try expected.append(event, at: time, currentPolicy: offer.policyIdentity) }
             let after = event == nil ? nil : expected
             #expect(try host.open().recover()?.pending == (crash.advanced ? after : before))
             if !crash.advanced {
