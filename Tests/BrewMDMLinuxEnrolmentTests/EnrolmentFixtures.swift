@@ -49,6 +49,8 @@ final class RunningSigner: Sendable {
 
 /// One machine: its state, its settings and its signer.
 struct Machine {
+    /// Set only for reports with a synthetic kernel security state.
+    var security: LinuxKernelSecurity?
     let root = NSTemporaryDirectory() + "/brewmdm-machine-\(UUID().uuidString)"
     let signer: RunningSigner
     var state: String { root + "/state" }
