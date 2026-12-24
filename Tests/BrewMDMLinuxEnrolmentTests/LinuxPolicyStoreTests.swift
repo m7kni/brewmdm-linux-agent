@@ -53,6 +53,35 @@ struct LinuxPolicyStoreTests {
         }
     }
 
+    @Test("A forked child cannot make a closed writer look busy during recovery")
+    func inheritedWriter() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let device = try await machine.open(EnrolmentServer(), request: testRequest)
+        let authority = PreviewAuthority(device: device)
+        let store = try Host(machine, authority).accept(authority.policy())
+
+        // Model a writer dying without LOCK_UN while another thread launches a process.
+        // O_CLOEXEC only takes effect once the child reaches exec.
+        func recoverDuringLaunch() throws {
+            let directory = try machine.store.openDirectory()
+            guard flock(directory, LOCK_EX | LOCK_NB) == 0 else {
+                close(directory)
+                throw Refusal.busy
+            }
+            let child = fork()
+            if child == 0 {
+                usleep(20_000)
+                _exit(0)
+            }
+            close(directory)
+            try #require(child > 0)
+            defer { while waitpid(child, nil, 0) == -1 && errno == EINTR {} }
+            #expect(try store.recover() != nil)
+        }
+        for _ in 0..<10 { try recoverDuringLaunch() }
+    }
+
     @Test("The signed floor survives restart and rejects a replay, conflicting revision, downgrade or replacement root")
     func revisionFloor() async throws {
         let machine = try Machine()

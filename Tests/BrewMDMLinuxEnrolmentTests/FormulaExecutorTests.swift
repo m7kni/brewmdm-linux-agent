@@ -26,6 +26,10 @@ struct FormulaExecutorTests {
     @Test("A missing bottle, a mismatched identity, dependencies and pinned targets fail closed")
     func metadata() throws {
         let job = try FormulaJob(operation: .install, target: .init(kind: .formula, identity: "homebrew/core/tree"))
+        let cloc = try FormulaJob(operation: .install, target: .init(kind: .formula, identity: "homebrew/core/cloc"))
+        let linuxDependencies = Self.metadata.replacingOccurrences(of: "tree", with: "cloc")
+            .replacingOccurrences(of: #""uses_from_macos":[]"#, with: #""uses_from_macos":["gdbm","perl"]"#)
+        #expect(throws: FormulaJob.Refusal.invalid) { try cloc.candidate(Data(linuxDependencies.utf8)) }
         let valid = Self.metadata
         #expect(try job.candidate(Data(valid.utf8)).version == "2.2.1")
         for (key, value) in [
@@ -40,7 +44,7 @@ struct FormulaExecutorTests {
     static let bottleDigest = String(repeating: "a", count: 64)
     static let metadata = """
         {"formulae":[{"name":"tree","tap":"homebrew/core","versions":{"stable":"2.2.1","bottle":true},"revision":0,
-        "pinned":false,"dependencies":[],"recommended_dependencies":[],"requirements":[],"disabled":false,
+        "pinned":false,"dependencies":[],"recommended_dependencies":[],"uses_from_macos":[],"requirements":[],"disabled":false,
         "bottle":{"stable":{"files":{"\(FormulaJob.architecture)":{"url":"https://ghcr.io/v2/homebrew/core/tree/blobs/sha256:\(bottleDigest)","sha256":"\(bottleDigest)"}}}}}],"casks":[]}
         """
 }
@@ -53,6 +57,7 @@ extension FormulaExecutorTests {
         let marker: String
         let brew: FormulaBrew
         var clock = now
+        var enabled = true
         var polls = 0
         var resultBytes: [Data] = []
         var outcomes: [HomebrewContainmentOutcomeV1] = []
@@ -77,6 +82,7 @@ extension FormulaExecutorTests {
                 test "$HOMEBREW_NO_INSTALL_CLEANUP:$HOMEBREW_NO_AUTO_UPDATE:$HOMEBREW_NO_AUTOREMOVE:$HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK" = 1:1:1:1
                 case "$*" in
                     "info --json=v2 --formula -- homebrew/core/tree") echo '\(FormulaExecutorTests.metadata)' ;;
+                    "deps --full-name --formula --include-implicit -- homebrew/core/tree") test ! -f '\(root)/implicit' || echo gdbm ;;
                     "uses --installed --recursive -- homebrew/core/tree") exit 0 ;;
                     "upgrade --formula --force-bottle -- homebrew/core/tree") echo tree >> '\(marker)' ;;
                     "uninstall --formula -- homebrew/core/tree") echo tree >> '\(marker)' ;;
@@ -171,7 +177,7 @@ extension FormulaExecutorTests {
                     } else {
                         try self.brew.execute(job, approved: candidate, expires: UInt64.max)
                     }
-                }, request: reply, checkpoint: { step in if step == self.stop { throw Crash() } })
+                }, request: reply, enabled: { self.enabled }, checkpoint: { step in if step == self.stop { throw Crash() } })
             try await driver.run()
         }
     }
@@ -225,6 +231,34 @@ extension FormulaExecutorTests {
         try await harness.run(store)
         #expect(harness.launches == 0 && harness.polls == 1 && harness.refusals == 1)
         #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("The packaged reader is gated and the local stop still allows reconciliation")
+    func stopped() async throws {
+        #expect(!FormulaRuntime.released)
+        let machine = try Machine()
+        defer { machine.remove() }
+        #expect(FormulaRuntime.enabled(in: machine.root))
+        try Data().write(to: URL(fileURLWithPath: machine.root + "/disable-formula-operations"))
+        #expect(!FormulaRuntime.enabled(in: machine.root))
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true), policy: policy)
+        harness.enabled = false
+        try await harness.run(store)
+        #expect(harness.polls == 0)
+        harness.enabled = true
+        harness.stop = .startRequested
+        await #expect(throws: Crash.self) { try await harness.run(store) }
+        harness.enabled = false
+        harness.stop = nil
+        try await harness.run(host.open())
+        #expect(harness.launches == 0 && harness.polls == 1)
+        #expect(harness.outcomes == [.containmentUnknown])
+        #expect(try host.open().recover()?.pending == nil)
     }
 
     @Test("A restart at every durable phase never launches twice", arguments: FormulaExecutor.Step.allCases)
@@ -284,6 +318,30 @@ extension FormulaExecutorTests {
         #expect(!admits(125, unit, status.replacingOccurrences(of: "CapBnd: 0", with: "CapBnd: 1")))
     }
 
+    @Test("Implicit dependencies prevent an install or upgrade even with empty metadata")
+    func implicitDependency() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true), policy: policy)
+        try Data().write(to: URL(fileURLWithPath: machine.root + "/implicit"))
+        for operation in [HomebrewPolicyOperationV1.install, .upgrade] {
+            let job = try FormulaJob(operation: operation, target: .init(kind: .formula, identity: "homebrew/core/tree"))
+            #expect(throws: (any Error).self) { try harness.brew.resolve(job) }
+        }
+        #expect(harness.launches == 0)
+    }
+
+    @Test("A process outside the packaged services cannot open the channel")
+    func untrustedProcess() {
+        for role in [FormulaRole.worker, .observer, .daemon] { #expect(!role.ready()) }
+        #expect(throws: FormulaJob.Refusal.unavailable) { try FormulaChannel() }
+    }
+
     @Test("No second locker while the worker holds the prefix")
     func exclusion() throws {
         let machine = try Machine()
@@ -291,8 +349,15 @@ extension FormulaExecutorTests {
         let file = machine.root + "/lock"
         try Data().write(to: URL(fileURLWithPath: file))
         try #require(chmod(file, 0o444) == 0)
+        #expect(throws: (any Error).self) { try FormulaLock(path: file, owner: geteuid(), exclusive: true) }
+        try #require(chmod(file, 0o440) == 0)
         let held = try FormulaLock(path: file, owner: geteuid(), exclusive: true)
         withExtendedLifetime(held) {
+            let started = ContinuousClock.now
+            #expect(throws: FormulaJob.Refusal.unavailable) {
+                try FormulaLock(path: file, owner: geteuid(), exclusive: false, wait: .milliseconds(40))
+            }
+            #expect(ContinuousClock.now - started >= .milliseconds(40))
             #expect(throws: (any Error).self) { try FormulaLock(path: file, owner: geteuid(), exclusive: true) }
             #expect(throws: (any Error).self) { try FormulaLock(path: file, owner: geteuid(), exclusive: false) }
         }
