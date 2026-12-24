@@ -22,7 +22,7 @@ esac
 EOF
     chmod 0755 "$work/bin/sudo"
     export PATH="$work/bin:$PATH" GITHUB_ACTIONS=false
-    image=ghcr.io/m7kni/brewmdm-control-plane:main
+    image=registry.example.test/control-plane:fixture
     pinned="$image@sha256:$(printf '%064d' 1)"
     test "$(BREWMDM_PROOF_SERVER_IMAGE= just _ci-systemd test.deb)" = default
     if [[ $(BREWMDM_PROOF_SERVER_IMAGE="$pinned" just _ci-systemd test.deb) != "$pinned" ]]; then
