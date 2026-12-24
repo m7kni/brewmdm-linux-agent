@@ -45,6 +45,7 @@ fi
 %files
 /usr/bin/brewmdm
 /usr/libexec/brewmdm-agent
+/usr/libexec/brewmdm-refresh-cache
 /usr/lib/brewmdm
 /usr/lib/systemd/system/brewmdm.service
 /usr/lib/systemd/system/brewmdm-agent.service

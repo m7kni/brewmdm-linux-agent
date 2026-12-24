@@ -12,6 +12,7 @@ agent_unit=/usr/lib/systemd/system/brewmdm-agent.service
 report_unit=/usr/lib/systemd/system/brewmdm-report.service
 report_timer=/usr/lib/systemd/system/brewmdm-report.timer
 sysusers=/usr/lib/sysusers.d/brewmdm.conf
+refresh_unit=/usr/lib/systemd/system/brewmdm-refresh@.service
 cli=/usr/bin/brewmdm
 
 # Both inputs contain the same real CLI. Only the package version changes.
@@ -42,6 +43,15 @@ confinement() { sed -n '/^\[Service\]$/,$p' "$1" | grep -Ev '^(#|ExecStart=|Stan
 
 assert_installed() {
     test -x "$cli"
+    # PID 1 cannot follow a Homebrew symlink in a Fedora home directory.
+    # Check the installed unit on both installation and upgrade.
+    if grep -Eq '^Condition.*=/home/' "$refresh_unit"; then
+        echo 'The service manager would check the Homebrew path before switching users' >&2
+        exit 1
+    fi
+    grep -Fxq 'User=%i' "$refresh_unit"
+    refresh_command=$(sed -n 's/^ExecStart=//p' "$refresh_unit")
+    test -x "$refresh_command"
     if [[ $format = rpm ]]; then
         # Check Fedora's default file context even in a container without SELinux.
         # A library label leaves the agent in init_t, which cannot connect to HTTPS.
@@ -49,6 +59,7 @@ assert_installed() {
         daemon=$(sed -n 's/^ExecStart=//p' "$agent_unit")
         test -x "$daemon"
         matchpathcon -n "$daemon" | grep -F ':bin_t:'
+        matchpathcon -n "$refresh_command" | grep -F ':bin_t:'
     fi
     cmp brewmdm /usr/lib/brewmdm/brewmdm
     test -f "$sysusers"
@@ -130,6 +141,11 @@ if observe >out 2>err; then
 fi
 test ! -s out
 grep -Fx 'unavailable: Homebrew is not executable at the default Linux prefix' err
+
+# A timer left behind after Homebrew removal has nothing to refresh.
+setpriv --reuid nobody --regid "$(id -g nobody)" --clear-groups --no-new-privs \
+    env CACHE_DIRECTORY=/work/test-cache "$refresh_command"
+test ! -e /work/test-cache
 
 install -D -m 0555 brew.fixture /home/linuxbrew/.linuxbrew/bin/brew
 observe >out 2>err
@@ -271,7 +287,7 @@ touch /work/empty-refresh
 install -d -o "$owner" /work/test-cache
 refresh() {
     setpriv --reuid "$owner" --regid "$(id -g "$owner")" --clear-groups --no-new-privs \
-        env CACHE_DIRECTORY=/work/test-cache /usr/lib/brewmdm/brewmdm-refresh-cache
+        env CACHE_DIRECTORY=/work/test-cache "$refresh_command"
 }
 refresh
 published=/work/test-cache/homebrew/api
@@ -342,6 +358,8 @@ test ! -L /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer
 test ! -e "$sysusers"
 test ! -e /usr/lib/brewmdm
 test ! -e /usr/libexec/brewmdm-agent
+test ! -e "$refresh_command"
+test ! -e "$refresh_unit"
 test ! -L "$wanted"
 test ! -e '/usr/lib/systemd/system/brewmdm-refresh@.timer'
 cmp local.conf.fixture "$settings"
