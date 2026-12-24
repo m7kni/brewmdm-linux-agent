@@ -17,10 +17,10 @@
       }
     },
     "brewmdm-agent-core": {
-      "version": "v0.1.42",
+      "version": "v0.1.43",
       "licence": "Apache-2.0",
       "location": "https://github.com/m7kni/brewmdm-agent-core.git",
-      "revision": "b4ad8ba20f1b8aa4df68b55f1ed81b32796bd7e4",
+      "revision": "d64a973ca163494e697c2ee3536a162507b94033",
       "inputs": [
         "BrewMDMBuild.o",
         "BrewMDMDeviceProof.o",
