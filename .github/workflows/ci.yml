@@ -8,13 +8,14 @@ on:
   # own required sentinel, so a title or body edit no longer restarts this workflow.
   pull_request:
     types: [opened, reopened, synchronize]
-  # release-please publishes with its GitHub App token, so this event starts CI.
-  release:
-    types: [published]
+  # A draft does not emit a release event. The release workflow dispatches
+  # after creating both the tag and its draft.
+  repository_dispatch:
+    types: [release-draft]
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Build packages for an existing tag that includes third-party notices (run from main)
+        description: Finish a tagged draft that includes third-party notices (run from main)
         required: false
         type: string
       control_plane_image:
@@ -59,18 +60,21 @@ jobs:
 
       - name: Resolve a release tag once for both native builds
         id: release
-        if: github.repository == 'm7kni/brewmdm-linux-agent' && (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != ''))
+        if: github.repository == 'm7kni/brewmdm-linux-agent' && (github.event_name == 'repository_dispatch' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != ''))
         env:
-          TAG: ${{ github.event.release.tag_name || inputs.release_tag }}
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.client_payload.tag || inputs.release_tag }}
+          EXPECTED_COMMIT: ${{ github.event.client_payload.sha }}
         run: |
           set -euo pipefail
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch && "$GITHUB_REF" != refs/heads/main ]]; then
-            echo 'Choose main for a release backfill.' >&2
+          if [[ "$GITHUB_REF" != refs/heads/main ]]; then
+            echo 'Choose main to finish a release draft.' >&2
             exit 1
           fi
           just _release resolve "$TAG" >> "$GITHUB_OUTPUT"
-          if [[ "$GITHUB_EVENT_NAME" == release ]]; then
-            grep -Fxq "commit=$GITHUB_SHA" "$GITHUB_OUTPUT"
+          if [[ "$GITHUB_EVENT_NAME" == repository_dispatch ]]; then
+            [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+            grep -Fxq "commit=$EXPECTED_COMMIT" "$GITHUB_OUTPUT"
           fi
 
       # Make the manifest's clean checkout from the same Git objects before running policy.
@@ -272,7 +276,7 @@ jobs:
 
       # Test the tagged installers with today's checks, including the installed
       # notices. Never add missing notices to a historical build.
-      - name: Get the current package test harness for a backfill
+      - name: Get the current package test harness for a manual retry
         if: github.event_name == 'workflow_dispatch' && needs.native-checks.outputs.tag != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -380,7 +384,7 @@ jobs:
     needs: [native-checks, ci-success]
     if: >-
       github.repository == 'm7kni/brewmdm-linux-agent' && needs.native-checks.outputs.tag != '' &&
-      (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+      github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
@@ -403,9 +407,14 @@ jobs:
         env:
           TAG: ${{ needs.native-checks.outputs.tag }}
         run: python3 -I Packaging/ci/release.py prepare "$TAG" packages
-      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+      - id: provenance
+        uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
         with:
           subject-checksums: packages/SHA256SUMS
+      - name: Include the signed bundle for all four packages
+        env:
+          BUNDLE: ${{ steps.provenance.outputs.bundle-path }}
+        run: install -m 0644 "$BUNDLE" packages/provenance.json
       - name: Stage the complete set for the release writer
         id: stage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -420,7 +429,7 @@ jobs:
     needs: [native-checks, attest]
     if: >-
       github.repository == 'm7kni/brewmdm-linux-agent' &&
-      (github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main'))
+      github.ref == 'refs/heads/main' && (github.event_name == 'repository_dispatch' || github.event_name == 'workflow_dispatch')
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     concurrency:

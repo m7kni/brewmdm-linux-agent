@@ -41,6 +41,12 @@ def version(tag):
     return tag[1:]
 
 
+def releases():
+    # Writers see drafts here too. The tag endpoint only finds published releases.
+    pages = json.loads(gh("api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100"))
+    return [item for page in pages for item in page]
+
+
 def resolve(tag):
     # Use the peeled commit for annotated tags. Both native jobs check out this exact SHA.
     version(tag)
@@ -48,10 +54,13 @@ def resolve(tag):
     commit = tag_commit(tag, refs)
     ordered = sorted((name for name in refs if name != "v0.1.0" and re.fullmatch(TAGS, name)),
                      key=lambda name: tuple(map(int, name[1:].split("."))))
-    index = ordered.index(tag)
+    earlier = ordered[:ordered.index(tag)]
+    # A forced tag exists even when that version is still building.
+    published = {r["tag_name"] for r in releases() if not r["draft"]} if earlier else set()
+    previous = next((name for name in reversed(earlier) if name in published), "")
     print(f"tag={tag}")
     print(f"commit={commit}")
-    print(f"previous={ordered[index - 1] if index else ''}")
+    print(f"previous={previous}")
 
 
 def packages(tag):
@@ -65,9 +74,11 @@ def digest(path):
         return hashlib.file_digest(stream, "sha256").hexdigest()
 
 
-def checksums(tag, folder, assembled):
+def checksums(tag, folder, assembled, bundled=False):
     names = packages(tag)
     expected = names + (["SHA256SUMS"] if assembled else [])
+    if bundled:
+        expected.append("provenance.json")
     if sorted(path.name for path in folder.iterdir()) != sorted(expected):
         raise ValueError("Expected exactly the release packages for both architectures")
     for name in expected:
@@ -81,50 +92,62 @@ def prepare(tag, folder):
     (folder / "SHA256SUMS").write_text(checksums(tag, folder, False))
 
 
-def verify(tag, folder):
-    manifest = checksums(tag, folder, True)
+def verify(tag, folder, bundled=True):
+    manifest = checksums(tag, folder, True, bundled)
     if (folder / "SHA256SUMS").read_text() != manifest:
         raise ValueError("The package checksums do not match")
     for name in packages(tag):
-        gh("attestation", "verify", str(folder / name), "--repo", REPO,
-           "--signer-workflow", REPO + "/.github/workflows/ci.yml")
+        args = ("attestation", "verify", str(folder / name), "--repo", REPO,
+                "--signer-workflow", REPO + "/.github/workflows/ci.yml")
+        gh(*args)
+        if bundled:
+            gh(*args, "--bundle", str(folder / "provenance.json"))
 
 
 def publish(tag, commit, folder):
     if tag_commit(tag) != commit:
         raise ValueError("The release tag changed")
     verify(tag, folder)
-    # Listing includes drafts for a writer. The tag endpoint only finds published releases.
-    releases = json.loads(gh("api", "--paginate", "--slurp", f"repos/{REPO}/releases?per_page=100"))
-    item, = [r for page in releases for r in page if r["tag_name"] == tag]
+    item, = [r for r in releases() if r["tag_name"] == tag]
     endpoint = f"repos/{REPO}/releases/{item['id']}"
-    files = packages(tag) + ["SHA256SUMS"]
+    files = packages(tag) + ["SHA256SUMS", "provenance.json"]
     existing = {a["name"] for a in item["assets"]}
-    if not item["draft"] and existing == set(files) and all(
-        a["state"] == "uploaded" and a["size"] > 0 for a in item["assets"]
-    ):
-        # A repeat build can have different archive timestamps. Verify the published
-        # bytes independently instead of overwriting a working download.
+    if not item["draft"]:
+        # A previous build may have different timestamps. Verify its downloads
+        # independently. The first package release predates the bundled proof.
+        bundled = tag != "v0.1.1" or "provenance.json" in existing
+        expected = set(files if bundled else files[:-1])
+        if (existing != expected or len(item["assets"]) != len(expected)
+                or any(a["state"] != "uploaded" or not a["size"] for a in item["assets"])):
+            raise ValueError("Cannot change an incomplete published release")
         with TemporaryDirectory() as saved:
             gh("release", "download", tag, "--repo", REPO, "--dir", saved)
-            verify(tag, Path(saved))
+            verify(tag, Path(saved), bundled)
         print(f"{tag} already has a complete release. Leaving it unchanged.")
         return
-    if item["immutable"] or existing - set(files):
-        raise ValueError("Expected a mutable package release without unrelated assets")
-    if not item["draft"]:
-        item = json.loads(gh("api", "-X", "PATCH", endpoint, "-F", "draft=true"))
-    if item["draft"] is not True or item["tag_name"] != tag:
-        raise ValueError("The release is not a draft")
 
-    # An interruption, including runner loss, leaves only a private draft. Retry replaces
-    # its assets together since native package archives need not be reproducible.
+    def check_draft(draft):
+        if (draft["draft"] is not True or draft["immutable"] or draft["tag_name"] != tag
+                or draft["target_commitish"] != commit or tag_commit(tag) != commit):
+            raise ValueError("Expected a mutable draft for the tagged commit")
+
+    check_draft(item)
+    if existing - set(files):
+        raise ValueError("Unexpected assets on the draft")
+
+    # Only a draft can be retried. Replace its whole set since archives can differ.
     gh("release", "upload", tag, "--repo", REPO, "--clobber", *(str(folder / f) for f in files))
-    draft = json.loads(gh("api", endpoint))
-    uploaded = {a["name"]: a["digest"] for a in draft["assets"] if a["state"] == "uploaded"}
     expected = {name: "sha256:" + digest(folder / name) for name in files}
-    if (not draft["draft"] or draft["tag_name"] != tag or len(draft["assets"]) != len(files)
-            or uploaded != expected or tag_commit(tag) != commit):
+    with TemporaryDirectory() as saved:
+        gh("release", "download", tag, "--repo", REPO, "--dir", saved)
+        downloaded = {p.name: "sha256:" + digest(p) for p in Path(saved).iterdir()}
+        if downloaded != expected:
+            raise ValueError("The downloaded draft differs from the verified files")
+
+    draft = json.loads(gh("api", endpoint))
+    check_draft(draft)
+    uploaded = {a["name"]: a["digest"] for a in draft["assets"] if a["state"] == "uploaded"}
+    if len(draft["assets"]) != len(files) or uploaded != expected:
         raise ValueError("The uploaded draft does not match the tagged build")
     result = json.loads(gh("api", "-X", "PATCH", endpoint, "-F", "draft=false", "-f", "make_latest=legacy"))
     if result["draft"] or result["tag_name"] != tag:

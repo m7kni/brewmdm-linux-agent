@@ -60,6 +60,14 @@ gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/wo
 
 Check that the checksum output names your package and says `OK`. GitHub must verify that
 the package came from this repository’s CI workflow. Stop if either check fails.
+Releases after `v0.1.1` also include a signed bundle covering all four packages.
+To check that copy, run the following in the same directory.
+
+```bash
+gh release download "$tag" --repo "$repo" --pattern provenance.json
+gh attestation verify "$file" --repo "$repo" --signer-workflow "$repo/.github/workflows/ci.yml" --bundle provenance.json
+```
+
 The attestation does not replace a distribution package signature. In particular,
 use the RPM only where local policy permits an unsigned RPM. Keep signature checks enabled.
 
