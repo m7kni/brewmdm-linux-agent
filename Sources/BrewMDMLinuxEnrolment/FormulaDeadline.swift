@@ -7,9 +7,13 @@ struct FormulaDeadline: Codable, Equatable {
     let bootNanoseconds: UInt64
 
     static func now() throws -> UInt64 {
+        try now(read: clock_gettime)
+    }
+
+    static func now(read: (clockid_t, UnsafeMutablePointer<timespec>) -> Int32) throws -> UInt64 {
         var value = timespec()
         // BOOTTIME includes suspend. Wall clock corrections cannot renew the lease.
-        guard clock_gettime(CLOCK_BOOTTIME, &value) == 0, value.tv_sec >= 0 else { throw FormulaJob.Refusal.unavailable }
+        guard read(CLOCK_BOOTTIME, &value) == 0, value.tv_sec >= 0 else { throw FormulaJob.Refusal.unavailable }
         return UInt64(value.tv_sec) * 1_000_000_000 + UInt64(value.tv_nsec)
     }
 
