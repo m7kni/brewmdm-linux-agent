@@ -42,6 +42,14 @@ confinement() { sed -n '/^\[Service\]$/,$p' "$1" | grep -Ev '^(#|ExecStart=|Stan
 
 assert_installed() {
     test -x "$cli"
+    if [[ $format = rpm ]]; then
+        # Check Fedora's default file context even in a container without SELinux.
+        # A library label leaves the agent in init_t, which cannot connect to HTTPS.
+        local daemon
+        daemon=$(sed -n 's/^ExecStart=//p' "$agent_unit")
+        test -x "$daemon"
+        matchpathcon -n "$daemon" | grep -F ':bin_t:'
+    fi
     cmp brewmdm /usr/lib/brewmdm/brewmdm
     test -f "$sysusers"
     if [[ ! -f "$unit" ]]; then
@@ -49,13 +57,13 @@ assert_installed() {
         exit 1
     fi
     cmp brewmdm-signer /usr/lib/brewmdm/brewmdm-signer
-    cmp brewmdm-agent /usr/lib/brewmdm/brewmdm-agent
-    test "$(stat -c '%U:%G %a' /usr/lib/brewmdm/brewmdm-agent)" = 'root:root 711'
+    cmp brewmdm-agent /usr/libexec/brewmdm-agent
+    test "$(stat -c '%U:%G %a' /usr/libexec/brewmdm-agent)" = 'root:root 711'
     test "$(stat -c '%U:%G %a %s' /run/brewmdm-enrolment/request.json)" = 'root:root 600 0'
     # Only the daemon talks to a server. Fedora's library makes the loader print a warning in any
     # program that links the network runtime, and observation must print nothing.
-    for program in brewmdm brewmdm-signer brewmdm-agent; do
-        LD_LIBRARY_PATH=/usr/lib/brewmdm ldd "/usr/lib/brewmdm/$program" >"$program.libraries"
+    for program in /usr/lib/brewmdm/{brewmdm,brewmdm-signer} /usr/libexec/brewmdm-agent; do
+        LD_LIBRARY_PATH=/usr/lib/brewmdm ldd "$program" >"${program##*/}.libraries"
     done
     grep -q libFoundationNetworking brewmdm-agent.libraries
     if grep -E 'libFoundationNetworking|libcurl' brewmdm.libraries brewmdm-signer.libraries; then
@@ -81,7 +89,7 @@ assert_installed() {
     # here, so this shows none of them by itself: enrol-proof.sh does that.
     status=0
     LD_LIBRARY_PATH=/usr/lib/brewmdm setpriv --reuid brewmdm --regid brewmdm --clear-groups \
-        /usr/lib/brewmdm/brewmdm-agent </dev/null 2>agent.err || status=$?
+        /usr/libexec/brewmdm-agent </dev/null 2>agent.err || status=$?
     test "$status" -eq 18
     grep -Fxq 'The agent could not start safely, so it did nothing.' agent.err
     status=0
@@ -259,6 +267,7 @@ test ! -e "$report_unit"
 test ! -L /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer
 test ! -e "$sysusers"
 test ! -e /usr/lib/brewmdm
+test ! -e /usr/libexec/brewmdm-agent
 test ! -L "$wanted"
 test ! -e '/usr/lib/systemd/system/brewmdm-refresh@.timer'
 cmp local.conf.fixture "$settings"

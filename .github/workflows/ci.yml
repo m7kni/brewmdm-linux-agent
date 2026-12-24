@@ -9,6 +9,11 @@ on:
   pull_request:
     types: [opened, reopened, synchronize]
   workflow_dispatch:
+    inputs:
+      control_plane_image:
+        description: Optional public control plane image pinned by SHA-256 digest for the joined proof
+        required: false
+        type: string
 
 permissions:
   contents: read
@@ -252,6 +257,7 @@ jobs:
         timeout-minutes: 15
         env:
           PACKAGE_ARCH: ${{ matrix.arch }}
+          BREWMDM_PROOF_SERVER_IMAGE: ${{ inputs.control_plane_image }}
         run: just _ci-systemd "$RUNNER_TEMP/linux-witness-packages/brewmdm_0.0.2_${PACKAGE_ARCH}.deb"
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks

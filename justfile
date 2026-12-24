@@ -226,4 +226,5 @@ _ci-packages archive:
 # changes the machine it runs on, so it refuses anything but a GitHub-hosted runner.
 [private]
 _ci-systemd package:
-    @sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT bash Packaging/ci/systemd-proof.sh {{ quote(package) }}
+    @if [[ -n "${BREWMDM_PROOF_SERVER_IMAGE:-}" && ! "$BREWMDM_PROOF_SERVER_IMAGE" =~ ^[a-z0-9][a-zA-Z0-9._:/-]*@sha256:[0-9a-f]{64}$ ]]; then echo 'expected a control plane image pinned by digest' >&2; exit 2; fi
+    @sudo --preserve-env=GITHUB_ACTIONS,RUNNER_ENVIRONMENT,BREWMDM_PROOF_SERVER_IMAGE bash Packaging/ci/systemd-proof.sh {{ quote(package) }}

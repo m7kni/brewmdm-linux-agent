@@ -190,7 +190,7 @@ no_enrolment
 
 echo '== The daemon protects itself without the help of its unit'
 systemctl stop "$daemon"
-program=/usr/lib/brewmdm/brewmdm-agent
+program=/usr/libexec/brewmdm-agent
 # Like the service manager, chroot drops root's capabilities before it starts the program. setpriv keeps
 # them until then, so the kernel would let the program be read and the daemon would refuse to run.
 # The path is looked up here, because env clears PATH before it looks for a command.

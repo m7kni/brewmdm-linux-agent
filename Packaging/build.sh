@@ -24,7 +24,9 @@ tree=$work/tree
 install -D -m 0755 "$runtime/brewmdm" "$tree/usr/lib/brewmdm/brewmdm"
 install -m 0755 "$runtime/brewmdm-signer" "$tree/usr/lib/brewmdm/brewmdm-signer"
 # Its own account must not be able to read it. The signer checks this mode.
-install -m 0711 "$runtime/brewmdm-agent" "$tree/usr/lib/brewmdm/brewmdm-agent"
+# Fedora labels this executable bin_t in libexec. In the library directory the
+# daemon stays in systemd's SELinux domain and cannot connect to its server.
+install -D -m 0711 "$runtime/brewmdm-agent" "$tree/usr/libexec/brewmdm-agent"
 install -m 0644 "$runtime"/*.so* "$tree/usr/lib/brewmdm/"
 install -D -m 0755 "$source/brewmdm-launcher" "$tree/usr/bin/brewmdm"
 install -m 0644 "$source/updates.py" "$tree/usr/lib/brewmdm/"

@@ -66,6 +66,10 @@ package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
     }
 
     private func exchange(_ request: URLRequest, responseLimit: Int) async throws -> EnrollmentHTTPResponse {
+        // Each session sends one request. A live TLS connection can crash FoundationNetworking
+        // during teardown on Ubuntu 26.04. Ask HTTP/1.1 peers to close it after the response.
+        var request = request
+        request.setValue("close", forHTTPHeaderField: "Connection")
         let configuration = URLSessionConfiguration.ephemeral
         configuration.urlCache = nil
         configuration.httpCookieStorage = nil
