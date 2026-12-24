@@ -116,7 +116,7 @@ perl -0pi -e 's/6db5c3cda055ebb513e7e8233df8672ff34fd1dc/aaaaaaaaaaaaaaaaaaaaaaa
 expect_failure changed-protocol "$fixture"
 
 fixture=$(copy_fixture changed-core)
-perl -0pi -e 's/b4ad8ba20f1b8aa4df68b55f1ed81b32796bd7e4/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/g' \
+perl -0pi -e 's/d64a973ca163494e697c2ee3536a162507b94033/bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb/g' \
     "$fixture/Package.resolved"
 expect_failure changed-core "$fixture"
 
@@ -157,11 +157,11 @@ protocol_sha=$(git -C "$protocol_root" rev-parse HEAD)
 printf 'let protocolRevision = "%s"\n' "$protocol_sha" > "$core_root/Package.swift"
 commit_manifest
 core_sha=$(git -C "$core_root" rev-parse HEAD)
-git -C "$core_root" -c tag.gpgsign=false tag v0.1.42
+git -C "$core_root" -c tag.gpgsign=false tag v0.1.43
 
 roots_fixture() {
     fixture=$(copy_fixture "$1")
-    perl -pi -e "s/6db5c3cda055ebb513e7e8233df8672ff34fd1dc/$protocol_sha/g; s/b4ad8ba20f1b8aa4df68b55f1ed81b32796bd7e4/$2/g" \
+    perl -pi -e "s/6db5c3cda055ebb513e7e8233df8672ff34fd1dc/$protocol_sha/g; s/d64a973ca163494e697c2ee3536a162507b94033/$2/g" \
         "$fixture/Package.swift" "$fixture/Package.resolved" "$fixture/docs/dependency-pinning.md" \
         "$fixture/Scripts/check-dependency-policy.sh"
     printf '%s\n' "$fixture"
@@ -198,7 +198,7 @@ printf 'let protocolRevision = "%s"\n' "$core_sha" > "$core_root/Package.swift"
 expect_roots_failure "$fixture" 'agent-core checkout does not embed the frozen protocol revision'
 commit_manifest
 mismatch_sha=$(git -C "$core_root" rev-parse HEAD)
-git -C "$core_root" -c tag.gpgsign=false tag -f v0.1.42 >/dev/null
+git -C "$core_root" -c tag.gpgsign=false tag -f v0.1.43 >/dev/null
 fixture=$(roots_fixture mismatched-embedded-revision "$mismatch_sha")
 expect_roots_failure "$fixture" 'agent-core does not embed the frozen protocol revision'
 printf 'let protocolRevision = "%s"\n' "$protocol_sha" > "$core_root/Package.swift"

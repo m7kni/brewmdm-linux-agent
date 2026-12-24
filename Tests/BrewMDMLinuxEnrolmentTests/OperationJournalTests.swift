@@ -16,7 +16,7 @@ struct OperationProof {
     let failure: Data
     let failureReceipt: Data
 
-    init(_ offer: OperationOfferV1) throws {
+    init(_ offer: OperationOfferV1, acknowledgedAt: UInt64 = now) throws {
         func message(_ schema: String, _ fields: [String: Any]) throws -> Data {
             var object = fields
             object["schemaId"] = schema
@@ -32,7 +32,7 @@ struct OperationProof {
         preflight = .preflightAccepted(plan: try LinuxPolicyStore.encoded(plan), preState: pre)
         ack = .startPending(
             acknowledgement: try message(
-                OperationSchemaIDsV1.operation_acknowledgement_receipt, ["acceptedAt": now, "state": "acknowledged", "journalDigest": offer.requestDigest]))
+                OperationSchemaIDsV1.operation_acknowledgement_receipt, ["acceptedAt": acknowledgedAt, "state": "acknowledged", "journalDigest": offer.requestDigest]))
         let policy = try JSONSerialization.jsonObject(with: JSONEncoder().encode(offer.policyIdentity))
         start = .startAccepted(receipt: try message(OperationSchemaIDsV1.operation_start_receipt, ["acceptedAt": now, "state": "running", "policyIdentity": policy]))
         observed = .observed(try LinuxReportTests().homebrew(installed: "2.2.3", at: now + 75))

@@ -79,9 +79,18 @@ extension FormulaExecutorTests {
         let marker: String
         let brew: FormulaBrew
         var clock = now
+        var serverClock: UInt64?
+        var bootNanoseconds: UInt64 = 123
+        var pollDelay: UInt64 = 0
+        var acknowledgementDelay: UInt64 = 0
+        var startDelay: UInt64 = 0
+        var suspendAt: FormulaExecutor.Step?
+        var expireInWorker = false
         var enabled = true
         var disableAfterAck = false
         var polls = 0
+        var startBytes: [Data] = []
+        var loseStartReply = false
         var resultBytes: [Data] = []
         var outcomes: [HomebrewContainmentOutcomeV1] = []
         var stop: FormulaExecutor.Step?
@@ -152,20 +161,28 @@ extension FormulaExecutorTests {
                 object["operationId"] = offer.operationId
                 object["deliveryAttemptId"] = offer.deliveryAttemptId
                 object["offerDigest"] = offer.offerDigest
-                object["acceptedAt"] = clock
+                object["acceptedAt"] = serverClock ?? clock
                 return try JSONSerialization.data(withJSONObject: object) + Data("\n".utf8)
             }
             switch route {
             case .poll:
+                bootNanoseconds += pollDelay
                 polls += 1
                 return try LinuxPolicyStore.encoded(offer) + Data("\n".utf8)
             case .acknowledge:
+                bootNanoseconds += acknowledgementDelay
                 let request = try decodeOperationAcknowledgementRequestV1(bytes)
                 return try receipt(OperationSchemaIDsV1.operation_acknowledgement_receipt, ["journalDigest": request.journalDigest, "state": "acknowledged"])
             case .start:
+                bootNanoseconds += startDelay
                 if rejectStart { throw FormulaJob.Refusal.changed }
                 started = true
                 let request = try decodeOperationStartRequestV1(bytes)
+                startBytes.append(bytes)
+                if loseStartReply {
+                    loseStartReply = false
+                    throw Crash()
+                }
                 return try receipt(
                     OperationSchemaIDsV1.operation_start_receipt, ["state": "running", "policyIdentity": JSONSerialization.jsonObject(with: JSONEncoder().encode(request.policyIdentity))])
             case .containment:
@@ -199,22 +216,28 @@ extension FormulaExecutorTests {
                 store: store, now: { self.clock }, wait: { self.clock += 2 },
                 policy: { self.started ? self.headAfterStart ?? self.policy : self.policy }, observe: observe,
                 resolve: { job in
-                    if self.expireDuringResolution { self.clock = self.offer.leaseExpiresAt }
+                    if self.expireDuringResolution { self.bootNanoseconds += 1_000_000_000 }
                     if geteuid() == 0 && job.operation == .uninstall { return nil }
                     if geteuid() == 0 { return try job.candidate(Data(FormulaExecutorTests.metadata.utf8), dependencies: Data()) }
                     return try self.brew.resolve(job)
                 },
-                launch: { job, candidate, _ in
+                launch: { job, candidate, deadline in
                     self.launchedArguments = job.arguments
                     #expect(try store.recover()?.pending?.events.count == 4)
+                    var worker = self.brew
+                    worker.bootTime = { self.bootNanoseconds }
+                    if self.expireInWorker { self.bootNanoseconds += 1_000_000_000 }
                     if geteuid() == 0 {
-                        #expect(throws: FormulaJob.Refusal.unavailable) { try self.brew.execute(job, approved: candidate, expires: UInt64.max) }
+                        #expect(throws: FormulaJob.Refusal.unavailable) { try worker.execute(job, approved: candidate, deadline: deadline) }
+                        guard self.bootNanoseconds < deadline.bootNanoseconds else { throw FormulaJob.Refusal.changed }
                         try Data("tree\n".utf8).write(to: URL(fileURLWithPath: self.marker))
                     } else {
-                        try self.brew.execute(job, approved: candidate, expires: UInt64.max)
+                        try worker.execute(job, approved: candidate, deadline: deadline)
                     }
                 }, request: reply, enabled: { self.enabled },
+                bootTime: { self.bootNanoseconds },
                 checkpoint: { step in
+                    if step == self.suspendAt { self.bootNanoseconds += 1_000_000_000 }
                     if step == .acknowledged && self.disableAfterAck { self.enabled = false }
                     if step == self.stop { throw Crash() }
                 })
@@ -273,6 +296,129 @@ extension FormulaExecutorTests {
         try await harness.run(store)
         #expect(harness.launches == (changed ? 0 : 1))
         #expect(harness.outcomes == [changed ? .containmentUnknown : .executionFailedContained])
+    }
+
+    @Test("A fresh offer survives an independent device clock", arguments: [-300, -1, 1, 300])
+    func independentClock(_ offset: Int) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2, issued: now - 600)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true), policy: policy)
+        harness.clock = UInt64(Int(now) + offset)
+        harness.serverClock = now
+        try await harness.run(store)
+        #expect(harness.started && harness.launches == 1 && harness.refusals == 0)
+        #expect(harness.outcomes == [.executedContained])
+        #expect(try host.open().recover()?.pending == nil)
+    }
+
+    @Test("The acknowledgement shortens the launch deadline and suspend consumes it", arguments: [FormulaExecutor.Step.acknowledged, .startAccepted, .launched])
+    func suspended(_ step: FormulaExecutor.Step) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true, lease: 10), policy: policy)
+        harness.clock = now + 9
+        if step == .launched {
+            harness.expireInWorker = true
+        } else {
+            harness.suspendAt = step
+        }
+        try await harness.run(store)
+        #expect(harness.launches == 0)
+        #expect(harness.started == (step != .acknowledged))
+        #expect(harness.launchedArguments.isEmpty == (step != .launched))
+        #expect(harness.refusals == (step == .acknowledged ? 1 : 0))
+        #expect(harness.outcomes == (step == .acknowledged ? [] : [.containmentUnknown]))
+        #expect(try host.open().recover()?.pending == nil)
+    }
+
+    @Test("A full long poll leaves only the unused part of the offer lease", arguments: [false, true])
+    func longPoll(atExpiry: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let lease = OperationTransportLimitsV1.offerLeaseSeconds
+        let hold = OperationTransportLimitsV1.longPollWaitSeconds
+        try #require(lease > hold)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true, lease: lease), policy: policy)
+        harness.pollDelay = hold * 1_000_000_000
+        harness.startDelay = (lease - hold) * 1_000_000_000 - (atExpiry ? 0 : 1)
+        try await harness.run(store)
+        #expect(harness.started)
+        #expect(harness.launches == (atExpiry ? 0 : 1))
+        #expect(harness.outcomes == (atExpiry ? [.containmentUnknown] : [.executedContained]))
+        #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("Delayed replies spend the lease even when the server accepted the start")
+    func delayedReplies() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true, lease: 10), policy: policy)
+        // Offer at +0, received at +4. Acknowledged at +5, received at +6. Start reply at +10.5.
+        harness.pollDelay = 4_000_000_000
+        harness.serverClock = now + 5
+        harness.acknowledgementDelay = 2_000_000_000
+        harness.startDelay = 4_500_000_000
+        try await harness.run(store)
+        #expect(harness.started && harness.launchedArguments.isEmpty && harness.launches == 0)
+        #expect(harness.outcomes == [.containmentUnknown])
+        #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("Suspend during a poll or acknowledgement expires the lease before start", arguments: [false, true])
+    func suspendedInFlight(duringPoll: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true, lease: 10), policy: policy)
+        if duringPoll {
+            harness.pollDelay = 11_000_000_000
+            await #expect(throws: FormulaJob.Refusal.changed) { try await harness.run(store) }
+            #expect(harness.refusals == 0)
+        } else {
+            // Only the acknowledgement budget has elapsed. The original poll deadline is still live.
+            harness.serverClock = now + 5
+            harness.acknowledgementDelay = 6_000_000_000
+            try await harness.run(store)
+            #expect(harness.refusals == 1)
+        }
+        #expect(!harness.started && harness.launchedArguments.isEmpty && harness.launches == 0)
+        #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("A delayed reply cannot renew or overflow the original boot deadline")
+    func deadlineBounds() throws {
+        let boot = try FormulaDeadline.now()
+        let original = try FormulaDeadline(expires: 101, serverTime: 100, sentAt: boot)
+        let late = try FormulaDeadline(expires: 101, serverTime: 100, sentAt: boot + 500_000_000)
+        #expect(original.shortened(by: late).bootNanoseconds == boot + 1_000_000_000)
+        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: 101, serverTime: 101, sentAt: boot) }
+        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: 101, serverTime: 102, sentAt: boot) }
+        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: UInt64.max, serverTime: 0, sentAt: boot) }
+        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: 101, serverTime: 100, sentAt: UInt64.max) }
     }
 
     @Test("A lease that expires during a Homebrew query produces a prelaunch failure on this report")
@@ -391,10 +537,39 @@ extension FormulaExecutorTests {
         harness.stop = nil
         try await harness.run(host.open())
         #expect(harness.polls == 1)
-        #expect(harness.launches == (step == .startAccepted ? 0 : 1))
         #expect(try host.open().recover()?.pending == nil)
-        let uncertain = [.startAccepted, .launched, .awaitingInventory, .observed].contains(step)
-        #expect(harness.outcomes.last == (uncertain ? .containmentUnknown : .executedContained))
+        switch step {
+        case .received, .prepared, .acknowledged:
+            #expect(harness.launches == 0 && !harness.started && harness.refusals == 1)
+            #expect(harness.outcomes.isEmpty)
+        case .startRequested, .startAccepted:
+            #expect(harness.started && harness.launches == 0)
+            #expect(harness.outcomes == [.containmentUnknown])
+        case .launched, .awaitingInventory, .observed:
+            #expect(harness.launches == 1 && harness.outcomes == [.containmentUnknown])
+        case .resultPending:
+            #expect(harness.launches == 1 && harness.outcomes == [.executedContained])
+        }
+    }
+
+    @Test("A lost start reply is replayed for reconciliation only, even after a reboot")
+    func lostStartReply() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true), policy: policy)
+        harness.loseStartReply = true
+        await #expect(throws: Crash.self) { try await harness.run(store) }
+        harness.bootNanoseconds = 0
+        try await harness.run(host.open())
+        #expect(harness.startBytes.count == 2 && Set(harness.startBytes).count == 1)
+        #expect(harness.polls == 1 && harness.launches == 0)
+        #expect(harness.outcomes == [.containmentUnknown])
+        #expect(try host.open().recover()?.pending == nil)
     }
 
     @Test("A lost result receipt retries exactly the same bytes without another install")

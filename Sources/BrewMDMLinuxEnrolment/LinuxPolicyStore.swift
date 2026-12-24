@@ -128,11 +128,11 @@ struct LinuxPolicyStore {
 
     /// A journal records evidence only. The caller must obtain the server decision and check
     /// current effective policy and containment separately before recording a start.
-    func reserveStart(_ offer: OperationOfferV1, bytes: Data, at now: UInt64) throws {
+    func reserveStart(_ offer: OperationOfferV1, bytes: Data, deadline: FormulaDeadline, bootTime: () throws -> UInt64) throws {
         try locked { directory, state, floor, digest in
             guard var state, let pending = state.pending, pending.offer == offer, case .startPending = pending.phase,
                 var record = state.execution, record.startRequest == nil, floor?.identity == offer.policyIdentity,
-                now < offer.leaseExpiresAt
+                try bootTime() < deadline.bootNanoseconds
             else { throw Refusal.conflict }
             record.startRequest = bytes
             state.execution = record
