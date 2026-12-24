@@ -29,15 +29,15 @@ struct FormulaExecutorTests {
         let cloc = try FormulaJob(operation: .install, target: .init(kind: .formula, identity: "homebrew/core/cloc"))
         let linuxDependencies = Self.metadata.replacingOccurrences(of: "tree", with: "cloc")
             .replacingOccurrences(of: #""uses_from_macos":[]"#, with: #""uses_from_macos":["gdbm","perl"]"#)
-        #expect(throws: FormulaJob.Refusal.invalid) { try cloc.candidate(Data(linuxDependencies.utf8)) }
+        #expect(throws: FormulaJob.Refusal.invalid) { try cloc.candidate(Data(linuxDependencies.utf8), dependencies: Data()) }
         let valid = Self.metadata
-        #expect(try job.candidate(Data(valid.utf8)).version == "2.2.1")
+        #expect(try job.candidate(Data(valid.utf8), dependencies: Data()).version == "2.2.1")
         for (key, value) in [
             ("tree", "other"), ("linux", "unknown"), ("\"pinned\":false", "\"pinned\":true"),
             ("\"dependencies\":[]", "\"dependencies\":[\"other\"]"), ("https:", "http:"), (String(repeating: "a", count: 64), "bad"),
         ] {
             let body = Data(valid.replacingOccurrences(of: key, with: value).utf8)
-            #expect(throws: (any Error).self) { try job.candidate(body) }
+            #expect(throws: (any Error).self) { try job.candidate(body, dependencies: Data()) }
         }
     }
 
@@ -58,6 +58,7 @@ extension FormulaExecutorTests {
         let brew: FormulaBrew
         var clock = now
         var enabled = true
+        var disableAfterAck = false
         var polls = 0
         var resultBytes: [Data] = []
         var outcomes: [HomebrewContainmentOutcomeV1] = []
@@ -166,7 +167,7 @@ extension FormulaExecutorTests {
                 policy: { self.started ? self.headAfterStart ?? self.policy : self.policy }, observe: observe,
                 resolve: { job in
                     if geteuid() == 0 && job.operation == .uninstall { return nil }
-                    if geteuid() == 0 { return try job.candidate(Data(FormulaExecutorTests.metadata.utf8)) }
+                    if geteuid() == 0 { return try job.candidate(Data(FormulaExecutorTests.metadata.utf8), dependencies: Data()) }
                     return try self.brew.resolve(job)
                 },
                 launch: { job, candidate, _ in
@@ -177,7 +178,11 @@ extension FormulaExecutorTests {
                     } else {
                         try self.brew.execute(job, approved: candidate, expires: UInt64.max)
                     }
-                }, request: reply, enabled: { self.enabled }, checkpoint: { step in if step == self.stop { throw Crash() } })
+                }, request: reply, enabled: { self.enabled },
+                checkpoint: { step in
+                    if step == .acknowledged && self.disableAfterAck { self.enabled = false }
+                    if step == self.stop { throw Crash() }
+                })
             try await driver.run()
         }
     }
@@ -230,6 +235,30 @@ extension FormulaExecutorTests {
         harness.rejectStart = true
         try await harness.run(store)
         #expect(harness.launches == 0 && harness.polls == 1 && harness.refusals == 1)
+        #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("A local stop refuses a resumed offer or a new start after acknowledgement", arguments: [false, true])
+    func refuseStopped(_ resume: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true), policy: policy)
+        if resume {
+            harness.stop = .received
+            await #expect(throws: Crash.self) { try await harness.run(store) }
+            harness.stop = nil
+            harness.enabled = false
+        } else {
+            harness.disableAfterAck = true
+        }
+        try await harness.run(host.open())
+        #expect(!harness.started && harness.launches == 0 && harness.refusals == 1)
+        #expect(harness.polls == 1)
         #expect(try store.recover()?.pending == nil)
     }
 
@@ -331,7 +360,11 @@ extension FormulaExecutorTests {
         try Data().write(to: URL(fileURLWithPath: machine.root + "/implicit"))
         for operation in [HomebrewPolicyOperationV1.install, .upgrade] {
             let job = try FormulaJob(operation: operation, target: .init(kind: .formula, identity: "homebrew/core/tree"))
-            #expect(throws: (any Error).self) { try harness.brew.resolve(job) }
+            #expect(throws: FormulaJob.Refusal.invalid) {
+                try job.candidate(Data(Self.metadata.utf8), dependencies: Data("gdbm\nperl\n".utf8))
+            }
+            let refusal: FormulaJob.Refusal = geteuid() == 0 ? .unavailable : .invalid
+            #expect(throws: refusal) { try harness.brew.resolve(job) }
         }
         #expect(harness.launches == 0)
     }

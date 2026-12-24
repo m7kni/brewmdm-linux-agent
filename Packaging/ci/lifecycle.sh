@@ -86,7 +86,7 @@ assert_installed() {
     systemd-analyze verify "$unit" "$signer_unit" "$agent_unit" "$report_unit" "$report_timer" "$worker_unit" "$inspect_unit"
     test "$("$cli" status --formula-operations)" = 'Formula operations are disabled in this build.'
     test "$(stat -c '%U:%G %a' /run/brewmdm-prefix.lock)" = 'root:brewmdm-prefix 440'
-    for service in "$worker_unit" "$inspect_unit" "$report_unit" /usr/lib/systemd/system/brewmdm-refresh@.service; do
+    for service in "$worker_unit" "$report_unit" /usr/lib/systemd/system/brewmdm-refresh@.service; do
         grep -Fxq 'SupplementaryGroups=brewmdm-prefix' "$service"
     done
     grep -Fxq 'ExecStart=/usr/bin/brewmdm formula-service' "$worker_unit"
@@ -96,7 +96,10 @@ assert_installed() {
         exit 1
     fi
     test -z "$(getent group brewmdm-prefix | cut -d: -f4)"
-    ! grep -q brewmdm-prefix "$agent_unit"
+    if grep -q brewmdm-prefix "$agent_unit" "$inspect_unit"; then
+        echo 'The agent and inventory service must not receive the prefix lock group' >&2
+        exit 1
+    fi
     grep -Fxq 'SystemCallFilter=@system-service landlock_create_ruleset landlock_add_rule landlock_restrict_self' "$worker_unit"
     grep -Fxq 'ProtectHome=tmpfs' /usr/lib/systemd/system/brewmdm-refresh@.service
     grep -Fxq 'BindReadOnlyPaths=-/home/linuxbrew/.linuxbrew' /usr/lib/systemd/system/brewmdm-refresh@.service
