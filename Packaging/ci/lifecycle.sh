@@ -42,6 +42,14 @@ confinement() { sed -n '/^\[Service\]$/,$p' "$1" | grep -Ev '^(#|ExecStart=|Stan
 
 assert_installed() {
     test -x "$cli"
+    if [[ $format = rpm ]]; then
+        # Check Fedora's default file context even in a container without SELinux.
+        # A library label leaves the agent in init_t, which cannot connect to HTTPS.
+        local daemon
+        daemon=$(sed -n 's/^ExecStart=//p' "$agent_unit")
+        test -x "$daemon"
+        matchpathcon -n "$daemon" | grep -F ':bin_t:'
+    fi
     cmp brewmdm /usr/lib/brewmdm/brewmdm
     test -f "$sysusers"
     if [[ ! -f "$unit" ]]; then
@@ -49,13 +57,13 @@ assert_installed() {
         exit 1
     fi
     cmp brewmdm-signer /usr/lib/brewmdm/brewmdm-signer
-    cmp brewmdm-agent /usr/lib/brewmdm/brewmdm-agent
-    test "$(stat -c '%U:%G %a' /usr/lib/brewmdm/brewmdm-agent)" = 'root:root 711'
+    cmp brewmdm-agent /usr/libexec/brewmdm-agent
+    test "$(stat -c '%U:%G %a' /usr/libexec/brewmdm-agent)" = 'root:root 711'
     test "$(stat -c '%U:%G %a %s' /run/brewmdm-enrolment/request.json)" = 'root:root 600 0'
     # Only the daemon talks to a server. Fedora's library makes the loader print a warning in any
     # program that links the network runtime, and observation must print nothing.
-    for program in brewmdm brewmdm-signer brewmdm-agent; do
-        LD_LIBRARY_PATH=/usr/lib/brewmdm ldd "/usr/lib/brewmdm/$program" >"$program.libraries"
+    for program in /usr/lib/brewmdm/{brewmdm,brewmdm-signer} /usr/libexec/brewmdm-agent; do
+        LD_LIBRARY_PATH=/usr/lib/brewmdm ldd "$program" >"${program##*/}.libraries"
     done
     grep -q libFoundationNetworking brewmdm-agent.libraries
     if grep -E 'libFoundationNetworking|libcurl' brewmdm.libraries brewmdm-signer.libraries; then
@@ -81,7 +89,7 @@ assert_installed() {
     # here, so this shows none of them by itself: enrol-proof.sh does that.
     status=0
     LD_LIBRARY_PATH=/usr/lib/brewmdm setpriv --reuid brewmdm --regid brewmdm --clear-groups \
-        /usr/lib/brewmdm/brewmdm-agent </dev/null 2>agent.err || status=$?
+        /usr/libexec/brewmdm-agent </dev/null 2>agent.err || status=$?
     test "$status" -eq 18
     grep -Fxq 'The agent could not start safely, so it did nothing.' agent.err
     status=0
@@ -181,6 +189,16 @@ install -d -m 0755 "$cache/internal"
 printf 'fixture\n' >"$metadata"
 chmod 0444 "$metadata"
 touch -d '8 days ago' "$metadata"
+# The cache survives removal. A missing installation cannot refresh its metadata.
+mv /home/linuxbrew/.linuxbrew/bin/brew /work/paused
+for request in 'observe' 'observe --format=v2' 'formulae --outdated'; do
+    status=0
+    setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs "$cli" $request >out 2>err || status=$?
+    test "$status" = 1
+    test ! -s out
+    grep -Fx 'unavailable: Homebrew is not executable at the default Linux prefix' err
+done
+mv /work/paused /home/linuxbrew/.linuxbrew/bin/brew
 for format_arg in '' --format=v2; do
     status=0
     observe ${format_arg:+"$format_arg"} >out 2>err || status=$?
@@ -194,6 +212,53 @@ test ! -s err
 touch "$metadata"
 echo 'Stale Homebrew metadata refused, recent metadata accepted'
 
+# Homebrew selects a platform-specific index. A second architecture's copy
+# can be newer or older than the one this host actually reads.
+case "$machine" in
+    aarch64) native=arm64_linux; other=x86_64_linux ;;
+    x86_64) native=x86_64_linux; other=arm64_linux ;;
+esac
+local_index=$cache/internal/packages.$native.jws.json
+other_index=$cache/internal/packages.$other.jws.json
+cp "$metadata" "$local_index"
+cp "$metadata" "$other_index"
+touch -d '8 days ago' "$local_index"
+status=0
+observe --format=v2 >out 2>err || status=$?
+test "$status" = 1
+test ! -s out
+grep -Fx 'unavailable: staged Homebrew metadata is more than seven days old' err
+touch "$local_index"
+touch -d '8 days ago' "$other_index"
+observe --format=v2 >out 2>err
+grep -Fq '"currentVersion":"2.2.2"' out
+rm "$local_index" "$other_index"
+
+# Homebrew 7 omits untrusted formulae from the observer's installed JSON. The
+# owner's personal configuration cannot supply the observer's trust decision.
+touch /work/require-trust
+receipt tree/2.2.1 sample/tools
+sed -i 's@homebrew/core@sample/tools@g' "$cache/installed.fixture" "$cache/catalogue.fixture"
+sed -i 's@"name":"tree"@"name":"sample/tools/tree"@' "$cache/outdated.fixture"
+trust=/etc/brewmdm/homebrew/trust.json
+install -d -m 0755 /etc/brewmdm/homebrew /work/owner/homebrew
+echo '{"trustedformulae":["sample/tools/tree"]}' >/work/owner/homebrew/trust.json
+XDG_CONFIG_HOME=/work/owner require_unavailable --format=v2
+install -m 0644 /work/owner/homebrew/trust.json "$trust"
+observe --format=v2 >out 2>err || { echo 'Explicit observer trust was ignored' >&2; exit 1; }
+python3 -c 'import json, sys
+items = json.load(sys.stdin)["content"]["installed"]["formulae"]
+assert [item["identity"]["tap"] for item in items] == ["sample/tools"]' <out
+chmod 0666 "$trust"
+require_unavailable
+rm "$trust"
+ln -s /work/owner/homebrew/trust.json "$trust"
+require_unavailable
+rm "$trust" /work/require-trust
+sed -i 's@sample/tools@homebrew/core@g' "$cache/installed.fixture" "$cache/catalogue.fixture"
+receipt tree/2.2.1 homebrew/core
+echo 'Only administrator-provided observer trust accepted'
+
 # The refresh follows the prefix owner and goes with the package.
 chown nobody /home/linuxbrew/.linuxbrew
 /usr/lib/brewmdm/brewmdm-refresh-timer enable
@@ -201,6 +266,23 @@ owner=nobody
 wanted=/etc/systemd/system/timers.target.wants/brewmdm-refresh@$owner.timer
 test -L "$wanted"
 systemd-analyze verify "brewmdm-refresh@$owner.service" "brewmdm-refresh@$owner.timer"
+
+touch /work/empty-refresh
+install -d -o "$owner" /work/test-cache
+refresh() {
+    setpriv --reuid "$owner" --regid "$(id -g "$owner")" --clear-groups --no-new-privs \
+        env CACHE_DIRECTORY=/work/test-cache /usr/lib/brewmdm/brewmdm-refresh-cache
+}
+refresh
+published=/work/test-cache/homebrew/api
+test -s "$published/formula_names.txt"
+test -s "$published/internal/executables.txt"
+previous=$(readlink "$published")
+touch /work/failed-lookup
+if refresh; then echo 'Published a cache after a failed lookup' >&2; exit 1; fi
+test "$(readlink "$published")" = "$previous"
+rm /work/empty-refresh /work/failed-lookup
+echo 'Empty Cellar refresh prepared read-only lookups and retained them on failure'
 
 # First prove the installed CLI can resolve both names in one observation.
 sed 's/"outdated":true/"outdated":false/' "$cache/installed.fixture" >partial-catalogue.fixture
@@ -259,6 +341,7 @@ test ! -e "$report_unit"
 test ! -L /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer
 test ! -e "$sysusers"
 test ! -e /usr/lib/brewmdm
+test ! -e /usr/libexec/brewmdm-agent
 test ! -L "$wanted"
 test ! -e '/usr/lib/systemd/system/brewmdm-refresh@.timer'
 cmp local.conf.fixture "$settings"

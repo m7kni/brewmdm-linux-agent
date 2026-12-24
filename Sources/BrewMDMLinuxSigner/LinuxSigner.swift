@@ -10,7 +10,7 @@ package enum LinuxSigner {
     package static let socketPath = "\(runtimeDirectory)/signer.sock"
     static let daemonAccount = "brewmdm"
     static let daemonService = "brewmdm-agent.service"
-    static let daemonProgram = "/usr/lib/brewmdm/brewmdm-agent"
+    static let daemonProgram = "/usr/libexec/brewmdm-agent"
 
     package static func run(arguments: [String]) throws -> Never {
         guard arguments.isEmpty else { throw SignerFailure.usage }

@@ -13,7 +13,7 @@ here=$(cd -- "$(dirname -- "$0")" && pwd -P)
 published=$here/../../.private-dependencies/protocol/vectors/valid/linux-signer-purposes-v1.json
 signer=brewmdm-signer.service
 daemon=brewmdm-agent.service
-program=/usr/lib/brewmdm/brewmdm-agent
+program=/usr/libexec/brewmdm-agent
 state=/var/lib/brewmdm-identity
 client=/usr/local/libexec/brewmdm-signer-client.py
 vectors=/usr/local/libexec/brewmdm-signer-vectors.json
@@ -72,7 +72,7 @@ not_ready "the daemon's launch settings are not safe"
 test -z "$(ls -A "$state")"
 
 echo '== It becomes ready, and signs only the published purposes for the daemon service'
-stat -c '%U %a %n' / /usr /usr/lib /usr/lib/brewmdm
+stat -c '%U %a %n' / /usr /usr/libexec /usr/lib /usr/lib/brewmdm
 mv /root/brewmdm-agent "$program"
 start_signer
 test "$(systemctl show "$signer" -p ActiveState --value)" = active

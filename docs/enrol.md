@@ -3,8 +3,11 @@
 Enrolment gives a machine an identity on a BrewMDM server. An enrolled machine then
 [reports its Homebrew inventory](#reports).
 
-You need the [native package](packages.md), root on the machine, a server that supports Linux
-enrolment, and an enrolment token from its console.
+You need the [native package](packages.md#install-a-test-package), root on the machine,
+a server that supports Linux enrolment, and a Linux enrolment token from its console.
+Keep the token file readable only by its owner and check the machine's clock and certificate
+trust before you start. Test [observation](packages.md#operate-the-service) separately.
+A machine can enrol successfully even if Homebrew is missing and the first report fails.
 
 ```sh
 sudo brewmdm enrol --server https://mdm.example.com --token-file token.txt
@@ -19,6 +22,11 @@ sudo brewmdm status
 - The command waits while the agent service enrols. If the server does not answer, the service tries again
   for several minutes, so do not restart the machine during that time.
 - Only one enrolment runs at a time. A second command is refused and changes nothing.
+
+If the command says the server ended the enrolment, compare the machine's UTC time
+with the server's before resetting anything. Even a small delay can make the server's
+challenge look as though it came from the future. Check `timedatectl status` and
+restore clock synchronisation. If the server consumed the token, use a fresh one.
 
 `brewmdm status` checks that the stored enrolment belongs to this device's key and to the server in the
 settings, and that the [key files](packages.md#the-device-key-signer) are in place with the right owner,
@@ -117,6 +125,7 @@ It starts no service, runs no Homebrew command and writes no state.
 | `/etc/brewmdm/agent.json` | The server address |
 | `/var/lib/brewmdm` | The signed enrolment, which the `brewmdm` account owns |
 | `/var/lib/brewmdm-identity` | The [device key](packages.md#the-device-key-signer), which only root can read |
+| `/var/lib/brewmdm-report` | The prepared report and its upload attempt, retained across restarts |
 | `/run/brewmdm-report` | The last observation, until the next one or a restart |
 | `/run/brewmdm-enrolment` | The token, which only root can read, until the enrolment ends |
 
@@ -132,13 +141,15 @@ Do this when the machine is a copy of another, when its enrolment or key is lost
 to another server, or when an interrupted enrolment used its token. It gives the machine a new identity.
 
 1. In the console, retire the old device if there is one. For a copy, leave the original device alone.
-2. On the machine, stop both services and delete the two state directories together:
+2. Stop the report timer and services. Delete the old binding, identity and retained reports together.
+   This permanently removes the local identity. The next enrolment writes the new server address.
 
    ```sh
-   sudo systemctl stop brewmdm-report.service brewmdm-agent.service brewmdm-signer.service
-   sudo rm -r /var/lib/brewmdm /var/lib/brewmdm-identity
+   sudo systemctl stop brewmdm-report.timer brewmdm-report.service brewmdm-agent.service brewmdm-signer.service
+   sudo rm -r /var/lib/brewmdm /var/lib/brewmdm-identity /var/lib/brewmdm-report
+   sudo truncate --no-create -s 0 /run/brewmdm-report/snapshot.json
    ```
 
-3. Enrol with a new token.
+3. Enrol with a new token, then run `sudo systemctl start brewmdm-report.timer` to resume hourly reports.
 
 If only the token was used and the console shows no new device, a new token is enough.

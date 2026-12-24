@@ -15,7 +15,7 @@ User=brewmdm
 Group=brewmdm
 # The signer answers every process in this service, so it runs this one program and no helper. Homebrew
 # runs in other services. Do not add another Exec line.
-ExecStart=/usr/lib/brewmdm/brewmdm-agent
+ExecStart=/usr/libexec/brewmdm-agent
 Environment=LD_LIBRARY_PATH=/usr/lib/brewmdm
 # Opened by the service manager. The daemon's account cannot open it.
 StandardInput=file:/run/brewmdm-enrolment/request.json

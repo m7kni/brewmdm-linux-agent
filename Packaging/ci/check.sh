@@ -5,6 +5,35 @@ archive=$1
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 source=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+
+# Exercise the hosted recipe without privilege or machine changes. Model sudo dropping
+# the image unless asked to keep it. An invalid override must fail before sudo.
+(
+    cd "$source/.."
+    mkdir "$work/bin"
+    cat >"$work/bin/sudo" <<'EOF'
+#!/bin/bash
+case ",${1#--preserve-env=}," in
+    *,BREWMDM_PROOF_SERVER_IMAGE,*) echo "${BREWMDM_PROOF_SERVER_IMAGE:-default}" ;;
+    *) echo default ;;
+esac
+EOF
+    chmod 0755 "$work/bin/sudo"
+    export PATH="$work/bin:$PATH" GITHUB_ACTIONS=false
+    image=ghcr.io/m7kni/brewmdm-control-plane:main
+    pinned="$image@sha256:$(printf '%064d' 1)"
+    test "$(BREWMDM_PROOF_SERVER_IMAGE= just _ci-systemd test.deb)" = default
+    if [[ $(BREWMDM_PROOF_SERVER_IMAGE="$pinned" just _ci-systemd test.deb) != "$pinned" ]]; then
+        echo 'Joined proof lost the requested control plane digest' >&2
+        exit 1
+    fi
+    if BREWMDM_PROOF_SERVER_IMAGE="$image" just _ci-systemd test.deb >"$work/invalid" 2>&1; then
+        echo 'Joined proof accepted an unpinned image' >&2
+        exit 1
+    fi
+    grep -Fq 'expected a control plane image pinned by digest' "$work/invalid"
+)
+
 mkdir "$work/input"
 # The native observation gate emits this archive. Send only its release programs
 # to packaging, not the verifier, checkout, private dependencies or credentials.

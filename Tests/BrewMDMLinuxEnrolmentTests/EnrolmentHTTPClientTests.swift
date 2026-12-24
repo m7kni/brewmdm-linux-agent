@@ -75,6 +75,20 @@ struct EnrolmentHTTPClientTests {
         return Data((lines.joined(separator: "\r\n") + "\r\n\r\n" + body).utf8)
     }
 
+    @Test("One-shot sessions request closure on both enrolment and policy exchanges")
+    func oneShotConnections() async throws {
+        let server = try LoopbackServer(answer: answer("200 OK"))
+        defer { server.stop() }
+        let client = EnrolmentHTTPClient(base: server.base)
+        let credential = try DeviceSessionCredential(bytes: Data(repeating: 9, count: DeviceAuthenticationV2Limits.credentialBytes))
+        #expect(try await client.createClaim(body: request).statusCode == 200)
+        #expect(try await client.effectivePolicy(credential: credential).statusCode == 200)
+        #expect(server.requests.count == 2)
+        for sent in server.requests {
+            #expect(sent.lowercased().contains("\r\nconnection: close\r\n"))
+        }
+    }
+
     @Test("An answer of the greatest length is read, and one byte more ends the exchange")
     func limitsTheAnswer() async throws {
         let whole = try LoopbackServer(answer: answer("200 OK", body: String(repeating: "x", count: Self.limit)))
