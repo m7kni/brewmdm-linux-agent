@@ -129,6 +129,8 @@ struct LinuxPolicyStore {
             let initial = try Entry(offer: offer)
             var entry = state.pending ?? initial
             guard entry.offer == offer else { throw Refusal.busy }
+            // Nothing is launched yet, so a start under a replaced policy is refused here.
+            if case .startAccepted = phase, floor?.identity != offer.policyIdentity { throw Refusal.conflict }
             try entry.append(phase, at: now, currentPolicy: floor?.identity)
             state.pending = entry
             try save(state, replacing: digest, in: directory)
