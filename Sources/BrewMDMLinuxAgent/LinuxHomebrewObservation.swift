@@ -295,11 +295,19 @@ public enum LinuxHomebrewObservation {
         // Old metadata would report outdated formulae as current. Homebrew keeps the download
         // time as the file's modification time. Without the file, the probes decide.
         let directory = "\(stagedCache)/api/internal"
-        let newest = ((try? files.contentsOfDirectory(atPath: directory)) ?? [])
+        // A refresh for another architecture says nothing about the index Homebrew uses.
+        #if arch(arm64)
+        let native = "packages.arm64_linux.jws.json"
+        #else
+        let native = "packages.x86_64_linux.jws.json"
+        #endif
+        let indexes = ((try? files.contentsOfDirectory(atPath: directory)) ?? [])
             .filter { $0.hasPrefix("packages.") && $0.hasSuffix(".jws.json") }
+        // For an unfamiliar naming scheme require every candidate to be fresh.
+        let oldest = (indexes.contains(native) ? [native] : indexes)
             .compactMap { (try? files.attributesOfItem(atPath: "\(directory)/\($0)"))?[.modificationDate] as? Date }
-            .max()
-        if let newest, date.timeIntervalSince(newest) > maximumMetadataAge { throw Unavailable.staleMetadata }
+            .min()
+        if let oldest, date.timeIntervalSince(oldest) > maximumMetadataAge { throw Unavailable.staleMetadata }
     }
 
     private static func capture(_ probe: Probe, environment: [String: String]) throws -> Data {
