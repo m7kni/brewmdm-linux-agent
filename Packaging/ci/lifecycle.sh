@@ -267,6 +267,23 @@ wanted=/etc/systemd/system/timers.target.wants/brewmdm-refresh@$owner.timer
 test -L "$wanted"
 systemd-analyze verify "brewmdm-refresh@$owner.service" "brewmdm-refresh@$owner.timer"
 
+touch /work/empty-refresh
+install -d -o "$owner" /work/test-cache
+refresh() {
+    setpriv --reuid "$owner" --regid "$(id -g "$owner")" --clear-groups --no-new-privs \
+        env CACHE_DIRECTORY=/work/test-cache /usr/lib/brewmdm/brewmdm-refresh-cache
+}
+refresh
+published=/work/test-cache/homebrew/api
+test -s "$published/formula_names.txt"
+test -s "$published/internal/executables.txt"
+previous=$(readlink "$published")
+touch /work/failed-lookup
+if refresh; then echo 'Published a cache after a failed lookup' >&2; exit 1; fi
+test "$(readlink "$published")" = "$previous"
+rm /work/empty-refresh /work/failed-lookup
+echo 'Empty Cellar refresh prepared read-only lookups and retained them on failure'
+
 # First prove the installed CLI can resolve both names in one observation.
 sed 's/"outdated":true/"outdated":false/' "$cache/installed.fixture" >partial-catalogue.fixture
 cat >keg.fixture <<'JSON'
