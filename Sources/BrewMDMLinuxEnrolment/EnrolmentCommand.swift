@@ -1,9 +1,10 @@
 #if os(Linux)
 import BrewMDMLinuxSigner
+import BrewMDMProtocol
 import Foundation
 import Glibc
 
-/// `brewmdm enrol` and `brewmdm status`. Root runs them.
+/// Root runs the enrolment, status and policy preview commands.
 ///
 /// The service enrols, because only it may use the device key. `status` reads what is stored and starts
 /// nothing: a start of the service of an enrolled device sends a report.
@@ -12,6 +13,7 @@ package struct EnrolmentCommand {
         Usage: brewmdm observe
                brewmdm enrol --server URL [--name NAME] [--token-file FILE]
                brewmdm status
+               brewmdm preview < effective-policy.json
 
         """
     private static let unit = "brewmdm-agent.service"
@@ -49,6 +51,7 @@ package struct EnrolmentCommand {
     var store = LinuxBindingStore(owner: getpwnam("brewmdm")?.pointee.pw_uid ?? uid_t.max)
     var identityDirectory = "/var/lib/brewmdm-identity"
     var tokenInput: Int32 = STDIN_FILENO
+    var previewFiles = PreviewFiles()
     /// Runs the service manager's tool and returns its exit status and output.
     var manage: ([String]) -> (status: Int32, output: String) = EnrolmentCommand.systemctl
 
@@ -60,6 +63,8 @@ package struct EnrolmentCommand {
             let text: String
             if arguments == ["status"] {
                 text = try status()
+            } else if arguments == ["preview"] {
+                text = try preview()
             } else if arguments.first == "enrol" {
                 text = try enrol(Array(arguments.dropFirst()))
             } else {
@@ -81,7 +86,7 @@ package struct EnrolmentCommand {
         let state = serviceState()
         guard !hasUnusableKey() else { throw Self.unusableKey }
         do {
-            try checkEnrolment()
+            _ = try checkEnrolment()
         } catch {
             guard error == .damagedEnrolment, let state, !Self.endedStates.contains(state) else {
                 throw Problem(text: error.explanation)
@@ -114,7 +119,7 @@ package struct EnrolmentCommand {
     }
 
     /// The same check as the daemon's, against the public key that the signer keeps.
-    private func checkEnrolment() throws(AgentOutcome) {
+    private func checkEnrolment() throws(AgentOutcome) -> DeviceEnrollmentBindingV5 {
         guard let record = try store.read() else { throw .notEnrolled }
         guard let settings = try AgentInputs(settingsDirectory: settingsDirectory).readSettings() else { throw .unusableSettings }
         let origin = try settings.origin()
@@ -125,7 +130,18 @@ package struct EnrolmentCommand {
             let publicPoint = try? AgentFiles.read(
                 Self.publicKeyName, in: directory, owner: 0, forbidden: 0o7177, limit: Self.publicPointBytes)
         else { throw .damagedEnrolment }
-        _ = try LinuxEnrolment.open(record, publicPoint: publicPoint, origin: origin)
+        return try LinuxEnrolment.open(record, publicPoint: publicPoint, origin: origin)
+    }
+
+    func preview() throws -> String {
+        guard geteuid() == 0 else { throw Problem(text: "Run this command as root.") }
+        guard isatty(tokenInput) == 0,
+            let policy = SignerFiles.read(tokenInput, limit: EffectivePolicyV2Generated.outerIngressBytes), !policy.isEmpty
+        else { throw Problem(text: "Supply one signed effective policy on standard input within the protocol size limit.") }
+        guard !hasUnusableKey() else { throw Self.unusableKey }
+        let device: DeviceEnrollmentBindingV5
+        do { device = try checkEnrolment() } catch { throw Problem(text: error.explanation) }
+        return try previewFiles.compare(policy, device: device, settings: settingsDirectory, service: store.owner)
     }
 
     func enrol(_ arguments: [String]) throws -> String {

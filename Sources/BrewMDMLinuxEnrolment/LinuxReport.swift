@@ -34,7 +34,7 @@ struct LinuxReport {
 
     /// Returns only when the server has the observation and the facts.
     func send(for device: DeviceEnrollmentBindingV5) async throws(AgentOutcome) {
-        let snapshot = try readSnapshot()
+        let snapshot = try Self.readSnapshot(directory: directory, owner: owner)
         let session = KeptSession(
             client: DeviceSessionClient(
                 instanceId: device.instanceId, deviceId: device.deviceId, keyId: device.keyId,
@@ -86,7 +86,7 @@ struct LinuxReport {
         throw outcome
     }
 
-    private func readSnapshot() throws(AgentOutcome) -> HomebrewInventorySnapshotV2 {
+    static func readSnapshot(directory: String, owner: uid_t) throws(AgentOutcome) -> HomebrewInventorySnapshotV2 {
         let descriptor = AgentFiles.openDirectory(directory)
         guard descriptor >= 0 else { throw .unusableObservation }
         defer { close(descriptor) }

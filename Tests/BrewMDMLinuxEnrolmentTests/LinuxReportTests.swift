@@ -145,7 +145,7 @@ struct LinuxReportTests {
     }
 
     /// The line that `brewmdm observe --format=v2` prints for one formula.
-    private func homebrew(installed version: String, at seconds: UInt64) throws -> Data {
+    func homebrew(installed version: String, at seconds: UInt64) throws -> Data {
         let formula = #"""
             {"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"\#(version)","installed_on_request":true}],
               "linked_keg":"\#(version)","keg_only":false,"pinned":false,"outdated":true,"license":"GPL-2.0-only"}],"casks":[]}

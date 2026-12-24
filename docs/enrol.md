@@ -49,6 +49,28 @@ To report now, run `sudo systemctl start brewmdm-report.service`. If the console
 `journalctl -u brewmdm-report.service -u brewmdm-agent.service`. To stop the reports, run
 `sudo systemctl mask --now brewmdm-report.timer`.
 
+## Preview a signed formula policy
+
+Use this offline comparison on an enrolled host where the `brewmdm` service account owns
+`/home/linuxbrew/.linuxbrew`. Only root or that account may own its parents. Links and directories
+writable by the group or others are refused. A user-owned installation can still report inventory.
+
+Your administrator must first provision the device's authenticated v2 policy trust bootstrap in
+`/etc/brewmdm/policy-bootstrap.json`. Root must own the file and directory and be their only writer.
+Obtain the bootstrap independently of the policy file. The agent does not fetch either file.
+
+Pass the signed effective policy for this enrolment (v2, v11 or v12) on standard input.
+
+```sh
+sudo brewmdm preview < effective-policy.json
+```
+
+The command checks the signature and compares tap-qualified formula names with the last local report.
+It refuses casks, future timestamps and policies or reports older than two hours. Read the reason on
+standard error if the command fails. Success means the comparison ran. It cannot confirm that the
+server still accepts this enrolment, that the revision is current or that a formula can be installed.
+It starts no service, runs no Homebrew command and writes no state.
+
 ## What it stores
 
 | Path | Content |
