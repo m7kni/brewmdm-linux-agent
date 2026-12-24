@@ -9,7 +9,7 @@ import Glibc
 struct FormulaRuntime {
     // Enable only after the packaged services have passed the release qualification.
     static let released = false
-    struct Unreleased: Error {}
+    enum Unreleased: Error { case build, unsupported }
 
     static func enabled(in settings: String) -> Bool {
         let directory = AgentFiles.openDirectory(settings)
@@ -35,8 +35,9 @@ struct FormulaRuntime {
         if let problem = archiveProblem {
             FileHandle.standardError.write(Data((problem + "\n").utf8))
         }
-        guard Self.released else { throw Unreleased() }
-        guard Self.supports(device, archiveProblem: archiveProblem), let transport = report.transport as? any FormulaTransport,
+        guard Self.supports(device, archiveProblem: archiveProblem) else { throw Unreleased.unsupported }
+        guard Self.released else { throw Unreleased.build }
+        guard let transport = report.transport as? any FormulaTransport,
             let binding = try report.state.read()
         else { throw FormulaJob.Refusal.unavailable }
         bootstrap = try PreviewFiles.bootstrap(in: report.settings)

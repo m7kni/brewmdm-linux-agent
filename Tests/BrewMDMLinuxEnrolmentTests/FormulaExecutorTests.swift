@@ -43,6 +43,16 @@ struct FormulaExecutorTests {
         #expect(ready("ro"))
     }
 
+    @Test("The worker refuses the host mount table before opening its socket")
+    func workerMountGate() {
+        #expect(throws: FormulaRole.InvalidMounts.self) {
+            try FormulaService.run(observer: false) {
+                Issue.record("A worker outside the unit reached collection")
+                return Data()
+            }
+        }
+    }
+
     @Test("The worker accepts one canonical core formula and no options, taps, paths or casks")
     func arguments() throws {
         for invalid in ["tree", "homebrew/core/--force", "other/tap/tree", "homebrew/core/tree\n", "homebrew/core/a/b", "homebrew/core/..", "homebrew/core/TREE", "homebrew/core/tree;id"] {
@@ -158,7 +168,7 @@ extension FormulaExecutorTests {
 
         func observe() throws -> Data {
             if let current = previousKegs.last {
-                let versions = launches == 0 ? previousKegs : previousKegs + [nextVersion]
+                let versions = launches == 0 || previousKegs.contains(nextVersion) ? previousKegs : previousKegs + [nextVersion]
                 let linked = launches == 0 || leaveUnlinked ? current : nextVersion
                 let line = try LinuxReportTests().homebrew(installed: linked, at: clock)
                 var snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: line)

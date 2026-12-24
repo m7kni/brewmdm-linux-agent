@@ -100,7 +100,7 @@ package enum FormulaService {
     /// Only the packaged units can enter this loop. Neither accepts a path, argument vector or environment.
     package static func run(observer: Bool, collect: () throws -> Data) throws {
         let role: FormulaRole = observer ? .observer : .worker
-        guard role.ready() else { throw FormulaJob.Refusal.unavailable }
+        try role.requireReady()
         let path = role.socket
         if unlink(path) != 0 && errno != ENOENT { throw FormulaJob.Refusal.unavailable }
         let listener = brewmdm_listen(path)

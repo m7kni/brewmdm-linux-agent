@@ -99,6 +99,15 @@ struct LinuxReportTests {
         let key = LinuxSignerClient(socketPath: machine.signer.path, trusts: { _ in true })
         let report = LinuxReport(state: machine.store, key: key, transport: server)
         #expect(throws: FormulaRuntime.Unreleased.self) { try FormulaRuntime(report: report, device: device) }
+        let fields: [String: Any] = [
+            "protocolVersion": device.protocolVersion, "origin": device.origin, "instanceId": device.instanceId,
+            "claimId": device.claimId, "deviceId": device.deviceId, "keyId": device.keyId,
+            "deviceKeyFingerprint": device.deviceKeyFingerprint, "deviceAuthorityVersion": device.deviceAuthorityVersion,
+            "platform": device.platform, "deviceIdentityCustody": device.deviceIdentityCustody,
+            "homebrewPrefix": "/opt/homebrew", "approvalSource": device.approvalSource,
+        ]
+        let unsupported = try JSONDecoder().decode(DeviceEnrollmentBindingV5.self, from: JSONSerialization.data(withJSONObject: fields))
+        #expect(throws: FormulaRuntime.Unreleased.unsupported) { try FormulaRuntime(report: report, device: unsupported) }
     }
 
     @Test("Two daemon starts send the same bytes for one observation even if policy disappears")

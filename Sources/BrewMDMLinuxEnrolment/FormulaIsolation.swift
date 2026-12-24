@@ -47,21 +47,26 @@ enum FormulaRole: String {
     }
 
     // Check the running service, including mount effects. A unit filename on disk is insufficient.
-    func ready() -> Bool {
+    struct InvalidMounts: Error {}
+
+    func ready() -> Bool { (try? requireReady()) != nil }
+
+    func requireReady() throws {
+        if self != .daemon {
+            guard let mounts = SignerFiles.text("/proc/self/mountinfo"), acceptsMounts(mounts) else { throw InvalidMounts() }
+        }
         guard let worker = Self.worker.user, let daemon = Self.daemon.user, let inspector = Self.observer.user,
             Set([worker, daemon, inspector]).count == 3, geteuid() == user, getuid() == geteuid(), geteuid() != 0,
             SignerHost.hasHostView(), SignerFiles.text("/proc/self/cgroup") == group,
             let status = SignerFiles.text("/proc/self/status"), SignerHost.hasNoPrivileges(status: status),
             SignerHost.field("Seccomp", in: status) == "2"
-        else { return false }
-        if self == .daemon { return true }
+        else { throw FormulaJob.Refusal.unavailable }
+        if self == .daemon { return }
         let prefix = "/home/linuxbrew/.linuxbrew"
         guard PreviewFiles().ownsPrefix(service: worker), access(prefix + "/bin/brew", X_OK) == 0,
             (access(prefix, W_OK) == 0) == (self == .worker),
-            ["/run/brewmdm-identity", "/var/lib/brewmdm-identity", "/var/lib/brewmdm", "/var/lib/brewmdm-report"].allSatisfy({ (path: String) in access(path, X_OK) != 0 }),
-            let mounts = SignerFiles.text("/proc/self/mountinfo")
-        else { return false }
-        return acceptsMounts(mounts)
+            ["/run/brewmdm-identity", "/var/lib/brewmdm-identity", "/var/lib/brewmdm", "/var/lib/brewmdm-report"].allSatisfy({ (path: String) in access(path, X_OK) != 0 })
+        else { throw FormulaJob.Refusal.unavailable }
     }
 
     func acceptsMounts(_ mounts: String, extractor: String = FormulaArchive.extractor, archive: String = FormulaArchive.mount) -> Bool {
