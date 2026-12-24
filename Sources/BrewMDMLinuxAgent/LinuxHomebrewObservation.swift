@@ -17,7 +17,7 @@ public enum LinuxHomebrewObservation {
     /// Returns a verified snapshot, or throws when the local facts are unavailable.
     public static func collect() throws -> HomebrewInventorySnapshotV1 {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
-        try requireFreshMetadata(at: Date())
+        try requireInstallation(at: Date())
         let environment = probeEnvironment()
         return try collect(at: Date(), receiptTap: readReceiptTap) { try capture($0, environment: environment) }
     }
@@ -25,7 +25,7 @@ public enum LinuxHomebrewObservation {
     /// Returns validated v2 wire bytes without a trailing newline. Does not send or store them.
     public static func collectSnapshot() throws -> Data {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
-        try requireFreshMetadata(at: Date())
+        try requireInstallation(at: Date())
         let environment = probeEnvironment()
         return try collectSnapshot(at: Date(), receiptTap: readReceiptTap) { try capture($0, environment: environment) }
     }
@@ -288,11 +288,13 @@ public enum LinuxHomebrewObservation {
             && info.st_uid == 0 && info.st_mode & 0o022 == 0
     }
 
-    // Old metadata would report outdated formulae as current. Homebrew keeps the download time as
-    // the file's modification time. Without the file, the probes decide.
-    private static func requireFreshMetadata(at date: Date) throws {
-        let directory = "\(stagedCache)/api/internal"
+    private static func requireInstallation(at date: Date) throws {
         let files = FileManager.default
+        // Staged metadata can outlive the installation. Check the prerequisite first.
+        guard files.isExecutableFile(atPath: "\(prefix)/bin/brew") else { throw Unavailable.homebrew }
+        // Old metadata would report outdated formulae as current. Homebrew keeps the download
+        // time as the file's modification time. Without the file, the probes decide.
+        let directory = "\(stagedCache)/api/internal"
         let newest = ((try? files.contentsOfDirectory(atPath: directory)) ?? [])
             .filter { $0.hasPrefix("packages.") && $0.hasSuffix(".jws.json") }
             .compactMap { (try? files.attributesOfItem(atPath: "\(directory)/\($0)"))?[.modificationDate] as? Date }
