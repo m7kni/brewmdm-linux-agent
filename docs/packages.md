@@ -100,6 +100,9 @@ sudo dnf install "./$file"
 rpm -q brewmdm
 ```
 
+Run `brewmdm version` as an ordinary user. It prints the installed release, the full
+source commit and the location of the notices. It works offline and before enrolment.
+
 On a first installation, `sudo brewmdm status` reports that the device is not
 enrolled and exits with status 1. Check that `systemctl is-active brewmdm-report.timer`
 prints `active`. Set up [Homebrew observation](observe.md) before you
@@ -116,13 +119,27 @@ case "$ID" in
   ubuntu) sudo apt install "./$file" && dpkg-query -W brewmdm ;;
   fedora) sudo dnf upgrade "./$file" && rpm -q brewmdm ;;
 esac
+brewmdm version
 sudo brewmdm status
 ```
 
 Upgrading asks systemd to start the report timer even if you previously stopped it.
-If installation warns that systemd could not reload the units, restart the signer or
-start the timer, check the journal and repeat the command in the warning. Confirm
-the timer is active with `systemctl is-active brewmdm-report.timer`.
+A masked timer stays masked. If installation warns that systemd could not reload
+the units, restart the signer or start the timer, check the journal and repeat the
+command in the warning. Check the timer with `systemctl is-active brewmdm-report.timer`.
+
+The package keeps the device binding, its key, the server settings and
+the prepared report. If an upgrade replaces the sender during an upload, the new
+sender can retry the same observation. The server recognises a repeat.
+
+If an upgrade stops, keep the enrolment in place. Free space or restore write access
+to `/usr` before retrying. On Ubuntu, if `dpkg-query -W -f='${Status}' brewmdm` says
+`install ok unpacked`, run `sudo dpkg --configure brewmdm`. Otherwise retry the
+verified installer with the package manager. Check `brewmdm version` and
+`sudo brewmdm status`, then check the next report in the console.
+
+A downgrade replaces the programs and keeps the state. An older release may be
+unable to read newer state. Restore the newer release if that happens.
 
 ## Check or stop formula operations
 
@@ -250,8 +267,10 @@ Running purge after removal can report that it cannot locate the package because
 package has no registered configuration files. On Fedora run `sudo dnf remove brewmdm`.
 Then run `sudo systemctl daemon-reload` so the manager sees that the units are gone.
 
-Removal leaves the service account, local systemd overrides, cached metadata and
-[enrolment files](enrol.md#what-it-stores) in place. Ubuntu's purge also leaves the
-generated files. RPM has no separate purge step. Protect the device key
-and stored reports. A reinstall can reuse the identity and resume reporting, and the old
+Removal deletes the commands, private runtime, notices, service units and timers.
+It leaves the service account, local systemd overrides, cached Homebrew metadata,
+server settings and [enrolment files](enrol.md#what-it-stores) in place. The device
+key and any prepared report stay on disk. The last observation in `/run` can remain
+until reboot. Ubuntu’s purge also leaves these generated files. RPM has no separate
+purge step. Protect the device key and stored reports. A reinstall can reuse the identity and resume reporting, and the old
 overrides still apply. To provision a new identity, follow [Start again](enrol.md#start-again).

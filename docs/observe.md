@@ -111,6 +111,10 @@ because formulae with newer releases could otherwise be reported as current. Sev
 Homebrew's own default limit for this metadata. Check the refresh with
 `systemctl status "brewmdm-refresh@$owner.service"`.
 
+If the staged metadata is dated in the future, the observer also refuses to report.
+Check `timedatectl status`, correct the clock and refresh the metadata. This can happen
+after a clock correction moves the machine back in time.
+
 When `/var/cache/brewmdm/homebrew/api` exists, the observer points Homebrew at it. It keeps
 auto-update off, and turns off Homebrew's Ruby load cache, which would otherwise need to write
 inside the cache directory. Use Homebrew's normal API mode; do not set

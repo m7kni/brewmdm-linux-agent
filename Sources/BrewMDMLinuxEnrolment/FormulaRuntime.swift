@@ -64,10 +64,10 @@ struct FormulaRuntime {
                 guard answer.statusCode == 200 else { throw FormulaJob.Refusal.unavailable }
                 return answer.body
             }, observe: channel.observe, resolve: channel.resolve,
-            launch: { job, candidate, lease in
+            launch: { job, candidate, expires in
                 try currentBinding()
                 guard Self.enabled(in: report.settings) else { throw FormulaJob.Refusal.changed }
-                try channel.launch(job, candidate, lease)
+                try channel.launch(job, candidate, expires)
             },
             request: { route, body in
                 let answer = try await transport.formula(route, body: body, credential: session.acquireSession())

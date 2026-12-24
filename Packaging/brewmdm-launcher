@@ -1,4 +1,16 @@
 #!/bin/sh
+# The package version and source commit are fixed when the installer is built.
+if [ "${1:-}" = version ]; then
+    if [ "$#" -ne 1 ]; then
+        echo 'Usage: brewmdm version' >&2
+        exit 2
+    fi
+    echo 'BrewMDM @VERSION@'
+    echo 'Commit: @COMMIT@'
+    echo 'Notices: /usr/share/doc/brewmdm/THIRD-PARTY-NOTICES'
+    exit 0
+fi
+
 # APT belongs to the system Python. Keep user configuration and the private Swift libraries out.
 if [ "${1:-}" = updates ]; then
     shift

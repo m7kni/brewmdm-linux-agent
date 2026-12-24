@@ -20,6 +20,7 @@ cli=/usr/bin/brewmdm
 # Ordinary CI and the first release have no previous published installer.
 version=$3
 previous=$4
+commit=$5
 if [[ -z "$previous" ]]; then
     previous=0.0.1
     BREWMDM_PACKAGE_FAST=1 bash build.sh "$format" "$previous" runtime packages
@@ -51,6 +52,17 @@ install_version() {
 # The settings of a service that decide what Homebrew can reach when it is observed.
 confinement() { sed -n '/^\[Service\]$/,$p' "$1" | grep -Ev '^(#|ExecStart=|StandardOutput=|$)'; }
 
+check_version() {
+    local notices=/usr/share/doc/brewmdm/THIRD-PARTY-NOTICES
+    printf 'BrewMDM %s\nCommit: %s\nNotices: %s\n' "$1" "$commit" "$notices" >expected-version
+    setpriv --reuid nobody --regid "$(id -g nobody)" --clear-groups "$cli" version | cmp expected-version -
+    local status=0
+    "$cli" version extra >out 2>err || status=$?
+    test "$status" = 2
+    test ! -s out
+    grep -Fxq 'Usage: brewmdm version' err
+}
+
 assert_installed() {
     local notices=/usr/share/doc/brewmdm/THIRD-PARTY-NOTICES
     cmp runtime/THIRD-PARTY-NOTICES "$notices"
@@ -61,6 +73,7 @@ assert_installed() {
         cmp "$notices" /usr/share/doc/brewmdm/copyright
     fi
     test -x "$cli"
+    check_version "$1"
     # PID 1 cannot follow a Homebrew symlink in a Fedora home directory.
     # Check the installed unit on both installation and upgrade.
     if grep -Eq '^Condition.*=/home/' "$refresh_unit"; then
@@ -189,7 +202,7 @@ assert_installed() {
 
 install_version "$previous"
 # The throwaway older package contains today's binaries. A prior release need not.
-if [[ -z $4 ]]; then assert_installed; fi
+if [[ -z $4 ]]; then assert_installed "$previous"; fi
 uid=$(id -u brewmdm)
 gid=$(id -g brewmdm)
 # This is administrator-owned, not package-owned.
@@ -200,25 +213,49 @@ install -D -m 0644 local.conf.fixture "$settings"
 # files with distinct inert bytes and check content, ownership and modes.
 binding=/var/lib/brewmdm
 identity=/var/lib/brewmdm-identity
-install -d -m 0700 -o brewmdm -g brewmdm "$binding"
-install -d -m 0700 "$identity"
-for file in "$binding/enrolment-binding.v5" "$identity/device-key.v1" "$identity/device-key.public.v1"; do
-    printf 'preserve %s\n' "$file" > "$file"
-    chmod 0600 "$file"
-done
-chown brewmdm:brewmdm "$binding/enrolment-binding.v5"
+seed_enrolment() {
+    install -d -m 0700 -o brewmdm -g brewmdm "$binding"
+    install -d -m 0700 "$identity"
+    for file in "$binding/enrolment-binding.v5" "$identity/device-key.v1" "$identity/device-key.public.v1"; do
+        printf 'preserve %s\n' "$file" > "$file"
+        chmod 0600 "$file"
+    done
+    chown brewmdm:brewmdm "$binding/enrolment-binding.v5"
+}
 enrolment() {
     stat -c '%n %U:%G %a %F' "$binding" "$identity" "$binding/enrolment-binding.v5" "$identity"/device-key*.v1
     sha256sum "$binding/enrolment-binding.v5" "$identity"/device-key*.v1
 }
+seed_enrolment
 enrolment >before-upgrade
 install_version "$version"
 enrolment >after-upgrade
 cmp before-upgrade after-upgrade
 echo "Preserved enrolment during $previous to $version upgrade"
+# Use two versions from this checkout for the reversal. An older release
+# can have a different CLI and cannot be assumed to support this check.
+if [[ -z $4 && $version == 0.0.2 ]]; then
+    if [[ $format == deb ]]; then
+        install_version "$previous"
+    else
+        rpm -U --oldpackage "packages/brewmdm-$previous-1.$machine.rpm"
+    fi
+    check_version "$previous"
+    enrolment | cmp before-upgrade -
+    if [[ $format == deb ]]; then
+        dpkg --path-include='/usr/share/doc/brewmdm/*' --unpack "packages/brewmdm_${version}_$(dpkg --print-architecture).deb"
+        test "$(dpkg-query -W -f='${db:Status-Status}' brewmdm)" = unpacked
+        check_version "$version"
+        enrolment | cmp before-upgrade -
+        dpkg --configure brewmdm
+    else
+        install_version "$version"
+    fi
+    enrolment | cmp before-upgrade -
+fi
 rm "$binding/enrolment-binding.v5" "$identity/device-key.v1" "$identity/device-key.public.v1"
 rmdir "$binding" "$identity"
-assert_installed
+assert_installed "$version"
 test "$(id -u brewmdm)" = "$uid"
 test "$(id -g brewmdm)" = "$gid"
 cmp local.conf.fixture "$settings"
@@ -329,7 +366,19 @@ touch -d '6 days ago' "$metadata"
 observe >out 2>err
 test ! -s err
 touch "$metadata"
-echo 'Stale Homebrew metadata refused, recent metadata accepted'
+# After the clock moves back, an older valid index must not hide a future one.
+future=$cache/internal/packages.future.jws.json
+touch -d 'tomorrow' "$future"
+status=0
+observe --format=v2 >out 2>err || status=$?
+test "$status" = 1
+test ! -s out
+grep -Fxq 'unavailable: staged Homebrew metadata is dated in the future' err
+rm "$future"
+observe --format=v2 >out 2>err
+test -s out
+test ! -s err
+echo 'Stale and future Homebrew metadata refused, recent metadata accepted'
 
 # Homebrew selects a platform-specific index. A second architecture's copy
 # can be newer or older than the one this host actually reads.
@@ -447,10 +496,22 @@ require_unavailable
 require_unavailable --format=v2
 echo 'Keg fallback with missing catalogue metadata refused in both formats'
 
+# The package owns the programs. Persistent enrolment and a pending
+# report belong to this machine, including when an administrator purges.
+seed_enrolment
+install -d -m 0700 -o brewmdm -g brewmdm /var/lib/brewmdm-report
+printf 'pending\n' >/var/lib/brewmdm-report/fixture
+preserved() {
+    enrolment | cmp before-upgrade -
+    grep -Fxq pending /var/lib/brewmdm-report/fixture
+    cmp local.conf.fixture "$settings"
+    test "$(id -u brewmdm)" = "$uid"
+}
 case "$format" in
-    deb) dpkg --remove brewmdm; dpkg --purge brewmdm ;;
+    deb) dpkg --remove brewmdm; preserved; dpkg --purge brewmdm ;;
     rpm) rpm -e brewmdm ;;
 esac
+preserved
 test ! -e /usr/share/doc/brewmdm/THIRD-PARTY-NOTICES
 test ! -e /usr/share/doc/brewmdm/copyright
 test ! -e "$cli"

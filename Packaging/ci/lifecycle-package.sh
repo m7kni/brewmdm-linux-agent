@@ -4,15 +4,14 @@ set -euo pipefail
 work=$1
 format=$2
 mkdir "$work/src" "$work/payload"
-git archive HEAD | tar xf - -C "$work/src"
+commit=$(git rev-parse --verify HEAD)
+git archive "$commit" | tar xf - -C "$work/src"
 python3 -I Packaging/ci/lifecycle_build.py "$work/src"
 docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -v "$work:/work" -w /work/src "$SWIFT_IMAGE" bash -euc '
-    # Keep verbose compiler output out of the three linker traces read by notices.py.
     mkdir /work/traces
     for exe in brewmdm brewmdm-agent brewmdm-signer; do
-        swift build -j 4 -c release --product "$exe" --force-resolved-versions -Xlinker --trace -v \
-            > /work/build.log 2> "/work/traces/$exe" || {
+        swift build -j 4 -c release --force-resolved-versions --product "$exe" -Xlinker --trace -v > /work/build.log 2> "/work/traces/$exe" || {
             tail -n 30 /work/build.log "/work/traces/$exe" >&2
             exit 1
         }
@@ -23,6 +22,7 @@ docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u)
     set -o pipefail
     bash /work/src/Packaging/ci/swift-runtime.sh | tar xf - -C /work
     cp THIRD-PARTY-NOTICES /work/runtime/'
+printf '%s\n' "$commit" > "$work/runtime/source-commit"
 docker build --quiet --iidfile "$work/image" - < "Packaging/ci/Dockerfile.$format"
 docker run --rm --network none -v "$work:/work" "$(cat "$work/image")" \
     bash /work/src/Packaging/build.sh "$format" 0.0.0 /work/runtime /work/payload

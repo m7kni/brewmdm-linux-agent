@@ -75,6 +75,7 @@ struct FormulaJob: Codable, Equatable {
 
 /// The worker calls these fixed probes and one mutation. No process inherits the caller's environment.
 struct FormulaBrew {
+    var bootTime: () throws -> UInt64 = FormulaDeadline.now
     var executable = "/home/linuxbrew/.linuxbrew/bin/brew"
     var ownsPrefix: () -> Bool = { PreviewFiles().ownsPrefix(service: geteuid()) }
 
@@ -102,12 +103,12 @@ struct FormulaBrew {
         return try job.candidate(info, dependencies: dependencies)
     }
 
-    func execute(_ job: FormulaJob, approved: FormulaJob.Candidate?, lease: Range<UInt64>) throws {
-        guard try resolve(job) == approved, lease.contains(UInt64(max(0, Date().timeIntervalSince1970))) else { throw FormulaJob.Refusal.changed }
-        _ = try run(job.arguments, capture: false)
+    func execute(_ job: FormulaJob, approved: FormulaJob.Candidate?, deadline: FormulaDeadline) throws {
+        guard try resolve(job) == approved else { throw FormulaJob.Refusal.changed }
+        _ = try run(job.arguments, capture: false, deadline: deadline)
     }
 
-    private func run(_ arguments: [String], capture: Bool) throws -> Data {
+    private func run(_ arguments: [String], capture: Bool, deadline: FormulaDeadline? = nil) throws -> Data {
         guard getuid() != 0, geteuid() == getuid(), ownsPrefix() else { throw FormulaJob.Refusal.unavailable }
         let process = Process()
         process.executableURL = URL(fileURLWithPath: executable)
@@ -127,6 +128,7 @@ struct FormulaBrew {
         process.standardInput = FileHandle.nullDevice
         process.standardError = FileHandle.nullDevice
         if capture { process.standardOutput = pipe } else { process.standardOutput = FileHandle.nullDevice }
+        if let deadline, try bootTime() >= deadline.bootNanoseconds { throw FormulaJob.Refusal.changed }
         try process.run()
         var data = Data()
         if capture {

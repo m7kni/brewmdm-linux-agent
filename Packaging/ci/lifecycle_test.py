@@ -37,7 +37,13 @@ Path("THIRD-PARTY-NOTICES").write_text("verified")
                 path.write_text("#!/bin/bash\nset -eu\n" + body)
                 path.chmod(0o755)
 
-            tool("git", "tar cf - Packaging")
+            tool("git", """
+case "$*" in
+    "rev-parse --verify HEAD") echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+    "archive aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") tar cf - Packaging ;;
+    *) exit 1 ;;
+esac
+""")
             tool("ldd", "exit 0")
             tool("swift", """
 if [[ "$*" == *--show-bin-path* ]]; then pwd; exit; fi
@@ -71,6 +77,7 @@ fi
                                      cwd=root, capture_output=True, text=True, timeout=15)
                 if package == "present":
                     self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual((work / "runtime/source-commit").read_bytes(), b"a" * 40 + b"\n")
                     self.assertEqual((work / "payload/brewmdm_0.0.0_amd64.deb").read_text(), "verified")
                 else:
                     self.assertNotEqual(run.returncode, 0)
