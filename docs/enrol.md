@@ -36,7 +36,12 @@ A device reports as soon as it is enrolled and then once an hour, at a minute of
    and has no network. It leaves the result in `/run/brewmdm-report`, which only root and the `brewmdm`
    group can read.
 2. `brewmdm-agent.service` checks the observation, proves the device's identity and sends it. It then sends
-   the machine's distribution, version, kernel release and architecture. It runs no Homebrew.
+   the machine's distribution, version, kernel release, architecture, physical memory and root filesystem
+   capacity. It runs no Homebrew.
+
+In the console, **Free storage** is the space on the root filesystem available to an unprivileged
+account. A separate Homebrew mount can have a different amount of space. An unreadable measurement
+stays unreported. A zero means the filesystem has no space available to that account.
 
 When the server does not answer, the agent repeats the same observation a few times, waiting longer each
 time. The server stores a repeated observation once. If no attempt succeeds, the next hour's observation
@@ -44,6 +49,16 @@ takes its place, so a machine that was offline catches up with one current repor
 
 Every start of `brewmdm-agent.service` on an enrolled device sends the last observation. The start that enrols
 the device sends none.
+
+Inventory can include the machine model, CPU model, uptime at collection and last boot time. The agent
+leaves conflicting CPU names unreported. It reads Secure Boot from the firmware variable and checks the
+storage behind the root filesystem. A mixed, incomplete or unrecognised storage layout gives **Unknown**.
+Root encryption describes only that filesystem. A separate Homebrew or state volume can differ.
+
+The device inventory also shows the kernel lockdown mode and the state of SELinux and AppArmor.
+**Not active** means the kernel's list of active security modules excludes that module. **Unknown**
+means the agent lacks enough evidence. AppArmor can be enabled without enforcing a profile.
+These observations do not decide compliance.
 
 To report now, run `sudo systemctl start brewmdm-report.service`. If the console shows no report, look at
 `journalctl -u brewmdm-report.service -u brewmdm-agent.service`. To stop the reports, run

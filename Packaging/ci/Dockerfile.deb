@@ -1,4 +1,8 @@
 FROM docker.io/library/ubuntu:24.04@sha256:541f4bc68ba6724c7bbf055e3f8e9fd1be134f690a5521a22e7904249ed82f09
+# Keep the signed lists and genuine release versions for the offline update assessment.
+# A later general update must not displace this fixture's security candidate.
 RUN apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
-    ca-certificates libatomic1 libcurl4t64 libstdc++6 systemd tzdata util-linux \
-    && rm -rf /var/lib/apt/lists/*
+    ca-certificates libatomic1 libcurl4t64 libstdc++6 systemd tzdata util-linux python3-apt gpgv ubuntu-keyring \
+    jq=1.7.1-3build1 libjq1=1.7.1-3build1 vim-tiny=2:9.1.0016-1ubuntu7 vim-common=2:9.1.0016-1ubuntu7 \
+    && apt-mark hold vim-tiny \
+    && printf 'Package: *\nPin: release a=noble-security\nPin-Priority: 990\n' > /etc/apt/preferences

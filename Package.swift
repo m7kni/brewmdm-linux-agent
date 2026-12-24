@@ -2,7 +2,7 @@
 
 import PackageDescription
 
-let protocolRevision = "fb02875712bb58b165446bb5e14aa5cd4dfc6361"
+let protocolRevision = "c71835d229328ad11190fb59c6d3357ab421eaae"
 
 let package = Package(
     name: "BrewMDMLinuxAgent",
@@ -18,7 +18,7 @@ let package = Package(
         ),
         .package(
             url: "https://github.com/m7kni/brewmdm-agent-core.git",
-            revision: "v0.1.36"
+            revision: "v0.1.38"
         ),
         // The protocol's own range, so that there is one copy. Package.resolved holds the release.
         .package(url: "https://github.com/apple/swift-crypto.git", "5.4.0"..<"6.0.0"),

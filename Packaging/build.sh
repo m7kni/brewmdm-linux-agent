@@ -27,6 +27,7 @@ install -m 0755 "$runtime/brewmdm-signer" "$tree/usr/lib/brewmdm/brewmdm-signer"
 install -m 0711 "$runtime/brewmdm-agent" "$tree/usr/lib/brewmdm/brewmdm-agent"
 install -m 0644 "$runtime"/*.so* "$tree/usr/lib/brewmdm/"
 install -D -m 0755 "$source/brewmdm-launcher" "$tree/usr/bin/brewmdm"
+install -m 0644 "$source/updates.py" "$tree/usr/lib/brewmdm/"
 install -D -m 0644 "$source/brewmdm.service" "$tree/usr/lib/systemd/system/brewmdm.service"
 for unit in brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer \
     'brewmdm-refresh@.service' 'brewmdm-refresh@.timer'; do
@@ -59,7 +60,7 @@ case "$format" in
 Maintainer: BrewMDM
 Section: admin
 Priority: optional
-Depends: systemd, libc6 (>= 2.35), libgcc-s1, libstdc++6, libatomic1, libcurl4t64, ca-certificates, tzdata
+Depends: systemd, libc6 (>= 2.35), libgcc-s1, libstdc++6, libatomic1, libcurl4t64, ca-certificates, tzdata, python3-apt, apt, gpgv, ubuntu-keyring
 Description: BrewMDM agent
  Enrols this machine with a BrewMDM server and observes its local Homebrew.
 CONTROL

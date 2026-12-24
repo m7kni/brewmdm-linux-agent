@@ -29,6 +29,20 @@ sent() {
     done
     same "$(systemctl show "$daemon" -p ExecMainStatus --value)" "$status"
 }
+# Check the Ubuntu host as the unprivileged daemon account, without assuming AppArmor is enabled.
+apparmor_state() {
+    local modules
+    modules=$(runuser -u brewmdm -- cat /sys/kernel/security/lsm 2>/dev/null) || modules=
+    if [[ ,$modules, != *,capability,* ]]; then
+        echo Unknown
+    elif [[ ,$modules, != *,apparmor,* ]]; then
+        echo 'Not active'
+    elif runuser -u brewmdm -- grep -qx Y /sys/module/apparmor/parameters/enabled; then
+        echo Enabled
+    else
+        echo Unknown
+    fi
+}
 # What the console must show: the only device, with the packages in $1 and these observations, the newest first.
 shows() {
     local packages=$1 newest=$2
@@ -52,6 +66,7 @@ page Distribution: $(. /etc/os-release && echo "$ID")
 page Distribution version: $(. /etc/os-release && echo "$VERSION_ID")
 page Kernel: $(uname -r)
 page Architecture: $(uname -m | sed s/aarch64/arm64/)
+page AppArmor: $(apparmor_state)
 page Serial number: Not applicable
 page Apple security posture: Not applicable
 EOF

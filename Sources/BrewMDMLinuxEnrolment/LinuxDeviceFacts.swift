@@ -4,7 +4,7 @@ import BrewMDMProtocol
 import Foundation
 import Glibc
 
-/// The machine's distribution, version, kernel and architecture.
+/// The machine's operating system, hardware, runtime and security observations.
 ///
 /// The daemon reads them itself, without another program. A null or `unknown` member is one that this
 /// agent does not read. It never stands for a negative finding.
@@ -13,15 +13,19 @@ struct LinuxDeviceFacts {
     struct Kernel {
         var release: String
         var machine: String
+        var details: (Date) -> LinuxHostDetails = { _ in LinuxHostDetails() }
     }
 
+    var readSecurity: () -> LinuxKernelSecurity = LinuxKernelSecurity.read
     var releaseFiles = ["/etc/os-release", "/usr/lib/os-release"]
     var kernel: Kernel? = Self.runningKernel()
+    var readCapacity: () -> LinuxCapacity = LinuxCapacity.read
 
     /// Nil when the kernel or the architecture has no place in the record. The reader of the protocol
     /// checks every other member.
     func encoded(at date: Date) -> Data? {
         guard let kernel, let architecture = Self.architectures[kernel.machine] else { return nil }
+        let details = kernel.details(date)
         let system = releaseFiles.lazy.compactMap { SignerFiles.text($0) }.first.map(Self.values) ?? [:]
         let distribution = system["ID"].flatMap {
             $0.utf8.allSatisfy(Self.isDistributionByte) ? Self.text($0, DeviceFactsLimitsV3.distributionIdUtf8Bytes) : nil
@@ -31,20 +35,26 @@ struct LinuxDeviceFacts {
             "name": "Linux", "distributionId": Self.member(distribution), "version": Self.member(version),
             "kernelRelease": kernel.release,
         ]
+        let capacity = readCapacity()
         let hardware: [String: Any] = [
-            "architecture": architecture, "modelIdentifier": NSNull(), "marketingName": NSNull(), "chip": NSNull(),
-            "physicalMemoryBytes": NSNull(), "storageCapacityBytes": NSNull(), "storageFreeBytes": NSNull(),
+            "architecture": architecture, "modelIdentifier": Self.member(details.model), "marketingName": NSNull(), "chip": Self.member(details.chip),
+            "physicalMemoryBytes": Self.member(capacity.memory), "storageCapacityBytes": Self.member(capacity.storage),
+            "storageFreeBytes": Self.member(capacity.available),
             "serialNumber": NSNull(),
         ]
         let runtime: [String: Any] = [
-            "uptimeSeconds": NSNull(), "lastBootAt": NSNull(), "locale": NSNull(), "timeZone": NSNull(),
+            "uptimeSeconds": Self.member(details.uptime),
+            "lastBootAt": Self.member(details.boot), "locale": NSNull(), "timeZone": NSNull(),
         ]
-        let security = ["uefiSecureBoot", "kernelLockdown", "selinux", "appArmor", "rootVolumeEncryption"]
+        let security = readSecurity()
         let record: [String: Any] = [
             "hashRevision": "brewmdm.device-facts/v3", "platform": DeviceFactsPlatformV3.linux.rawValue,
             "collectedAt": ISO8601DateFormatter().string(from: date), "operatingSystem": operatingSystem,
             "hardware": hardware, "runtime": runtime,
-            "security": Dictionary(uniqueKeysWithValues: security.map { ($0, "unknown") }),
+            "security": [
+                "uefiSecureBoot": details.secureBoot.rawValue, "kernelLockdown": security.lockdown.rawValue,
+                "selinux": security.selinux.rawValue, "appArmor": security.appArmor.rawValue, "rootVolumeEncryption": details.encryption.rawValue,
+            ],
         ]
         guard let bytes = try? JSONSerialization.data(withJSONObject: record, options: [.sortedKeys]),
             (try? DeviceFactsProtocolV3.decode(bytes)) != nil
@@ -59,7 +69,7 @@ struct LinuxDeviceFacts {
     private static func runningKernel() -> Kernel? {
         var name = utsname()
         guard uname(&name) == 0, let release = text(of: name.release), let machine = text(of: name.machine) else { return nil }
-        return Kernel(release: release, machine: machine)
+        return Kernel(release: release, machine: machine, details: LinuxHostDetails.read)
     }
 
     /// The text of a C character array, up to its first zero.
@@ -67,7 +77,7 @@ struct LinuxDeviceFacts {
         withUnsafeBytes(of: characters) { String(bytes: $0.prefix { $0 != 0 }, encoding: .utf8) }
     }
 
-    private static func member(_ value: String?) -> Any {
+    private static func member<Value>(_ value: Value?) -> Any {
         if let value { return value }
         return NSNull()
     }

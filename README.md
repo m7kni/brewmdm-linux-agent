@@ -23,6 +23,7 @@ enforcement is not yet implemented.
 | Native packages and systemd service | CI-verified (unpublished) | `.deb` and `.rpm` packaging with hardened `brewmdm.service` on amd64 and arm64; see [Native Linux packages](docs/packages.md) |
 | Enrolment | Implemented (unpublished) | `brewmdm enrol` with an enrolment token; see [Enrol a Linux machine](docs/enrol.md) |
 | Authenticated reporting | Implemented (unpublished) | An enrolled machine reports its inventory every hour; see [Reports](docs/enrol.md#reports) |
+| Ubuntu security updates | Local preview | Run [`brewmdm updates`](docs/packages.md#check-for-ubuntu-security-updates) as an ordinary user on Ubuntu 24.04 with the native package installed. |
 | Policy enforcement | Planned | Tracked in [#6](https://github.com/m7kni/brewmdm-linux-agent/issues/6); depends on a proven observation path |
 
 ## Usage
