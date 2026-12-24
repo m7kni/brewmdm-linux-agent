@@ -32,10 +32,15 @@ swift_gate := '''
     fi
     swiftpm test
     if [[ ${3:-} == observe-proof ]]; then
-        swiftpm build -c release -Xlinker --trace -v > "$work/link.log" 2>&1 || {
-            tail -n 80 "$work/link.log" >&2
-            exit 1
-        }
+        # Swift writes verbose commands to stdout and linker traces to stderr.
+        # Mixing the streams can splice a compiler command into an input path.
+        mkdir "$work/traces"
+        for exe in brewmdm brewmdm-agent brewmdm-signer; do
+            swiftpm build -c release --product "$exe" -Xlinker --trace -v > "$work/build.log" 2> "$work/traces/$exe" || {
+                tail -n 80 "$work/build.log" "$work/traces/$exe" >&2
+                exit 1
+            }
+        done
         cmp Package.resolved "$work/Package.resolved"
         bin=$(swiftpm build -c release --show-bin-path)
         install -D -m 0555 "$bin/brewmdm" "$work/proof/brewmdm"
@@ -43,7 +48,7 @@ swift_gate := '''
 
         # Preserve the checkout that supplied the binaries, even if packaging happens later.
         printf '%s\n' "$4" > "$work/proof/source-commit"
-        python3 -I Packaging/ci/notices.py "$work/link.log" "$work/proof"
+        python3 -I Packaging/ci/notices.py "$work/traces" "$work/proof"
 
         # Build the verifier only after saving the release binary from the unmodified manifest.
         install -D -m 0444 .github/linux-observe/Verify.swift Sources/ObserveProofVerifier/main.swift

@@ -68,9 +68,22 @@ def read_text(source, digest):
 
 
 def link_inputs(trace):
-    # ld --trace emits one absolute path per line, with archive members in parentheses.
-    return {Path(match).name for match in re.findall(
-        r"^(/[^\n()]+?\.(?:o|a|so(?:\.\d+)*))(?:\([^)]+\))?$", trace, re.MULTILINE)}
+    # In the pinned Linux toolchain the executable link runs from Scrt1.o
+    # through crtn.o. Ignore compiler diagnostics outside that single link.
+    lines = trace.splitlines()
+    starts = [i for i, line in enumerate(lines) if re.fullmatch(r"/\S+/Scrt1\.o", line)]
+    ends = [i for i, line in enumerate(lines) if re.fullmatch(r"/\S+/crtn\.o", line)]
+    if len(starts) != 1 or len(ends) != 1 or starts[0] >= ends[0]:
+        raise ValueError("Expected one complete executable link trace")
+    inputs = []
+    for line in lines[starts[0]:ends[0] + 1]:
+        match = re.fullmatch(r"(/[^()\s]+?\.(?:o|a|so(?:\.\d+)*))(?:\([^)]+\))?", line)
+        if not match:
+            raise ValueError(f"Unexpected linker input: {line}")
+        inputs.append(Path(match[1]).name)
+    if inputs.count("swiftrt.o") != 1:
+        raise ValueError("Expected one Swift runtime in the executable link trace")
+    return set(inputs)
 
 
 def classify(inventory, inputs):
@@ -79,20 +92,19 @@ def classify(inventory, inputs):
         raise ValueError(f"Missing notices for linked inputs: {sorted(inputs - known)}")
 
 
-def inputs_for(trace, folder):
-    inputs = link_inputs(trace)
+def inputs_for(traces, folder):
+    inputs = set()
     for exe in ("brewmdm", "brewmdm-agent", "brewmdm-signer"):
+        inputs.update(link_inputs((traces / exe).read_text()))
         output = subprocess.check_output(["ldd", folder / exe], text=True)
         if "not found" in output:
             raise ValueError(output)
         inputs.update(re.findall(r"^\s*(\S+) => /", output, re.MULTILINE))
-    if len(re.findall(r"^/.*/swiftrt\.o$", trace, re.MULTILINE)) != 3:
-        raise ValueError("Expected a Swift link trace for each release executable")
     return inputs
 
 
-def build(inventory, common, trace, folder):
-    inputs = inputs_for(trace, folder)
+def build(inventory, common, traces, folder):
+    inputs = inputs_for(traces, folder)
     classify(inventory, inputs)
     swift = subprocess.check_output(["swift", "--version"], text=True).split()[2]
     if swift != inventory["Swift"]["version"]:
@@ -138,5 +150,5 @@ if __name__ == "__main__":
     book = json.loads(Path("Packaging/notices.json").read_text())
     check(book["components"], json.loads(Path("Package.resolved").read_text())["pins"])
     if sys.argv[1:] != ["check"]:
-        log, destination = sys.argv[1:]
-        build(book["components"], book["common"], Path(log).read_text(), Path(destination))
+        traces, destination = sys.argv[1:]
+        build(book["components"], book["common"], Path(traces), Path(destination))

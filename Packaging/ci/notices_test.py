@@ -64,9 +64,40 @@ class Notices(unittest.TestCase):
             with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
                 self.notices.classify(self.inventory, {name})
 
+    # Verbose compiler output can resume with an object path after linker output.
+    trace = ("/lib/x86_64-linux-gnu/Scrt1.o\n/usr/lib/swift/linux/x86_64/swiftrt.o\n"
+             "/src/build/Crypto.o\n/src/build/CXKCP.o\n/src/build/CXKCPShims.o\n/usr/lib/libgcc.a(member.o)\n"
+             "/lib/libc.so.6\n/lib/x86_64-linux-gnu/crtn.o\n")
+
     def test_linker_trace_includes_archives_and_objects(self):
-        trace = "/src/build/Crypto.o\n/usr/lib/libgcc.a(member.o)\n/lib/libc.so.6\n"
-        self.assertEqual(self.notices.link_inputs(trace), {"Crypto.o", "libgcc.a", "libc.so.6"})
+        self.assertEqual(self.notices.link_inputs(self.trace), {
+            "Scrt1.o", "swiftrt.o", "Crypto.o", "CXKCP.o", "CXKCPShims.o", "libgcc.a", "libc.so.6", "crtn.o",
+        })
+
+    def test_compiler_output_is_not_an_executable_input(self):
+        log = ("    /usr/bin/clang -c KeccakHash.c -o\n" + self.trace +
+               "/src/build/CXKCP-t.build/Objects-normal/x86_64/KeccakHash.o\n")
+        inputs = self.notices.link_inputs(log)
+        self.notices.classify(self.inventory, inputs)
+        self.assertEqual(inputs, self.notices.link_inputs(self.trace))
+
+    def test_manifest_link_command_is_not_a_trace(self):
+        command = ' "/usr/bin/ld.gold" -o /tmp/Package /lib/Scrt1.o /lib/crtn.o\n'
+        self.assertEqual(self.notices.link_inputs(command + self.trace), self.notices.link_inputs(self.trace))
+
+    def test_unknown_object_in_the_executable_is_refused(self):
+        for name in ("Extra.o", "KeccakHash.o"):
+            trace = self.trace.replace("/src/build/CXKCP.o", f"/src/build/{name}")
+            with self.subTest(name=name), self.assertRaisesRegex(ValueError, name):
+                self.notices.classify(self.inventory, self.notices.link_inputs(trace))
+
+    def test_incomplete_or_combined_links_are_refused(self):
+        for trace in ("", self.trace * 2, self.trace.partition("\n")[2],
+                      self.trace.split("/lib/x86_64-linux-gnu/crtn.o")[0],
+                      self.trace.replace("swiftrt.o", "other.o"),
+                      self.trace.replace("/src/build/CXKCP.o", "truncated")):
+            with self.subTest(trace=trace), self.assertRaises(ValueError):
+                self.notices.link_inputs(trace)
 
 
 if __name__ == "__main__":
