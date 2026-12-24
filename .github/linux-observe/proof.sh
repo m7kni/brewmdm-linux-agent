@@ -53,7 +53,8 @@ test "$status" -eq 2
 test ! -s usage.out
 printf '%s\n' 'Usage: brewmdm observe' \
     '       brewmdm enrol --server URL [--name NAME] [--token-file FILE]' \
-    '       brewmdm status' | cmp - usage.err
+    '       brewmdm status' \
+    '       brewmdm preview < effective-policy.json' | cmp - usage.err
 
 echo 'Check stdout for a fresh, conformant snapshot of the fixture inventory'
 before=$(date +%s%3N)

@@ -304,6 +304,54 @@ struct EnrolmentCommandTests {
         }
     }
 
+    @Test("Preview reads the signed enrolment and fixed service files without a service start or a write")
+    func previewCommand() async throws {
+        let (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        let device = try await machine.open(EnrolmentServer())
+        let authority = PreviewAuthority(device: device)
+        var command = statusCommand(machine, identity)
+        command.manage = { _ in
+            Issue.record("Preview called systemctl")
+            return (1, "")
+        }
+        command.previewFiles = PreviewFiles(root: machine.root, report: machine.root, clock: { Date(timeIntervalSince1970: TimeInterval(now)) })
+        let service: uid_t = 65534
+        command.store.owner = service
+        let parent = machine.root + "/home/linuxbrew"
+        let prefix = parent + "/.linuxbrew"
+        try FileManager.default.createDirectory(atPath: prefix, withIntermediateDirectories: true)
+        for file in [machine.binding, machine.state, prefix] { try #require(chown(file, service, gid_t.max) == 0) }
+        let policy = machine.root + "/input"
+        let bootstrap = command.settingsDirectory + "/policy-bootstrap.json"
+        let snapshot = machine.root + "/" + LinuxReport.name
+        try authority.policy().write(to: URL(fileURLWithPath: policy))
+        try authority.bootstrap().write(to: URL(fileURLWithPath: bootstrap))
+        try LinuxReportTests().homebrew(installed: "2.2.1", at: now).write(to: URL(fileURLWithPath: snapshot))
+        try #require(chmod(snapshot, 0o640) == 0)
+        command.tokenInput = open(policy, O_RDONLY)
+        try #require(command.tokenInput >= 0)
+        defer { close(command.tokenInput) }
+        func files() throws -> [Data] {
+            try [machine.binding, bootstrap, snapshot, policy].map { try Data(contentsOf: URL(fileURLWithPath: $0)) }
+        }
+        let before = try files()
+        #expect(command.run(["preview"]) == 0)
+        #expect(try files() == before)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: prefix).isEmpty)
+        #expect(command.run(["preview", "--apply"]) == 2)
+        try #require(chmod(bootstrap, 0o666) == 0)
+        try #require(lseek(command.tokenInput, 0, SEEK_SET) == 0)
+        #expect(command.run(["preview"]) == 1)
+        #expect(!command.previewFiles.ownsPrefix(service: 0))
+        #expect(!command.previewFiles.ownsPrefix(service: service - 1))
+        try #require(chmod(parent, 0o777) == 0)
+        #expect(!command.previewFiles.ownsPrefix(service: service))
+        try #require(chmod(parent, 0o755) == 0)
+        try #require(rename(parent, parent + "-moved") == 0 && symlink(parent + "-moved", parent) == 0)
+        #expect(!command.previewFiles.ownsPrefix(service: service))
+    }
+
     /// An enrolled machine, with the key files that the signer itself makes.
     private func enrolledMachine() async throws -> (Machine, identity: String) {
         let identity = NSTemporaryDirectory() + "/brewmdm-identity-\(UUID().uuidString)"
