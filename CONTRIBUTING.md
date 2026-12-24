@@ -115,17 +115,23 @@ addresses, account or tenant ids. Use the shape instead of the instance (`user@e
 
 ## Release packages
 
-Publishing a version with release-please starts CI for its tag. The native jobs build the
-tagged source, check upgrades on each distribution and stage four packages. A separate job
-attests their checksums. The release writer verifies each attestation before moving the
-release to draft, then checks GitHub’s asset digests before publishing it again.
+Merging the release pull request creates the tag and a draft. Release-please creates
+the tag immediately so it can find the last version while the draft is still private.
+The workflow then sends a `release-draft` repository dispatch to CI with the tag and
+commit. A draft alone does not start a release workflow.
 
-To attach packages to an existing tag or recover an interrupted upload, choose **Actions →
-CI → Run workflow**, select **main** and enter the tag in **release_tag**. For example,
-run `gh workflow run ci.yml --ref main -f release_tag=v0.1.1` if that tag exists. The run
-uses the selected tag’s programs and packaging script with the current upgrade test.
-A retry verifies an already complete release and leaves its downloads intact. If the run
-stopped during upload, leave the draft in place for the retry.
+CI builds the tagged source on amd64 and arm64. Each build tests upgrades from the
+previous published package release. Once both pass, CI attests the four packages and
+uploads them with `SHA256SUMS` and `provenance.json`. The release writer downloads all
+six files, compares them with the verified originals and checks the tag and GitHub's
+asset digests before publishing. It never edits a published release.
+
+If a build or upload stops, leave the tag and draft in place. Rerun the failed jobs,
+or choose **Actions → CI → Run workflow**, select **main** and enter the draft's tag
+in **release_tag**. From the command line, set `tag` to the draft's version including
+the leading `v`, then run `gh workflow run ci.yml --ref main -f release_tag="$tag"`.
+The retry replaces a partial set on the draft. The release stays private until all
+checks pass.
 
 The first tag, `v0.1.0`, stays source-only. It predates the third-party notices. CI rejects
 that tag and starts the first upgrade test with a locally built earlier version.
