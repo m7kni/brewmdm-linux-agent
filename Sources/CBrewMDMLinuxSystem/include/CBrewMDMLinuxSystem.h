@@ -23,6 +23,7 @@ int brewmdm_send(int connection, const void *bytes, size_t count);
 int brewmdm_rename_without_replacing(int directory, const char *from, const char *to);
 // 1 for yes, 0 for no.
 int brewmdm_is_procfs(const char *path);
+int brewmdm_has_securityfs(void);
 int brewmdm_is_persistent_filesystem(int descriptor);
 
 // Time since boot in the unit of a process's start time in /proc/<pid>/stat. 0 on failure.
