@@ -1,5 +1,26 @@
 # Changelog
 
+## [0.1.2](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.1...v0.1.2) (2026-12-24)
+
+
+### Features
+
+* **operations:** contain single-formula changes on Linux ([#279](https://github.com/m7kni/brewmdm-linux-agent/issues/279)) ([832252b](https://github.com/m7kni/brewmdm-linux-agent/commit/832252b7baa94093ff68179444997e33872f7466))
+* **packaging:** show the installed release and reject future inventory metadata ([#290](https://github.com/m7kni/brewmdm-linux-agent/issues/290)) ([e2f1449](https://github.com/m7kni/brewmdm-linux-agent/commit/e2f14496dabbc9e6a73a8feaec7d528deced47b1))
+
+
+### Bug Fixes
+
+* collect fresh post-launch inventory after a backwards clock step ([#299](https://github.com/m7kni/brewmdm-linux-agent/issues/299)) ([aca99dc](https://github.com/m7kni/brewmdm-linux-agent/commit/aca99dc0053104545d8169692776cf3cf890e297))
+* distinguish joined guest replies from firmware serial output ([#300](https://github.com/m7kni/brewmdm-linux-agent/issues/300)) ([8910b05](https://github.com/m7kni/brewmdm-linux-agent/commit/8910b05800629fd57a7a95de50029d25e1880f8c))
+* **linux:** explain reporting failures, detect copied enrolments and check launch deadlines ([#295](https://github.com/m7kni/brewmdm-linux-agent/issues/295)) ([1fbbfc8](https://github.com/m7kni/brewmdm-linux-agent/commit/1fbbfc84cdc891e364ab743d2d59185783ed9d21))
+* **linux:** measure formula leases with the suspend-aware boot clock ([#289](https://github.com/m7kni/brewmdm-linux-agent/issues/289)) ([b723709](https://github.com/m7kni/brewmdm-linux-agent/commit/b723709dfdefbfb3e155f53e17672a7bf40c17ae))
+* **linux:** qualify bottle extraction and verify removal of all formula versions ([#282](https://github.com/m7kni/brewmdm-linux-agent/issues/282)) ([6d5f1c2](https://github.com/m7kni/brewmdm-linux-agent/commit/6d5f1c20244d16620a6d5d3cbf5e41538f2aca30))
+* **linux:** surface agent failures and repair the joined lifecycle build ([#291](https://github.com/m7kni/brewmdm-linux-agent/issues/291)) ([eee45a5](https://github.com/m7kni/brewmdm-linux-agent/commit/eee45a5b5411ee034915f007dc17960984375869))
+* **packaging:** isolate the link trace for each release executable ([#281](https://github.com/m7kni/brewmdm-linux-agent/issues/281)) ([7d4e8e4](https://github.com/m7kni/brewmdm-linux-agent/commit/7d4e8e4b3fae54f63fdd690495a89f89c8003ad5))
+* **release:** publish only after verifying the tagged draft ([#288](https://github.com/m7kni/brewmdm-linux-agent/issues/288)) ([5ea2a72](https://github.com/m7kni/brewmdm-linux-agent/commit/5ea2a7260268757fe708225aeb07f4a2f12f063c))
+* verify the linked formula version and the packaged extractor ([#297](https://github.com/m7kni/brewmdm-linux-agent/issues/297)) ([6b41238](https://github.com/m7kni/brewmdm-linux-agent/commit/6b41238495c4d9603d645dd9d5c8e7e73a6b104a))
+
 ## [0.1.1](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.0...v0.1.1) (2026-12-24)
 
 
