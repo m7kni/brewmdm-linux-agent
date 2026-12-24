@@ -5,6 +5,7 @@ archive=$1
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 source=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+commit=$(git -C "$source" rev-parse --verify HEAD)
 
 # Exercise the hosted recipe without privilege or machine changes. Model sudo dropping
 # the image unless asked to keep it. An invalid override must fail before sudo.
@@ -122,6 +123,6 @@ for venue in deb rpm deb-resolute; do
                 bash lifecycle.sh "$@" >&2
                 test -s "packages/$package"
                 exec cat -- "packages/$package"
-                ' package-ci "$package" "$format" "$machine" "$version" "${previous#v}"
+                ' package-ci "$package" "$format" "$machine" "$version" "${previous#v}" "$commit"
     )
 done
