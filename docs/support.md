@@ -38,7 +38,8 @@ inventory, then the agent service sends it.
 | Report could not be stored | Check `df -h /var/lib/brewmdm-report /run` and `df -i /var/lib/brewmdm-report /run`. Free space or inodes without deleting the enrolment or report state. | The next collection can save a report. |
 | A unit failed or was skipped | Check `systemctl status` for that unit. Look for a matching denial in `sudo ausearch -m AVC -ts recent` on SELinux or `sudo journalctl -k --since '2 hours ago'` on AppArmor. A skipped condition alone does not establish a denial. | Repair the affected file or service configuration with the administrator. Leave enforcement on and collect again. |
 | A package transaction holds a lock | Let the transaction finish. Keep the lock files in place. See [Check patch status](#check-patch-status). | Inventory runs independently. Recheck package versions after the transaction. |
-| Machine identity is missing or changed | Check for a copied image, a regenerated machine ID or replaced network hardware. See [Check a copied machine](#check-a-copied-machine). | The original can report when its identifiers are available again. A copy needs a separate enrolment. |
+| Machine ID is missing or changed | Check `/etc/machine-id` and whether the machine came from an enrolled image. See [Check a copied machine](#check-a-copied-machine). | Reporting stops until the original machine recovers its ID. Enrol a copy separately. |
+| None of the original network addresses are visible | Check whether the laptop is undocked, an adapter was replaced or its address changed. | Reporting continues. The warning clears when an original address returns. |
 
 The console keeps the last accepted inventory while a report is missing. The
 journal may give the same secure request warning for a certificate failure and
@@ -74,12 +75,16 @@ same name as a system package has its own version and update history.
 
 Make images before the first enrolment attempt. Enrol each copy separately.
 New enrolments keep a local fingerprint of the machine ID and any permanent,
-hardware-backed network addresses available at enrolment. A changed machine
-ID, or losing all of those original addresses, stops reporting. Adding an
-adapter alone is fine. The fingerprint stays on the machine.
+hardware-backed network addresses available at enrolment. A missing or
+changed machine ID stops reporting. The fingerprint stays on the machine.
+
+Undocking a laptop, setting an address or adding an interface to a bond can
+hide the last original address. The agent warns in `brewmdm status` and the
+service journal and keeps reporting. A network change alone needs no new
+enrolment.
 
 An older enrolment without a fingerprint continues to report with a warning.
-A copy with all the same identifiers can look identical to the original.
+A copy with the same machine ID can still report as the original.
 If a machine was copied after enrolment, stop reporting on the copy even if
 status looks healthy. Follow [Start again](enrol.md#start-again) on the copy
 only. Leave the original device active. Confirm two separate records and a

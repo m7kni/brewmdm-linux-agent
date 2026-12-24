@@ -2,9 +2,8 @@
 import Crypto
 import Foundation
 
-/// Local evidence only. The machine ID may itself have been copied. A permanent
-/// interface on a hardware bus can distinguish two such machines. Ignore tunnels,
-/// bridges and addresses that the kernel says were set or randomised.
+/// The machine ID survives a change of network. An original hardware address
+/// may disappear when undocking or bonding an interface, so it is advisory.
 struct MachineOrigin {
     let machine: String
     let addresses: Set<String>
@@ -39,8 +38,8 @@ struct MachineOrigin {
             addresses = Set(origin.addresses.map { Data(SHA256.hash(data: salt + Data($0.utf8))) })
         }
 
-        func matches(_ other: Self) -> Bool {
-            machine == other.machine && (addresses.isEmpty || !addresses.isDisjoint(with: other.addresses))
+        func lostAdapters(comparedWith current: Self) -> Bool {
+            !addresses.isEmpty && addresses.isDisjoint(with: current.addresses)
         }
     }
 }

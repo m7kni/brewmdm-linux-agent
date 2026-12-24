@@ -20,15 +20,11 @@ struct LinuxBindingStore {
 
     var machine: () -> MachineOrigin? = MachineOrigin.current
 
-    var hasMarker: Bool {
-        let folder = AgentFiles.openDirectory(directory)
-        guard folder >= 0 else { return false }
-        defer { close(folder) }
-        return !AgentFiles.isAbsent(Self.marker, in: folder)
-    }
+    static let adapterWarning =
+        "None of the original network addresses are visible. Reporting continues. Check for a disconnected dock or a network change. Enrol copies separately."
 
     /// The stored bytes, or nil when this device has none. They prove nothing until the protocol opens them.
-    func read() throws(AgentOutcome) -> Data? {
+    func read(warning: (String) -> Void = { _ in }) throws(AgentOutcome) -> Data? {
         let descriptor = try openDirectory()
         defer { close(descriptor) }
         // An unfinished write means that the server completed an enrolment which this device did not keep.
@@ -46,12 +42,16 @@ struct LinuxBindingStore {
         }
         // Pre-existing enrolments have no marker. Never silently adopt the first
         // machine to open an old image as the original.
-        guard let marker else { return record }
+        guard let marker else {
+            if record != nil { warning(Self.legacyWarning) }
+            return record
+        }
         guard let record else { throw .damagedEnrolment }
         guard let local = machine() else { throw .machineChanged }
         let current = MachineOrigin.Marker(local, record: record)
         guard marker.binding == current.binding else { throw .damagedEnrolment }
-        guard marker.matches(current) else { throw .machineChanged }
+        guard marker.machine == current.machine else { throw .machineChanged }
+        if marker.lostAdapters(comparedWith: current) { warning(Self.adapterWarning) }
         return record
     }
 

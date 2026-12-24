@@ -57,7 +57,7 @@ package enum AgentOutcome: Int32, Error, CaseIterable {
         case .factsNotConfirmed:
             "The server accepted inventory, but delivery of device facts is uncertain. Check server health and the next report in the console."
         case .machineChanged:
-            "The machine identity is missing or changed. Reporting stopped. Check the machine ID and network hardware. Enrol a copy separately and leave the original device active."
+            "The machine ID is missing or changed. Reporting stopped. Check /etc/machine-id. Enrol a copy separately and leave the original device active."
         case .storageFull:
             "The report could not be stored. Free space or inodes under /var/lib/brewmdm-report and start brewmdm-report.service."
         case .unusableObservation:

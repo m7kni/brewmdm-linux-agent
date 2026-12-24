@@ -29,7 +29,7 @@ package struct EnrolmentCommand {
     /// The status of an enrolled device, with what the command cannot know.
     static let enrolledStatus = """
         \(AgentOutcome.enrolled.explanation)
-        This local check cannot confirm server access or distinguish a copy with identical machine identifiers. Enrol copies separately.
+        This local check cannot confirm server access or distinguish a copy with the same machine ID. Enrol copies separately.
         """
     static let unusableKey = Problem(
         text: "This device has an enrolment, but the files of its device key are missing or changed, so the key service cannot start "
@@ -97,16 +97,15 @@ package struct EnrolmentCommand {
         // Asked first, so that an enrolment which is being stored now is not taken for a damaged one.
         let state = serviceState()
         guard !hasUnusableKey() else { throw Self.unusableKey }
+        var lines = [Self.enrolledStatus]
         do {
-            _ = try checkEnrolment()
+            _ = try checkEnrolment { lines.append($0) }
         } catch {
             guard error == .damagedEnrolment, let state, !Self.endedStates.contains(state) else {
                 throw Problem(text: error.explanation)
             }
             throw Self.stillWorking
         }
-        var lines = [Self.enrolledStatus]
-        if !store.hasMarker { lines.append(LinuxBindingStore.legacyWarning) }
         for unit in ["brewmdm-report.timer", LinuxReport.service, "brewmdm-signer.service", Self.unit] {
             if let warning = reportingWarning(unit, agentState: state) { lines.append(warning) }
         }
@@ -160,8 +159,8 @@ package struct EnrolmentCommand {
     }
 
     /// The same check as the daemon's, against the public key that the signer keeps.
-    private func checkEnrolment() throws(AgentOutcome) -> DeviceEnrollmentBindingV5 {
-        guard let record = try store.read() else { throw .notEnrolled }
+    private func checkEnrolment(warning: (String) -> Void = { _ in }) throws(AgentOutcome) -> DeviceEnrollmentBindingV5 {
+        guard let record = try store.read(warning: warning) else { throw .notEnrolled }
         guard let settings = try AgentInputs(settingsDirectory: settingsDirectory).readSettings() else { throw .unusableSettings }
         let origin = try settings.origin()
         let directory = AgentFiles.openDirectory(identityDirectory)

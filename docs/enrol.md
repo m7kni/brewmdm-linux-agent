@@ -89,7 +89,7 @@ The agent uses these exit codes for reports.
 | 23 | Check free space, permissions and competing writers in `/var/lib/brewmdm-report`. Leave the files in place. |
 | 24 | The server accepted inventory. Check the kernel and architecture on the device for missing device facts. |
 | 25 | The server accepted inventory. Check whether device facts arrive with the next report. |
-| 26 | Check for a changed machine ID or network hardware. Enrol a copy separately and leave the original device active. |
+| 26 | Check for a missing or changed machine ID. Enrol a copy separately and leave the original device active. |
 | 27 | Free space or inodes under `/var/lib/brewmdm-report` and request a fresh report. |
 
 ## Report formula availability
