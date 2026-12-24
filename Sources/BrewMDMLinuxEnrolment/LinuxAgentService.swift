@@ -32,9 +32,6 @@ package enum LinuxAgentService {
             // The start that enrols has nothing to report yet, and its command must not wait for a report.
             // Every later start is for a report: no command starts the service of an enrolled device.
             if !enrolled.isNew {
-                if !enrolment.store.hasMarker {
-                    FileHandle.standardError.write(Data((LinuxBindingStore.legacyWarning + "\n").utf8))
-                }
                 try await LinuxReport(key: LinuxSignerClient(), transport: transport(enrolled.origin)).send(for: enrolled.device)
             }
             return .enrolled

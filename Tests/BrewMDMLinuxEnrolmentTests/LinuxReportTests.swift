@@ -33,6 +33,16 @@ struct LinuxReportTests {
         #expect(await server.facts.count == 1)
     }
 
+    @Test("An undocked machine still sends inventory and device facts")
+    func undocked() async throws {
+        var (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        machine.origin = MachineOrigin(machine: "fixture", addresses: [])
+        #expect(try await machine.report(observation(minute: 0, homebrew: "7.0.0"), to: server) == .enrolled)
+        #expect(await server.stored.count == 1)
+        #expect(await server.facts.count == 1)
+    }
+
     @Test("An unwritable report store is distinct from invalid observation data")
     func reportDisk() async throws {
         let (machine, server) = try await enrolledMachine()
@@ -44,6 +54,15 @@ struct LinuxReportTests {
         let result = try await machine.report(observation(minute: 0, homebrew: "7.0.0"), to: server)
         #expect(result.rawValue == 23)
         #expect(result.explanation.contains("/var/lib/brewmdm-report"))
+        for blocks in [true, false] {
+            var volume = statvfs()
+            volume.f_bavail = blocks ? 0 : 1
+            volume.f_files = 1
+            volume.f_favail = blocks ? 1 : 0
+            let full = try await machine.report(bytes: nil, to: server, volume: volume)
+            #expect(full == .storageFull)
+            #expect(full.rawValue == 27 && full.explanation.contains("inodes"))
+        }
         #expect(await server.uploads.isEmpty)
         try #require(rmdir(blocked) == 0)
         #expect(try await machine.report(bytes: nil, to: server) == .enrolled)
@@ -519,7 +538,8 @@ extension Machine {
 
     /// What the daemon does after the report service has started it.
     fileprivate func report(
-        bytes: Data?, mode: mode_t = 0o640, to server: ReportServer, capacity: LinuxCapacity? = nil, architecture: String = "x86_64", trustsSigner: Bool = true
+        bytes: Data?, mode: mode_t = 0o640, to server: ReportServer, capacity: LinuxCapacity? = nil, architecture: String = "x86_64", trustsSigner: Bool = true,
+        volume: statvfs? = nil
     ) async throws -> AgentOutcome {
         let directory = root + "/report"
         let reports = LinuxBindingStore(directory: root + "/prepared", isPersistent: { _ in true })
@@ -539,10 +559,17 @@ extension Machine {
         if let security { facts.readSecurity = { security } }
         try Data("ID=ubuntu\nVERSION_ID=\"24.04\"\n".utf8).write(to: URL(fileURLWithPath: root + "/os-release"))
         do {
-            try await LinuxReport(
+            var sender = LinuxReport(
                 directory: directory, reports: reports, owner: geteuid(), settings: root + "/settings", state: store, key: key, transport: server, facts: facts,
                 now: { Date(timeIntervalSince1970: TimeInterval(now)) }, pause: { _ in }
-            ).send(for: device)
+            )
+            if let volume {
+                sender.readSpace = { _, space in
+                    space = volume
+                    return 0
+                }
+            }
+            try await sender.send(for: device)
             return .enrolled
         } catch {
             return error

@@ -2,6 +2,7 @@
 
 import contextlib
 import io
+import json
 import os
 from pathlib import Path
 import subprocess
@@ -98,6 +99,53 @@ class LifecycleTest(unittest.TestCase):
         with contextlib.redirect_stdout(io.StringIO()):
             drive("fedora", lambda: next(answers, ""), calls.append, calls.append, lambda: "a" * 64)
         return calls
+
+    def test_guest_failure_names_the_command_and_exit_code(self):
+        script = Path(__file__).with_name("lifecycle-guest.sh").read_text().splitlines()
+        line = next(i for i, command in enumerate(script, 1) if command.strip() == "apt-get update")
+        with self.assertRaisesRegex(RuntimeError, r"exit 100.*apt-get update"):
+            self.replay([f"failed line {line} exit 100"])
+        with self.assertRaisesRegex(RuntimeError, "agent exit 23, expected 20"):
+            self.replay(["agent exit 23 expected 20"])
+
+    def test_journal_exports_only_recognised_service_events(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            serial = Path(tmp) / "console"
+
+            def entry(unit, message):
+                return json.dumps({"_SYSTEMD_UNIT": unit, "MESSAGE": message,
+                                   "__MONOTONIC_TIMESTAMP": "23456", "HOSTNAME": "private"})
+
+            serial.write_bytes(b"firmware\xff private\n" + "\n".join([
+                entry("brewmdm-agent.service", "PROOF launch"),
+                entry("brewmdm-agent.service", "PROOF launch private"),
+                entry("lifecycle.service", "E: Unable to locate package private"),
+                entry("lifecycle.service", "private ::warning::untrusted"),
+                entry("other.service", "PROOF launch"),
+                json.dumps({"UNIT": "brewmdm-agent.service", "EXIT_STATUS": "23", "MESSAGE": "private"}),
+                json.dumps({"UNIT": "brewmdm-agent.service", "MESSAGE": [1, 2, 3]}),
+                "broken private",
+            ]).encode())
+            result = subprocess.run(["python3", "-I", Path(__file__).with_name("lifecycle.py"), "--journal", serial],
+                                    capture_output=True, text=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertIn("brewmdm-agent.service exit 23", result.stdout)
+            self.assertIn("lifecycle.service package unavailable", result.stdout)
+            self.assertEqual(result.stdout.count("PROOF launch"), 1)
+            self.assertNotIn("private", result.stdout + result.stderr)
+            self.assertNotIn("::warning::", result.stdout)
+
+    def test_browser_failure_keeps_http_status_without_response_body(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            docker = Path(tmp) / "docker"
+            docker.write_text("#!/bin/sh\necho 'POST /example answered 503: private response' >&2\nexit 1\n")
+            docker.chmod(0o755)
+            result = subprocess.run(["python3", "-I", Path(__file__).with_name("lifecycle.py"), "--browser", "Policy"],
+                                    env=dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"]),
+                                    capture_output=True, text=True, timeout=10)
+            self.assertNotEqual(result.returncode, 0)
+            self.assertIn("Console Policy failed with HTTP 503", result.stderr)
+            self.assertNotIn("private response", result.stdout + result.stderr)
 
     def test_console_and_guest_order(self):
         self.assertEqual(self.replay(self.events), [

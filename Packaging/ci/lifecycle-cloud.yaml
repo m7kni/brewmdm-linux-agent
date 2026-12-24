@@ -2,11 +2,26 @@
 users: []
 ssh_pwauth: false
 write_files:
+  # Stream both boots independently of the command channel, including while the
+  # guest waits for a console action. Only the runner's filtered summary is kept.
+  - path: /etc/systemd/system/lifecycle-journal.service
+    content: |
+      [Unit]
+      After=systemd-journald.service
+      [Service]
+      Type=exec
+      StandardOutput=tty
+      TTYPath=/dev/ttyS0
+      Environment=SYSTEMD_COLORS=0
+      ExecStart=/usr/bin/journalctl -b -f -n 100 --no-pager -o json --output-fields=UNIT,_SYSTEMD_UNIT,EXIT_STATUS,MESSAGE \
+          -u cloud-final -u lifecycle -u brewmdm-agent -u brewmdm-report -u brewmdm-signer \
+          -u brewmdm-formula -u brewmdm-inspect -u brewmdm-refresh@brewmdm-formula -u auditd
   - path: /etc/systemd/system/lifecycle.service
     content: |
       [Unit]
       Wants=network-online.target
-      After=network-online.target auditd.service
+      Requires=lifecycle-journal.service
+      After=network-online.target auditd.service lifecycle-journal.service
       [Service]
       Type=oneshot
       ExecStart=/usr/local/bin/lifecycle
@@ -16,15 +31,23 @@ write_files:
 runcmd:
   - |
     set -eu
-    trap 'echo "failed line 0" > /dev/ttyS1' EXIT
+    stage=journal
+    trap 'echo "cloud-init $stage exit $?" > /dev/ttyS1' EXIT
+    if command -v restorecon >/dev/null; then
+        restorecon -F /etc/systemd/system/lifecycle*.service
+    fi
+    systemctl daemon-reload
+    systemctl start lifecycle-journal.service
+    stage=mount
     mount -o ro LABEL=PROOF /mnt
+    stage=copy
     install -d -m700 /root/proof
     cp /mnt/* /root/proof/
     install -m755 /mnt/lifecycle-guest.sh /usr/local/bin/lifecycle
     umount /mnt
     if command -v restorecon >/dev/null; then
-        restorecon -RF /root/proof /usr/local/bin/lifecycle /etc/systemd/system/lifecycle.service
+        restorecon -RF /root/proof /usr/local/bin/lifecycle
     fi
-    systemctl daemon-reload
+    stage=start
     systemctl enable --now --no-block lifecycle.service
     trap - EXIT

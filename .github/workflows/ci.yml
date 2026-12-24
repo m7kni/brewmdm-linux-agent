@@ -56,7 +56,7 @@ jobs:
 
       - name: Install just
         id: just
-        uses: rknightion/.github/.github/actions/setup-just@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+        uses: rknightion/.github/.github/actions/setup-just@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
 
       - name: Resolve a release tag once for both native builds
         id: release
@@ -87,7 +87,7 @@ jobs:
           git -C "$manifest_checkout" remote remove origin
           test "$(git -C "$manifest_checkout" rev-parse HEAD)" = "$GITHUB_SHA"
 
-      - uses: rknightion/.github/.github/actions/setup-uv@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+      - uses: rknightion/.github/.github/actions/setup-uv@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
 
       - name: Prepare the managed policy interpreter
         id: python
@@ -217,7 +217,7 @@ jobs:
           persist-credentials: false
 
       - name: Install just
-        uses: rknightion/.github/.github/actions/setup-just@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+        uses: rknightion/.github/.github/actions/setup-just@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
 
       - name: Require notices in the tagged source
         if: needs.native-checks.outputs.tag != ''
@@ -236,7 +236,7 @@ jobs:
             *) echo 'Docker server does not match the native matrix leg' >&2; exit 1 ;;
           esac
 
-      - uses: rknightion/.github/.github/actions/setup-uv@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
+      - uses: rknightion/.github/.github/actions/setup-uv@48053f28285f785efb61965a7dbb265e4cc76e90 # v1.64.4
 
       - name: Prepare the managed pin reader interpreter
         timeout-minutes: 5
@@ -286,7 +286,16 @@ jobs:
 
       - name: Use the current tests with the tagged packaging script and payload
         if: github.event_name == 'workflow_dispatch' && needs.native-checks.outputs.tag != ''
-        run: cp .release-harness/Packaging/ci/{check,lifecycle}.sh Packaging/ci/
+        env:
+          TAG: ${{ needs.native-checks.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cp -R .release-harness/Packaging/ci/. Packaging/ci/
+          # The first published packages predate source-commit and the formula units.
+          # Keep their own installer and lifecycle checks, including installed notices.
+          if [[ "$TAG" == v0.1.1 ]]; then
+            git archive HEAD Packaging/ci/{check,lifecycle}.sh | tar xf -
+          fi
 
       - name: Fetch the previous release for the upgrade test
         if: needs.native-checks.outputs.previous != ''

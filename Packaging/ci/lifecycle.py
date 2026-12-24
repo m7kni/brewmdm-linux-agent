@@ -1,9 +1,75 @@
 """Drive one KVM guest over its second serial port. Only print verified milestones."""
 
+from collections import deque
 import json
+from pathlib import Path
 import re
+import signal
 import subprocess
 import sys
+
+
+# The first serial port also carries firmware, cloud-init and arbitrary package output.
+# Export a projection of the guest journal, never the raw stream or browser responses.
+UNITS = {
+    name + ".service" for name in (
+        "cloud-final", "lifecycle", "brewmdm-agent", "brewmdm-report", "brewmdm-signer",
+        "brewmdm-formula", "brewmdm-inspect", "brewmdm-refresh@brewmdm-formula", "auditd",
+    )
+}
+
+
+def event(entry):
+    message = entry.get("MESSAGE")
+    status = entry.get("EXIT_STATUS")
+    if isinstance(status, str) and re.fullmatch("[0-9]{1,3}", status):
+        return "exit " + status
+    if not isinstance(message, str):
+        return None
+    if message in ("PROOF launch", "PROOF discarded committed result reply", "PROOF identical retry"):
+        return message
+    if re.fullmatch(r"PROOF inspected (?:install|upgrade|uninstall)(?: [0-9.,_]{1,80})?", message):
+        return message
+    for pattern, label in (
+        ("unable to locate package|no match for argument|no package matches", "package unavailable"),
+        ("failed to fetch|failed to download|could not resolve|curl: ", "download failed"),
+        ("no space left on device", "disk full"), ("permission denied", "permission denied"),
+        ("certificate verify failed|certificate problem", "certificate verification failed"),
+        ("formula operations unavailable", "formula reader unavailable"),
+        ("formula operation could not finish", "formula operation incomplete"),
+        ("device key service did not answer", "signer unavailable"),
+        ("no usable observation", "missing inventory"), ("refused the token", "enrolment refused"),
+        ("service isolation or socket", "service isolation or socket unavailable"),
+        ("timed out|timeout", "timeout"), ("failed|failure|error:", "failed"),
+        ("starting ", "starting"), ("started ", "started"), ("finished |deactivated successfully", "finished"),
+    ):
+        if re.search(pattern, message, re.I):
+            return label
+    return None
+
+
+def journal(path):
+    records = deque(maxlen=300)
+    if path.exists():
+        with path.open("rb") as stream:
+            # Bound memory even for a serial stream without newlines.
+            stream.seek(max(0, path.stat().st_size - 4 * 1024 * 1024))
+            for raw in stream:
+                if not raw.startswith(b"{"):
+                    continue
+                try:
+                    entry = json.loads(raw)
+                except (ValueError, RecursionError):
+                    continue
+                unit = entry.get("UNIT", entry.get("_SYSTEMD_UNIT"))
+                if not isinstance(unit, str) or unit not in UNITS:
+                    continue
+                label = event(entry)
+                if label:
+                    stamp = entry.get("__MONOTONIC_TIMESTAMP", "")
+                    time = stamp if isinstance(stamp, str) and re.fullmatch("[0-9]{1,16}", stamp) else "?"
+                    records.append(f"{time}us {unit} {label}")
+    print("\n".join(records) or "No recognised guest journal events reached the runner.")
 
 
 def check_operations(stage, rows):
@@ -34,8 +100,19 @@ def drive(guest, read, send, console, bootstrap):
         line = read()
         if line == "failed line 0":
             raise RuntimeError("Guest cloud-init setup failed")
-        if re.fullmatch(r"failed line [0-9]+", line):
+        if re.fullmatch(r"cloud-init (?:journal|mount|copy|start) exit [0-9]{1,3}", line):
             raise RuntimeError(f"Guest {line}")
+        failure = re.fullmatch(r"failed line ([0-9]{1,5})(?: exit [0-9]{1,3})?", line)
+        if failure:
+            number = int(failure[1])
+            source = Path(__file__).with_name("lifecycle-guest.sh").read_text().splitlines()
+            command = source[number - 1].strip() if 0 < number <= len(source) else "unknown command"
+            raise RuntimeError(f"Guest {line} at {command}")
+        status = re.fullmatch(r"agent exit ([0-9]{1,3}) expected ([0-9]{1,3})", line)
+        if status:
+            raise RuntimeError(f"Guest agent exit {status[1]}, expected {status[2]}")
+        if not line:
+            raise RuntimeError("Guest serial channel closed before the proof completed")
         return line
 
     def expect(value):
@@ -95,13 +172,34 @@ def drive(guest, read, send, console, bootstrap):
     expect("done")
 
 
+def browser(action):
+    # Selenium errors can include rendered page text, and API errors the response body.
+    script = "console" if action == "token" else "actions"
+    try:
+        result = subprocess.run(["docker", "compose", "exec", "-T", "browser", "python3", "-I",
+                                 f"/proof/{script}.py", action], capture_output=True, text=True, timeout=240)
+    except subprocess.TimeoutExpired:
+        raise RuntimeError(f"Console {action} timed out after 240 seconds") from None
+    if result.returncode:
+        reason = f"browser exit {result.returncode}"
+        if match := re.search(r"answered ([0-9]{3}):", result.stderr):
+            reason = "HTTP " + match[1]
+        for known in ("The page did not become ready", "Missing Linux formula reader",
+                      "The console inventory does not match the expected kegs", "Connection refused"):
+            if known in result.stderr:
+                reason = known
+                break
+        raise RuntimeError(f"Console {action} failed with {reason}")
+    return result.stdout
+
+
 def main(guest, command):
     def control(*args):
         return subprocess.check_output(["docker", "compose", *args], text=True, stderr=subprocess.DEVNULL, timeout=240).strip()
 
     def console(action):
         print("Console", action, flush=True)
-        rows = control("exec", "-T", "browser", "python3", "-I", "/proof/actions.py", action)
+        rows = browser(action)
         if action in ("Cancelled", "Installed", "Running", "Upgraded", "Removed"):
             check_operations(action, json.loads(rows))
 
@@ -110,17 +208,36 @@ def main(guest, command):
                        "SELECT encode(sha256(bootstrap_transport),'hex') FROM policy_bootstrap_entitlements "
                        "WHERE issued_at IS NOT NULL")
 
+    def boot_timeout(_signum, _frame):
+        raise TimeoutError("No guest response within five minutes of boot")
+
     with subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE, text=True) as vm:
         try:
             def send(label):
                 print(label, file=vm.stdin, flush=True)
-            drive(guest, lambda: vm.stdout.readline(128).strip(), send, console, bootstrap)
+                if label == "reboot":
+                    signal.alarm(300)
+
+            def read():
+                line = vm.stdout.readline(128).strip()
+                signal.alarm(0)
+                return line
+
+            signal.signal(signal.SIGALRM, boot_timeout)
+            signal.alarm(300)
+            drive(guest, read, send, console, bootstrap)
             if vm.wait(timeout=90):
                 raise RuntimeError("Guest did not shut down cleanly")
         finally:
+            signal.alarm(0)
             if vm.poll() is None:
                 vm.kill()
 
 
 if __name__ == "__main__":
-    main(sys.argv[1], sys.argv[2:])
+    if sys.argv[1] == "--journal":
+        journal(Path(sys.argv[2]))
+    elif sys.argv[1] == "--browser":
+        sys.stdout.write(browser(sys.argv[2]))
+    else:
+        main(sys.argv[1], sys.argv[2:])

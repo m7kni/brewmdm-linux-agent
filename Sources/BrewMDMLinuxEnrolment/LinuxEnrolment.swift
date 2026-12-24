@@ -29,7 +29,9 @@ struct LinuxEnrolment {
     /// Returns only when this device has a verified enrolment. Every other outcome is thrown.
     @discardableResult
     func run() async throws(AgentOutcome) -> Enrolled {
-        let record = try store.read()
+        let record = try store.read { warning in
+            FileHandle.standardError.write(Data((warning + "\n").utf8))
+        }
         let settings = try inputs.readSettings()
         if let record {
             // The record alone cannot say which server it should name.

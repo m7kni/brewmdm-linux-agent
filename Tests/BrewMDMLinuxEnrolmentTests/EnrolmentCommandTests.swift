@@ -410,15 +410,28 @@ struct EnrolmentCommandTests {
         let server = EnrolmentServer()
         let marker = machine.state + "/" + LinuxBindingStore.marker
         let bytes = try Data(contentsOf: URL(fileURLWithPath: marker))
-        #expect(bytes.range(of: Data("adapter".utf8)) == nil)
-        for origin in [MachineOrigin(machine: "copy", addresses: ["adapter"]), MachineOrigin(machine: "fixture", addresses: ["other"]), nil] {
+        let saved = try JSONDecoder().decode(MachineOrigin.Marker.self, from: bytes)
+        let record = try Data(contentsOf: URL(fileURLWithPath: machine.binding))
+        let salt = Data(SHA256.hash(data: record))
+        #expect(saved.binding == salt)
+        #expect(saved.machine == Data(SHA256.hash(data: salt + Data("fixture".utf8))))
+        #expect(saved.addresses == [Data(SHA256.hash(data: salt + Data("adapter".utf8)))])
+        for origin in [MachineOrigin(machine: "copy", addresses: ["adapter"]), MachineOrigin(machine: "copy", addresses: ["other"]), nil] {
             machine.origin = origin
             #expect(try await machine.start(server) == .machineChanged)
             #expect(throws: EnrolmentCommand.Problem(text: AgentOutcome.machineChanged.explanation)) {
                 try statusCommand(machine, identity).status()
             }
         }
+        for addresses: Set<String> in [[], ["other"]] {
+            machine.origin = MachineOrigin(machine: "fixture", addresses: addresses)
+            #expect(try await machine.start(server) == .enrolled)
+            let message = try statusCommand(machine, identity).status()
+            #expect(message.contains("network addresses") && message.contains("Reporting continues"))
+            #expect(!message.contains("other"))
+        }
         machine.origin = MachineOrigin(machine: "fixture", addresses: ["adapter", "added"])
+        #expect(try !statusCommand(machine, identity).status().contains("network addresses"))
         #expect(try await machine.start(server) == .enrolled)
         #expect(await server.requestCount == 0)
         #expect(try Data(contentsOf: URL(fileURLWithPath: marker)) == bytes)
