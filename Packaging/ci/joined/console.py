@@ -144,11 +144,17 @@ SIGN_IN = """const link = [...document.querySelectorAll('a, button')].find(
 link?.click()
 return link !== undefined"""
 
-browser = Browser()
-try:
-    browser.open("/")
-    browser.wait(SIGN_IN)
-    browser.wait(SIGNED_IN)
-    {"token": token, "devices": devices}[sys.argv[1]](browser)
-finally:
-    browser.call("DELETE", "")
+
+def signed_in(action):
+    browser = Browser()
+    try:
+        browser.open("/")
+        browser.wait(SIGN_IN)
+        browser.wait(SIGNED_IN)
+        action(browser)
+    finally:
+        browser.call("DELETE", "")
+
+
+if __name__ == "__main__":
+    signed_in({"token": token, "devices": devices}[sys.argv[1]])

@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+# Only the disposable guest runs this service, once on each boot.
+set -Eeuo pipefail
+cd /root/proof
+exec 3<>/dev/ttyS1
+stty raw -echo <&3
+say() { printf '%s\n' "$1" >&3; }
+trap 'say "failed line $LINENO"' ERR
+wait_for() {
+    local next
+    read -r -t 300 next <&3
+    test "$next" = "$1"
+}
+. /etc/os-release
+test "$(uname -m)" = x86_64
+boot=$(cat /proc/sys/kernel/random/boot_id)
+prefix=/home/linuxbrew/.linuxbrew
+cache=/var/cache/brewmdm-formula
+worker_home=/var/lib/brewmdm-formula
+tap=$prefix/Homebrew/Library/Taps/homebrew/homebrew-core
+owner() {
+    (cd / && runuser -u brewmdm-formula -- env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 HOME="$worker_home" \
+        HOMEBREW_CACHE="$cache" HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 "$@")
+}
+audit_check() {
+    local marker="lifecycle-$boot-$RANDOM"
+    if [[ $ID == fedora ]]; then
+        test "$(getenforce)" = Enforcing
+        systemctl is-active --quiet auditd
+        auditctl -s > audit-status
+        grep -Eq '^enabled [12]$' audit-status
+        grep -qx 'lost 0' audit-status
+        # Wait until auditd has recorded a message from this boot and drained earlier events.
+        auditctl -m "$marker"
+        for _ in $(seq 10); do
+            if grep -Fq "$marker" /var/log/audit/audit.log; then break; fi
+            sleep 1
+        done
+        grep -Fq "$marker" /var/log/audit/audit.log
+        # Read every segment. A read error, missing log or lost audit event also fails.
+        awk '/type=(USER_)?AVC / && /denied/ {n++} END {print n+0}' /var/log/audit/audit.log* > denials
+        test "$(cat denials)" = 0
+    fi
+}
+report() {
+    local before current
+    before=$(systemctl show brewmdm-agent -p InvocationID --value)
+    systemctl start brewmdm-report
+    for _ in $(seq 600); do
+        current=$(systemctl show brewmdm-agent -p InvocationID --value)
+        case $(systemctl show brewmdm-agent -p ActiveState --value) in
+            failed|inactive)
+                if [[ $before != "$current" ]]; then
+                    journalctl --sync
+                    journalctl -b -u brewmdm-agent -o cat > journal
+                    test "$(systemctl show brewmdm-agent -p ExecMainStatus --value)" = "${1:-0}"
+                    return
+                fi ;;
+        esac
+        sleep 1
+    done
+    return 1
+}
+launches() {
+    local count
+    count=$(awk '/^PROOF launch$/ {n++} END {print n+0}' journal)
+    test "$((previous + count))" = "$1"
+}
+inspected() {
+    local answer
+    answer=$(sed -n "s/^PROOF \\(inspected $1.*\\)/\\1/p" journal)
+    test -n "$answer"
+    say "$answer"
+}
+if [[ ! -e previous ]]; then
+    previous=0
+    case "$ID-$VERSION_ID" in
+        ubuntu-26.04)
+            say ubuntu
+            export DEBIAN_FRONTEND=noninteractive
+            apt-get update
+            apt-get install -y git curl build-essential procps file ./*.deb
+            install -m644 certificate.pem /usr/local/share/ca-certificates/lifecycle.crt
+            update-ca-certificates ;;
+        fedora-44)
+            test "$(getenforce)" = Enforcing
+            say 'fedora enforcing'
+            dnf install -y audit git-core file procps-ng gcc gcc-c++ make ./*.rpm
+            systemctl enable --now auditd
+            audit_check
+            install -m644 certificate.pem /etc/pki/ca-trust/source/anchors/lifecycle.crt
+            update-ca-trust ;;
+        *) say "failed line $LINENO"; exit 1 ;;
+    esac
+    systemctl mask --now brewmdm-report.timer
+    # QEMU user networking maps the guest's gateway to the host loopback.
+    gateway=$(ip -4 route show default | awk 'NR==1 { print $3 }')
+    test -n "$gateway"
+    echo "$gateway mdm.example.test" >> /etc/hosts
+    curl -fsS -o /dev/null https://mdm.example.test/readyz
+    install -d -m755 /home/linuxbrew /etc/brewmdm
+    install -o brewmdm-formula -g brewmdm-formula -m755 -d "$prefix" "$prefix/bin"
+    install -o brewmdm-formula -g brewmdm-formula -m700 -d "$cache" "$worker_home"
+    owner git clone -q --depth=1 --branch 7.0.22 https://github.com/Homebrew/brew.git "$prefix/Homebrew"
+    test "$(owner git -C "$prefix/Homebrew" rev-parse HEAD)" = 32a8866f741cf6a8768c5ce368005f2c52a9b1f0
+    owner ln -s ../Homebrew/bin/brew "$prefix/bin/brew"
+    owner "$prefix/bin/brew" fetch --formula --force-bottle tree
+    if [[ $ID == fedora ]]; then restorecon -RF /home/linuxbrew "$cache" "$worker_home"; fi
+    prefix_owner=$(stat -c %U "$prefix")
+    systemctl start "brewmdm-refresh@$prefix_owner.service"
+    # Start one version behind the public API. Only the owner sees the historical recipe.
+    owner mkdir -p "$tap/Formula/t" "$worker_home/.homebrew"
+    owner git init -q "$tap"
+    owner git -C "$tap" remote add origin https://github.com/Homebrew/homebrew-core
+    owner curl -fsS https://raw.githubusercontent.com/Homebrew/homebrew-core/b1d59844d34b3f592ea590cc52fe18a3e368d206/Formula/t/tree.rb \
+        -o "$tap/Formula/t/tree.rb"
+    echo HOMEBREW_NO_INSTALL_FROM_API=1 | owner tee "$worker_home/.homebrew/brew.env" >/dev/null
+    owner "$prefix/bin/brew" fetch --formula --force-bottle homebrew/core/tree
+    owner "$prefix/bin/brew" info --json=v2 --formula -- homebrew/core/tree > recipe
+    python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["formulae"][0]["versions"]["stable"] != "2.2.1")' < recipe
+    brewmdm enrol --server https://mdm.example.test --name Runner < authorisation
+    for _ in $(seq 120); do
+        if ! systemctl list-jobs --no-legend | grep -E 'brewmdm-(report|agent).service' >/dev/null; then break; fi
+        sleep 1
+    done
+    install -m644 /var/lib/brewmdm/proof-bootstrap bootstrap
+    say "bootstrap $(sha256sum bootstrap | cut -c1-64)"
+    wait_for trust
+    install -m644 bootstrap /etc/brewmdm/policy-bootstrap.json
+    systemctl start brewmdm-{inspect,formula}.service
+    brewmdm status --formula-operations | grep -F 'allowed locally'
+    report
+    say 'reader ready'
+    wait_for cancel
+    report
+    launches 0
+    test ! -e "$prefix/Cellar/tree"
+    say 'cancelled launches=0'
+    wait_for install
+    report 20
+    launches 1
+    test -d "$prefix/Cellar/tree/2.2.1"
+    inspected install
+    grep -Fx 'PROOF discarded committed result reply' journal
+    say 'discarded committed result reply'
+    wait_for retry
+    report
+    grep -Fx 'PROOF identical retry' journal
+    launches 1
+    mv "$worker_home/.homebrew/brew.env" old.env
+    mv "$tap" oldtap
+    report
+    say 'identical retry launches=1'
+    wait_for upgrade
+    report 77
+    launches 2
+    inspected upgrade
+    echo 2 > previous
+    audit_check
+    say "result pending $boot"
+    wait_for reboot
+    systemctl reboot --no-block
+else
+    previous=$(cat previous)
+    audit_check
+    say "rebooted $boot"
+    wait_for recover
+    report
+    launches 2
+    say 'recovered launches=2'
+    wait_for remove
+    report
+    inspected uninstall
+    grep -F 'Removal verified.' journal
+    test ! -e "$prefix/Cellar/tree"
+    report
+    launches 3
+    say 'removed launches=3'
+    wait_for finish
+    if [[ $ID == fedora ]]; then
+        audit_check
+        say "denials=$(cat denials)"
+    fi
+    say 'done'
+    systemctl poweroff --no-block
+fi

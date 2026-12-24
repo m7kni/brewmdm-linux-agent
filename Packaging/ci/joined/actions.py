@@ -1,0 +1,59 @@
+"""Exercise the real Software tab, confirmation dialogs and operation detail in Chromium."""
+
+import base64
+import json
+import secrets
+import sys
+
+sys.path.insert(0, "/proof")
+from console import api, signed_in
+
+
+def act(browser):
+    action = sys.argv[1]
+    if action == "Policy":
+        section = {"admission": "open", "allowed": [], "required": [], "prohibited": []}
+        key = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
+        api(browser, "POST", "/api/v1/policy/activate",
+            {"expectedRevision": 0, "formulae": section, "casks": section}, {"Idempotency-Key": key})
+        return
+
+    summary, = api(browser, "GET", "/api/v1/devices")["items"]
+    device = api(browser, "GET", f"/api/v1/devices/{summary['id']}")
+    if device["platform"] != "linux" or not device["linuxFormulaExecutor"]:
+        sys.exit("Missing Linux formula reader")
+    if action in ("Upgrade", "Remove", "Removed"):
+        items = api(browser, "GET", f"/api/v1/devices/{device['id']}/inventory/homebrew")["items"]
+        versions = [v for item in items if item["token"] == "tree" for v in item["installedVersions"]]
+        if ((action == "Upgrade" and versions != ["2.2.1"])
+                or (action == "Remove" and (len(set(versions)) != 2 or "2.2.1" not in versions))
+                or (action == "Removed" and versions)):
+            sys.exit("The console inventory does not match the expected kegs")
+    if action in ("Cancelled", "Installed", "Running", "Upgraded", "Removed"):
+        print(json.dumps(api(browser, "GET", "/api/v1/operations")["items"]))
+        return
+
+    browser.open(f"/devices/{device['id']}?tab=software")
+    if action in ("Cancel", "Install"):
+        browser.wait("""const input = document.querySelector('#linux-install-formula')
+if (!input) return false
+Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, 'homebrew/core/tree')
+input.dispatchEvent(new Event('input', {bubbles: true}))
+return true""")
+
+    def confirm(label):
+        for scope in ("", "[role=dialog] "):
+            browser.wait(f"""const button = [...document.querySelectorAll('{scope}button')].find(
+    el => el.textContent.trim() === '{label}' && !el.disabled)
+if (!button) return false
+button.click()
+return true""")
+
+    confirm(("Install" if action == "Cancel" else action) + " tree")
+    browser.wait("return location.pathname.includes('/operations/')")
+    if action == "Cancel":
+        confirm("Cancel operation")
+        browser.wait("return !document.querySelector('[role=dialog]')")
+
+
+signed_in(act)
