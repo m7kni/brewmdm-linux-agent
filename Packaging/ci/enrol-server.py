@@ -260,6 +260,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         facts = json.loads(body)
         system = facts["operatingSystem"]
+        boot = next(line.split()[1] for line in pathlib.Path("/proc/stat").read_text().splitlines() if line.startswith("btime "))
+        expected = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(int(boot)))
+        runtime = facts["runtime"]
+        if runtime["lastBootAt"] != expected or not isinstance(runtime["uptimeSeconds"], int):
+            self.note(step="unexpected-boot")
+            self.reply(400)
+            return
         self.note(
             step="facts",
             machine=[system["distributionId"], system["version"], system["kernelRelease"], facts["hardware"]["architecture"]],
