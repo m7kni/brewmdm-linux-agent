@@ -5,6 +5,8 @@
   "packages": {
     ".": {
       "release-type": "simple",
+      "draft": true,
+      "force-tag-creation": true,
       "package-name": "brewmdm-linux-agent",
       "include-component-in-tag": false,
       "bump-minor-pre-major": true,

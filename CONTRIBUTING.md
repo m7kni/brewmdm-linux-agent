@@ -115,17 +115,23 @@ addresses, account or tenant ids. Use the shape instead of the instance (`user@e
 
 ## Release packages
 
-Publishing a version with release-please starts CI for its tag. The native jobs build the
-tagged source, check upgrades on each distribution and stage four packages. A separate job
-attests their checksums. The release writer verifies each attestation before moving the
-release to draft, then checks GitHub’s asset digests before publishing it again.
+Merging the release pull request creates the tag and a draft. Release-please creates
+the tag immediately so it can find the last version while the draft is still private.
+The workflow then sends a `release-draft` repository dispatch to CI with the tag and
+commit. A draft alone does not start a release workflow.
 
-To attach packages to an existing tag or recover an interrupted upload, choose **Actions →
-CI → Run workflow**, select **main** and enter the tag in **release_tag**. For example,
-run `gh workflow run ci.yml --ref main -f release_tag=v0.1.1` if that tag exists. The run
-uses the selected tag’s programs and packaging script with the current upgrade test.
-A retry verifies an already complete release and leaves its downloads intact. If the run
-stopped during upload, leave the draft in place for the retry.
+CI builds the tagged source on amd64 and arm64. Each build tests upgrades from the
+previous published package release. Once both pass, CI attests the four packages and
+uploads them with `SHA256SUMS` and `provenance.json`. The release writer downloads all
+six files, compares them with the verified originals and checks the tag and GitHub's
+asset digests before publishing. It never edits a published release.
+
+If a build or upload stops, leave the tag and draft in place. Rerun the failed jobs,
+or choose **Actions → CI → Run workflow**, select **main** and enter the draft's tag
+in **release_tag**. From the command line, set `tag` to the draft's version including
+the leading `v`, then run `gh workflow run ci.yml --ref main -f release_tag="$tag"`.
+The retry replaces a partial set on the draft. The release stays private until all
+checks pass.
 
 The first tag, `v0.1.0`, stays source-only. It predates the third-party notices. CI rejects
 that tag and starts the first upgrade test with a locally built earlier version.
@@ -146,6 +152,41 @@ original bytes. The inventory includes the code embedded in Swift Crypto and Fou
 The package tests compare the installed notices with the build output after the upgrade.
 The Debian test also compares the copyright file. The [package guide](docs/packages.md#download-and-verify-a-package)
 describes how to verify a download.
+
+## Qualify Linux formula operations
+
+Run **Actions → Joined Linux formula lifecycle → Run workflow** on **main**.
+It also runs every Tuesday. Each job needs an amd64 hosted runner with KVM.
+The 45-minute limit allows twice the slowest measured guest sequence
+(964 seconds under software emulation), plus time to build, download and reboot.
+The job requires hardware virtualisation. It never falls back to emulation.
+
+Both jobs must pass on the revision you want to qualify. A green pair proves that
+the Debian package on Ubuntu 26.04 and the RPM on Fedora 44 each did the following
+against the pinned public server.
+
+- A test Owner cancelled a queued install in the console. No worker launched.
+- From the device’s Software tab the Owner installed the real `tree` 2.2.1 bottle.
+  The agent discarded the first successful result reply, retried the same bytes
+  and issued one worker request.
+- The Owner upgraded to a newer bottle. The independent inspector found both
+  versions. The daemon stopped with the result saved and the server still showed
+  a running target. After a guest reboot the daemon delivered that result without
+  repeating the upgrade.
+- Removal left no installed version. The inspector, the device inventory and the
+  server outcomes agreed. Fedora stayed enforcing at the checks on both boots
+  and recorded zero SELinux denials or lost audit events.
+
+The job builds a disposable source copy with the formula reader enabled. It
+injects the two interruptions and checks the enrolment bootstrap against the
+server before installing it. No test package enters release assembly. The proof
+covers these two amd64 guests and this bootstrap setup. It leaves arm64 and
+operator provisioning unverified.
+
+Use `just test-lifecycle` to check the verdict logic offline. After both hosted
+jobs pass, enabling the reader still needs a separate reviewed change to
+`FormulaRuntime.released` in `Sources/BrewMDMLinuxEnrolment/FormulaRuntime.swift`.
+The local isolation and policy checks still apply.
 
 ## Reporting a security problem
 

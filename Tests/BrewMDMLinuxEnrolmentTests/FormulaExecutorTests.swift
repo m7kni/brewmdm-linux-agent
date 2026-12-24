@@ -10,6 +10,25 @@ import Testing
 
 @Suite("One contained Linux formula")
 struct FormulaExecutorTests {
+    @Test("A missing or mismatched archive tool refuses the worker and explains the missing prerequisite")
+    func archiveTool() throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let tool = machine.root + "/bsdtar"
+        let mounted = machine.root + "/tar"
+        #expect(FormulaArchive.problem(tool) == "Formula operations are unavailable because /usr/bin/bsdtar is missing or cannot run.")
+        try Data("fixture".utf8).write(to: URL(fileURLWithPath: tool))
+        #expect(FormulaArchive.problem(tool) != nil)
+        try #require(chmod(tool, 0o755) == 0)
+        #expect(FormulaArchive.problem(tool) == nil)
+        #expect(!FormulaArchive.matches(tool, mounted))
+        try Data("fixture".utf8).write(to: URL(fileURLWithPath: mounted))
+        #expect(!FormulaArchive.matches(tool, mounted))
+        try FileManager.default.removeItem(atPath: mounted)
+        try #require(link(tool, mounted) == 0)
+        #expect(FormulaArchive.matches(tool, mounted))
+    }
+
     @Test("The worker accepts one canonical core formula and no options, taps, paths or casks")
     func arguments() throws {
         for invalid in ["tree", "homebrew/core/--force", "other/tap/tree", "homebrew/core/tree\n", "homebrew/core/a/b", "homebrew/core/..", "homebrew/core/TREE", "homebrew/core/tree;id"] {
@@ -18,6 +37,9 @@ struct FormulaExecutorTests {
         #expect(throws: (any Error).self) { try FormulaJob(operation: .install, target: .init(kind: .cask, identity: "homebrew/core/tree")) }
         for operation in [HomebrewPolicyOperationV1.install, .upgrade, .uninstall] {
             let job = try FormulaJob(operation: operation, target: .init(kind: .formula, identity: "homebrew/core/tree"))
+            if operation != .uninstall {
+                #expect(throws: FormulaJob.Refusal.invalid) { try FormulaJob(operation: operation, target: job.target, removeAllVersions: true) }
+            }
             let options = operation == .uninstall ? [] : ["--force-bottle"]
             #expect(job.arguments == [operation.rawValue, "--formula"] + options + ["--", "homebrew/core/tree"])
         }
@@ -65,9 +87,13 @@ extension FormulaExecutorTests {
         var stop: FormulaExecutor.Step?
         var losesReply = false
         var rejectStart = false
+        var expireDuringResolution = false
         var refusals = 0
         var satisfied = false
         var missingAfterExit = false
+        var retainedKeg = false
+        var leaveOlderKeg = false
+        var launchedArguments: [String] = []
         var headAfterStart: Data?
         var started = false
 
@@ -86,6 +112,7 @@ extension FormulaExecutorTests {
                     "deps --full-name --formula --include-implicit -- homebrew/core/tree") test ! -f '\(root)/implicit' || echo gdbm ;;
                     "uses --installed --recursive -- homebrew/core/tree") exit 0 ;;
                     "upgrade --formula --force-bottle -- homebrew/core/tree") echo tree >> '\(marker)' ;;
+                    "uninstall --formula --force -- homebrew/core/tree") echo tree >> '\(marker)' ;;
                     "uninstall --formula -- homebrew/core/tree") echo tree >> '\(marker)' ;;
                     "install --formula --force-bottle -- homebrew/core/tree") echo tree >> '\(marker)' ;;
                     *) exit 42 ;;
@@ -105,7 +132,13 @@ extension FormulaExecutorTests {
             if offer.operation == .upgrade && launches == 0 && !satisfied {
                 return try LinuxReportTests().homebrew(installed: "2.2.0", at: clock)
             }
-            let present = offer.operation == .uninstall ? launches == 0 && !satisfied : satisfied || (launches > 0 && !missingAfterExit)
+            if retainedKeg && launches == 0 {
+                value.content.installed.formulae[0].installed.insert(.init(version: "2.2.0", installedOnRequest: true), at: 0)
+            }
+            let present =
+                offer.operation == .uninstall
+                ? (launches == 0 && !satisfied) || leaveOlderKeg
+                : satisfied || (launches > 0 && !missingAfterExit)
             if present { value.content.installed.formulae[0].outdated = false } else { value.content.installed.formulae = [] }
             value.contentHash = try HomebrewInventoryConformance.contentHash(for: value.content)
             return try LinuxPolicyStore.encoded(value) + Data("\n".utf8)
@@ -166,11 +199,13 @@ extension FormulaExecutorTests {
                 store: store, now: { self.clock }, wait: { self.clock += 2 },
                 policy: { self.started ? self.headAfterStart ?? self.policy : self.policy }, observe: observe,
                 resolve: { job in
+                    if self.expireDuringResolution { self.clock = self.offer.leaseExpiresAt }
                     if geteuid() == 0 && job.operation == .uninstall { return nil }
                     if geteuid() == 0 { return try job.candidate(Data(FormulaExecutorTests.metadata.utf8), dependencies: Data()) }
                     return try self.brew.resolve(job)
                 },
                 launch: { job, candidate, _ in
+                    self.launchedArguments = job.arguments
                     #expect(try store.recover()?.pending?.events.count == 4)
                     if geteuid() == 0 {
                         #expect(throws: FormulaJob.Refusal.unavailable) { try self.brew.execute(job, approved: candidate, expires: UInt64.max) }
@@ -204,6 +239,24 @@ extension FormulaExecutorTests {
         #expect(try store.recover()?.pending == nil)
     }
 
+    @Test("Removing a formula includes retained versions and fails if any keg remains", arguments: [false, true])
+    func retainedKegs(_ remaining: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(.uninstall, formulaReader: true), policy: policy)
+        harness.retainedKeg = true
+        harness.leaveOlderKeg = remaining
+        try await harness.run(store)
+        #expect(harness.launchedArguments == ["uninstall", "--formula", "--force", "--", "homebrew/core/tree"])
+        #expect(harness.outcomes == [remaining ? .executionFailedContained : .executedContained])
+        #expect(try store.recover()?.pending == nil)
+    }
+
     @Test("A changed signed head after start or a missing keg after exit cannot succeed", arguments: [false, true])
     func finalCheck(_ changed: Bool) async throws {
         let machine = try Machine()
@@ -220,6 +273,39 @@ extension FormulaExecutorTests {
         try await harness.run(store)
         #expect(harness.launches == (changed ? 0 : 1))
         #expect(harness.outcomes == [changed ? .containmentUnknown : .executionFailedContained])
+    }
+
+    @Test("A lease that expires during a Homebrew query produces a prelaunch failure on this report")
+    func slowResolution() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true), policy: policy)
+        harness.expireDuringResolution = true
+        try await harness.run(store)
+        #expect(harness.refusals == 1)
+        #expect(!harness.started && harness.launches == 0)
+        #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("Removal of retained versions refuses dependencies, changed identity and new pins")
+    func removalChecks() throws {
+        let job = try FormulaJob(operation: .uninstall, target: .init(kind: .formula, identity: "homebrew/core/tree"), removeAllVersions: true)
+        for (users, metadata) in [
+            ("other", Self.metadata),
+            ("", Self.metadata.replacingOccurrences(of: "tree", with: "other")),
+            ("", Self.metadata.replacingOccurrences(of: #""pinned":false"#, with: #""pinned":true"#)),
+        ] {
+            #expect(throws: FormulaJob.Refusal.self) {
+                try FormulaBrew.resolve(job) { arguments in
+                    Data((arguments.first == "uses" ? users : metadata).utf8)
+                }
+            }
+        }
     }
 
     @Test("A refused server start never releases the worker or polls past an unfinished refusal")

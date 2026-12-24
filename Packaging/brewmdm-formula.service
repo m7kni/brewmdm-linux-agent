@@ -28,6 +28,8 @@ PrivateTmp=yes
 ProtectSystem=strict
 ProtectHome=tmpfs
 BindPaths=/home/linuxbrew/.linuxbrew
+# GNU tar needs openat2 for nested paths on some distributions. RestrictSUIDSGID blocks it.
+BindReadOnlyPaths=/usr/bin/bsdtar:/usr/bin/tar
 StateDirectory=brewmdm-formula
 StateDirectoryMode=0700
 CacheDirectory=brewmdm-formula

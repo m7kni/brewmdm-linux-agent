@@ -13,7 +13,7 @@ ExclusiveArch: x86_64 aarch64
 # The private Swift libraries are not a public library provider. Their OS
 # dependencies are listed explicitly for the Fedora target.
 AutoReqProv: no
-Requires: systemd, glibc >= 2.35, libgcc, libstdc++, libatomic, libcurl.so.4()(64bit), libxml2, ca-certificates, tzdata, python3
+Requires: systemd, bsdtar, glibc >= 2.35, libgcc, libstdc++, libatomic, libcurl.so.4()(64bit), libxml2, ca-certificates, tzdata, python3
 Requires(post): systemd
 
 %description

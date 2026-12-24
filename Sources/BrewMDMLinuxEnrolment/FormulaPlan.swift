@@ -23,7 +23,10 @@ struct FormulaPlan {
 
     init(offer: OperationOfferV1, terms: SignedPolicyPreview, inventory: HomebrewInventorySnapshotV2, resolve: (FormulaJob) throws -> FormulaJob.Candidate?) throws {
         let target = offer.target.identity
-        job = try FormulaJob(operation: offer.operation, target: offer.target)
+        let installed = Self.formula(inventory, target)
+        job = try FormulaJob(
+            operation: offer.operation, target: offer.target,
+            removeAllVersions: offer.operation == .uninstall && (installed?.installed.count ?? 0) > 1)
         let payload = EffectivePolicyPayloadV2(
             formulae: terms.formulae, casks: terms.casks,
             forbiddenLicences: terms.forbiddenLicences.isEmpty ? nil : terms.forbiddenLicences,
@@ -31,7 +34,6 @@ struct FormulaPlan {
             allowedTaps: terms.allowedTaps, upgradeSafety: terms.upgradeSafety)
         policy = try OperationPolicy(identity: offer.policyIdentity, authenticatedPayload: payload)
         guard terms.versionLockAssignment == nil, policy.allowsTap("homebrew/core"), policy.admits(offer.target) else { throw FormulaJob.Refusal.invalid }
-        let installed = Self.formula(inventory, target)
         preState = try Self.state(inventory)
         switch offer.operation {
         case .tapAdd: throw FormulaJob.Refusal.invalid
@@ -42,9 +44,7 @@ struct FormulaPlan {
             else { throw FormulaJob.Refusal.invalid }
             satisfied = !installed.outdated
         case .uninstall:
-            guard !terms.formulae.required.contains(target), installed?.pinned != true,
-                (installed?.installed.count ?? 0) <= 1
-            else { throw FormulaJob.Refusal.invalid }
+            guard !terms.formulae.required.contains(target), installed?.pinned != true else { throw FormulaJob.Refusal.invalid }
             satisfied = installed == nil
         }
         candidate = satisfied ? nil : try resolve(job)
@@ -76,6 +76,7 @@ struct FormulaPlan {
 
     func completion(_ post: HomebrewInventorySnapshotV2, exited: Bool) -> OperationPlan.Completion {
         guard exited else { return .failed }
+        if job.operation == .uninstall && Self.formula(post, job.target.identity) != nil { return .failed }
         if let candidate {
             guard let installed = Self.formula(post, job.target.identity),
                 installed.installed.contains(where: { $0.version == candidate.version }), !installed.outdated

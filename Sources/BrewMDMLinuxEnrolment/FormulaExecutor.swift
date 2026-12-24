@@ -82,7 +82,7 @@ struct FormulaExecutor {
         let offer = pending.offer
         // A reserved request might already have reached the server. Reconcile its
         // receipt, even when the operator has since stopped new work.
-        if !enabled(), try store.execution()?.startRequest == nil { return try await refuse(offer) }
+        if !enabled() || now() >= offer.leaseExpiresAt, try store.execution()?.startRequest == nil { return try await refuse(offer) }
         if case .received = pending.phase {
             let bytes: Data
             let checked: FormulaPlan
@@ -90,7 +90,9 @@ struct FormulaExecutor {
                 bytes = try observe()
                 checked = try await inspect(offer, bytes)
             } catch { return try await refuse(offer) }
+            // Homebrew may have spent the rest of the lease resolving the candidate.
             let time = now()
+            guard time < offer.leaseExpiresAt else { return try await refuse(offer) }
             try store.record(
                 offer, phase: .preflightAccepted(plan: LinuxPolicyStore.encoded(checked.plan), preState: bytes),
                 at: time, execution: FormulaRecord(preparedAt: time, candidate: checked.candidate))
@@ -230,6 +232,7 @@ struct FormulaExecutor {
 
     private func deliver(_ offer: OperationOfferV1, _ bytes: Data) async throws {
         let receipt: Data
+        var removalVerified = false
         if let report = try store.execution()?.report {
             let expected = try decodeHomebrewContainmentReportV1(report)
             let answer = try await request(.containment, report)
@@ -239,11 +242,15 @@ struct FormulaExecutor {
                 response["outcome"] as? String == expected.outcome.rawValue
             else { throw FormulaJob.Refusal.invalid }
             receipt = try await request(.result(offer.operationId), bytes)
+            removalVerified = expected.operation == .uninstall && expected.outcome == .executedContained
         } else {
             _ = try decodeOperationFailureRequestV1(bytes)
             receipt = try await request(.failure(offer.operationId), bytes)
         }
         try store.complete(offer, receipt: receipt)
+        if removalVerified {
+            FileHandle.standardError.write(Data("Removal verified. No installed versions of the requested formula remain.\n".utf8))
+        }
     }
 
     private func wire(_ message: some Encodable) throws -> Data { try LinuxPolicyStore.encoded(message) + Data("\n".utf8) }
