@@ -66,7 +66,9 @@ package struct EnrolmentCommand {
                 text = try status()
             } else if arguments == ["status", "--formula-operations"] {
                 guard geteuid() == 0 else { throw Problem(text: "Run this command as root.") }
-                if !FormulaRuntime.released {
+                if let problem = FormulaArchive.problem() {
+                    text = problem
+                } else if !FormulaRuntime.released {
                     text = "Formula operations are disabled in this build."
                 } else if FormulaRuntime.enabled(in: settingsDirectory) {
                     text = "New formula operations are allowed locally. Each report checks the policy and services."

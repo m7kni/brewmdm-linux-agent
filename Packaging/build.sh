@@ -70,7 +70,7 @@ case "$format" in
 Maintainer: BrewMDM
 Section: admin
 Priority: optional
-Depends: systemd, libc6 (>= 2.35), libgcc-s1, libstdc++6, libatomic1, libcurl4t64, ca-certificates, tzdata, python3-apt, apt, gpgv, ubuntu-keyring
+Depends: systemd, libarchive-tools, libc6 (>= 2.35), libgcc-s1, libstdc++6, libatomic1, libcurl4t64, ca-certificates, tzdata, python3-apt, apt, gpgv, ubuntu-keyring
 Description: BrewMDM agent
  Enrols this machine with a BrewMDM server and observes its local Homebrew.
 CONTROL

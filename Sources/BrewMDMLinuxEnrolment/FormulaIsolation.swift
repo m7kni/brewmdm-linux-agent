@@ -4,6 +4,26 @@ import CBrewMDMLinuxSystem
 import Foundation
 import Glibc
 
+enum FormulaArchive {
+    static let executable = "/usr/bin/bsdtar"
+    static let mount = "/usr/bin/tar"
+
+    static func problem(_ path: String = executable) -> String? {
+        var info = stat()
+        guard stat(path, &info) == 0, info.st_mode & mode_t(S_IFMT) == S_IFREG, access(path, X_OK) == 0 else {
+            return "Formula operations are unavailable because /usr/bin/bsdtar is missing or cannot run."
+        }
+        return nil
+    }
+
+    static func matches(_ source: String = executable, _ destination: String = mount) -> Bool {
+        var original = stat()
+        var bound = stat()
+        return stat(source, &original) == 0 && stat(destination, &bound) == 0
+            && original.st_dev == bound.st_dev && original.st_ino == bound.st_ino
+    }
+}
+
 enum FormulaRole: String {
     case worker = "brewmdm-formula"
     case observer = "brewmdm-inspect"
@@ -43,6 +63,9 @@ enum FormulaRole: String {
         let paths = mounts.split(separator: "\n").map { $0.split(separator: " ") }.filter { $0.count > 5 }
         func mounted(_ path: String, as mode: String) -> Bool {
             paths.last { $0[4] == path }?[5].split(separator: ",").contains(Substring(mode)) == true
+        }
+        if self == .worker {
+            guard mounted(FormulaArchive.mount, as: "ro"), FormulaArchive.matches() else { return false }
         }
         return mounted("/", as: "ro") && mounted("/tmp", as: "rw") && mounted(prefix, as: self == .worker ? "rw" : "ro")
     }
