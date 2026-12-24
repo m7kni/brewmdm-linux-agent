@@ -5,7 +5,10 @@ on amd64 and arm64. It checks that installation and upgrade leave the executable
 and that the CLI can start with its private Swift libraries, without a Swift toolchain.
 Ubuntu 24.04, Ubuntu 26.04 and Fedora 44 are test venues, not a distribution support promise.
 Fedora 46 is not covered: it rejects the unsigned RPMs that the lifecycle test builds.
-CI does not publish its test packages.
+There are no signed release packages or package repository yet. A successful push to
+`main` keeps the amd64 test packages as a CI artefact for one day. The lifecycle test
+builds versions `0.0.1` and `0.0.2` from the same executables, so it checks the package
+upgrade steps without testing a migration between released agent versions.
 
 On amd64 and arm64 the gate also installs the Debian package on the hosted Ubuntu 24.04 runner,
 beside a fresh Homebrew from the official installer, and starts `brewmdm.service` under systemd. It
@@ -13,18 +16,53 @@ fails if the unit's private network did not apply. No other distribution is cove
 
 The package provides `brewmdm observe`, an on-demand `brewmdm.service`, and a timer that
 refreshes [Homebrew's metadata](observe.md#standard-homebrew-7-installs) as the Homebrew owner.
-The first installation turns that timer on when Homebrew is present; an upgrade leaves it as the
-administrator set it, and removal turns it off. The cached metadata in `/var/cache/brewmdm` stays
+The first installation turns that timer on if the prefix belongs to a known, non-root account.
+An upgrade leaves the refresh timer as the administrator set it and removal turns it off.
+The cached metadata in `/var/cache/brewmdm` stays
 and can be deleted. Installation creates a dedicated system account but does not enable or start
 the observation service. It does start the timer for [reports](enrol.md#reports), which does nothing until
-the machine is enrolled. No process stays resident for them. This version has no policy execution or
-self-update.
+the machine is enrolled. The signer stays running after enrolment. The reporting services
+exit after each run. This version has no policy execution or self-update.
 The service has a start timeout, can read but not write the
 Homebrew installation, and cannot access the network: it has a private network with loopback
 only, and may open loopback sockets because the Swift runtime needs them to watch the commands it
 runs. It discards inventory rather
 than writing device data to the journal. Use the CLI as an unprivileged user if you need
 the snapshot. See [observation prerequisites](observe.md) for the Homebrew trust boundary.
+
+## Install a test package
+
+Use a disposable machine with systemd as PID 1. Check the
+[signer requirements](#the-device-key-signer) before enrolment. A container can
+test the package manager and CLI but cannot run the enrolled agent.
+
+Start in the directory containing a trusted local test build. Check the architecture
+with `uname -m`. For `x86_64`, use `amd64` on Ubuntu or `x86_64` on Fedora.
+For `aarch64`, use `arm64` on Ubuntu or `aarch64` on Fedora.
+
+On Ubuntu 24.04 or 26.04, install the local Debian package with its dependencies.
+
+```sh
+sudo apt install "./brewmdm_0.0.2_$(dpkg --print-architecture).deb"
+dpkg-query -W brewmdm
+```
+
+On Fedora 44, use the local RPM if your system permits unsigned test packages.
+Keep the system's signature policy in place.
+
+```sh
+sudo dnf install "./brewmdm-0.0.2-1.$(uname -m).rpm"
+rpm -q brewmdm
+```
+
+On a first installation, `sudo brewmdm status` reports that the device is not
+enrolled and exits with status 1. Check that `systemctl is-active brewmdm-report.timer`
+prints `active`. Set up [Homebrew observation](observe.md) before you
+[enrol and check the first report](enrol.md). Installing the package does not install Homebrew.
+
+To upgrade from the earlier test package, use the same install command with the newer
+file. Keep the existing enrolment. Check `sudo brewmdm status` and the next report in
+the console. Upgrading starts the report timer even if you previously stopped it.
 
 ## Check for Ubuntu security updates
 
@@ -88,14 +126,16 @@ it again: it then makes a new key. On an enrolled device that deletes its identi
 the original files, with their owner and mode, if you have them. If you do not,
 [start again](enrol.md#start-again).
 
-The same run starts the packaged signer under systemd, with a client in the daemon's place. It then enrols the packaged agent with a stand-in server and checks its first report, a report that
+## How CI checks enrolment
+
+The hosted Ubuntu 24.04 run starts the packaged signer under systemd, with a client in the
+daemon's place. It then enrols the packaged agent with a stand-in server and checks its first report, a report that
 fails offline, and the report after the server is back.
 
 Last, it enrols the packaged agent with a real control plane: a published image, pinned by digest, with
 its own database and a stand-in identity provider. A browser signs in to the console and makes the
 token. The console must then show one device with its packages and the time of the observation, before
-and after a report that fails offline. `Packaging/ci/joined/compose.yaml` holds the pins. Control plane
-images are deleted 90 days after they were published, so the pin has to move before then.
+and after a report that fails offline. `Packaging/ci/joined/compose.yaml` holds the default image pins.
 
 ## Operate the service
 
@@ -115,11 +155,20 @@ command in your own shell does not show that it will work under the service. Do 
 service as root or grant its account write access to Homebrew to make the check pass. The
 package does not change Homebrew ownership or permissions.
 
-Before uninstalling, let any in-flight observation finish or stop the unit with
-`systemctl stop brewmdm.service`. After uninstalling, run `systemctl daemon-reload` so the
-manager sees that the packaged unit is gone. Removal leaves the service account and
-administrator-owned systemd overrides in place. Review those overrides before reinstalling
-because they can apply to the new installation too.
+## Remove the package
+
+To take a machine out of management, retire the device in the console first.
+Let any observation finish or run `sudo systemctl stop brewmdm.service`.
+On Ubuntu choose **one** of `sudo apt remove brewmdm` or `sudo apt purge brewmdm`.
+Running purge after removal can report that it cannot locate the package because the
+package has no registered configuration files. On Fedora run `sudo dnf remove brewmdm`.
+Then run `sudo systemctl daemon-reload` so the manager sees that the units are gone.
+
+Removal leaves the service account, local systemd overrides, cached metadata and
+[enrolment files](enrol.md#what-it-stores) in place. Ubuntu's purge also leaves the
+generated files. RPM has no separate purge step. Protect the device key
+and stored reports. A reinstall can reuse the identity and resume reporting, and the old
+overrides still apply. To provision a new identity, follow [Start again](enrol.md#start-again).
 
 Before publishing packages, the release pipeline needs versioned, signed artifacts and
 update feeds, Swift runtime redistribution notices, and an explicit distro support policy.

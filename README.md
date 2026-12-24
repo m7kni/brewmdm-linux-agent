@@ -28,8 +28,9 @@ enforcement is not yet implemented.
 
 ## Usage
 
-Run the CLI as an unprivileged user (root is rejected by the observer). Published release packages
-do not exist yet; build and verify locally against checked-out dependencies or via hosted CI.
+There is no published package repository or signed download yet. For a disposable test machine,
+follow the [package guide](docs/packages.md#install-a-test-package) to install a local build,
+check the service and enrol. Run the observation commands below as an ordinary user.
 
 ```sh
 # List formulae, installed versions and Linux bottle availability from the local catalogue
@@ -47,8 +48,11 @@ When installed from a native package, trigger an isolated oneshot observation th
 
 ```sh
 sudo systemctl start brewmdm.service
-systemctl status brewmdm.service
+systemctl show brewmdm.service -p Result -p ActiveState
 ```
+
+Expect `Result=success` and `ActiveState=inactive` after the one-shot service finishes.
+The service discards its output. [Enrolment](docs/enrol.md) starts a separate inventory report.
 
 To run the local verification gates from a checkout (see [dependency pinning](docs/dependency-pinning.md)
 for the required core and protocol checkouts):
@@ -78,8 +82,8 @@ Native CI proves offline observation on amd64 and arm64 with synthetic Homebrew.
 
 ## What still needs to land
 
-- **Endpoint proof:** the [Linux programme](https://github.com/m7kni/brewmdm-control-plane/issues/235) starts
-  it on one Ubuntu LTS host; it does not establish a distro support matrix.
+- **Distribution support:** the [package checks](docs/packages.md) cover specific test environments.
+  There is no distribution support policy yet.
 - **Enforcement:** [policy enforcement](https://github.com/m7kni/brewmdm-linux-agent/issues/6)
   is separate and depends on a proven observation path. Local inventory, native
   packaging, and authenticated reporting do not imply that policy can change a host.
