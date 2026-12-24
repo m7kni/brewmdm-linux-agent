@@ -75,6 +75,37 @@ struct EnrolmentHTTPClientTests {
         return Data((lines.joined(separator: "\r\n") + "\r\n\r\n" + body).utf8)
     }
 
+    @Test("Report failures give an actionable journal hint without the network error text or server reply")
+    func supportHints() async throws {
+        for (code, keyword) in [(URLError.cannotFindHost, "DNS"), (.serverCertificateUntrusted, "TLS"), (.timedOut, "proxy")] {
+            let error = URLError(code, userInfo: [NSLocalizedDescriptionKey: "private detail"])
+            let hint = EnrolmentHTTPClient.hint(for: error)
+            #expect(hint.contains(keyword))
+            #expect(!hint.contains("private detail"))
+        }
+        let disconnected = try LoopbackServer(answer: Data())
+        defer { disconnected.stop() }
+        let journal = Mutex([String]())
+        var transport = EnrolmentHTTPClient(base: disconnected.base)
+        transport.diagnostic = { message in journal.withLock { $0.append(message) } }
+        await #expect(throws: (any Error).self) { try await transport.challenge(body: request) }
+        let logged = journal.withLock { $0 }
+        #expect(logged.count == 1)
+        #expect(logged == [EnrolmentHTTPClient.hint(for: URLError(.networkConnectionLost))] || logged == [EnrolmentHTTPClient.hint(for: URLError(.unknown))])
+        for (status, keyword) in [("401 Unauthorized", "authentication"), ("407 Proxy Authentication Required", "proxy")] {
+            let server = try LoopbackServer(answer: answer(status, body: "private detail"))
+            defer { server.stop() }
+            let messages = Mutex([String]())
+            var client = EnrolmentHTTPClient(base: server.base)
+            client.diagnostic = { message in messages.withLock { $0.append(message) } }
+            let reply = try await client.challenge(body: request)
+            #expect(reply.statusCode == Int(status.prefix(3)))
+            let hints = messages.withLock { $0 }
+            #expect(hints.count == 1 && hints[0].contains(keyword))
+            #expect(!hints.joined().contains("private detail"))
+        }
+    }
+
     @Test("One-shot sessions request closure on both enrolment and policy exchanges")
     func oneShotConnections() async throws {
         let server = try LoopbackServer(answer: answer("200 OK"))

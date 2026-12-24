@@ -44,7 +44,10 @@ struct EnrolmentCommandTests {
             var command = EnrolmentCommand()
             command.settingsDirectory = root + "/settings"
             command.requestDirectory = root + "/request"
-            command.store = LinuxBindingStore(directory: root + "/state", isPersistent: { _ in true })
+            let store = LinuxBindingStore(
+                directory: root + "/state", isPersistent: { _ in true },
+                machine: { MachineOrigin(machine: "fixture", addresses: ["adapter"]) })
+            command.store = store
             command.tokenInput = open(file, O_RDONLY | O_CLOEXEC)
             command.manage = { [self] arguments in
                 if arguments.contains("--property=ActiveState") {
@@ -63,7 +66,6 @@ struct EnrolmentCommandTests {
                     seenRequest = try? Data(contentsOf: URL(fileURLWithPath: requestFile))
                     onStart()
                     if status == 0 && storesBinding {
-                        let store = LinuxBindingStore(directory: root + "/state", isPersistent: { _ in true })
                         do {
                             try FileManager.default.createDirectory(atPath: store.directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
                             try store.create(Data("binding".utf8))
@@ -361,6 +363,84 @@ struct EnrolmentCommandTests {
         #expect(throws: damaged) { try command.status() }
     }
 
+    @Test("Enrolment status distinguishes a stopped timer, an observation failure and a refused upload")
+    func reportingStatus() async throws {
+        let (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        var command = statusCommand(machine, identity)
+        for (unit, detail, expected) in [
+            ("brewmdm-report.timer", "ActiveState=inactive", "start brewmdm-report.timer"),
+            ("brewmdm-report.service", "ActiveState=failed\nResult=exit-code", "journalctl -u brewmdm-report.service"),
+            ("brewmdm-agent.service", "ActiveState=failed\nResult=exit-code\nExecMainStatus=21", AgentOutcome.reportRefused.explanation),
+            ("brewmdm-signer.service", "ActiveState=failed", "journalctl -u brewmdm-signer.service"),
+        ] {
+            command.manage = { arguments in
+                #expect(arguments.first == "show")
+                let answer = arguments.contains(unit) ? detail : "ActiveState=active"
+                return (0, "LoadState=loaded\n" + answer + "\n")
+            }
+            let output = try command.status()
+            #expect(output.hasPrefix(AgentOutcome.enrolled.explanation))
+            #expect(output.contains(expected))
+        }
+    }
+
+    @Test("A damaged or interrupted machine marker stops a copied enrolment before contacting the server")
+    func copiedState() async throws {
+        let (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        let command = statusCommand(machine, identity)
+        let record = try Data(contentsOf: URL(fileURLWithPath: machine.binding))
+        let marker = machine.state + "/machine-origin.v1"
+        try Data("foreign".utf8).write(to: URL(fileURLWithPath: marker))
+        try #require(chmod(marker, 0o600) == 0)
+        let server = EnrolmentServer()
+        #expect(try await machine.start(server) != .enrolled)
+        #expect(throws: EnrolmentCommand.Problem.self) { try command.status() }
+        try FileManager.default.moveItem(atPath: marker, toPath: machine.state + "/.machine-origin.v1.new")
+        #expect(try await machine.start(server) != .enrolled)
+        #expect(await server.requestCount == 0)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: machine.binding)) == record)
+    }
+
+    @Test("Only an existing machine can reuse an enrolment. A legacy enrolment is reported without being adopted")
+    func machineOrigin() async throws {
+        var (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        let server = EnrolmentServer()
+        let marker = machine.state + "/" + LinuxBindingStore.marker
+        let bytes = try Data(contentsOf: URL(fileURLWithPath: marker))
+        let saved = try JSONDecoder().decode(MachineOrigin.Marker.self, from: bytes)
+        let record = try Data(contentsOf: URL(fileURLWithPath: machine.binding))
+        let salt = Data(SHA256.hash(data: record))
+        #expect(saved.binding == salt)
+        #expect(saved.machine == Data(SHA256.hash(data: salt + Data("fixture".utf8))))
+        #expect(saved.addresses == [Data(SHA256.hash(data: salt + Data("adapter".utf8)))])
+        for origin in [MachineOrigin(machine: "copy", addresses: ["adapter"]), MachineOrigin(machine: "copy", addresses: ["other"]), nil] {
+            machine.origin = origin
+            #expect(try await machine.start(server) == .machineChanged)
+            #expect(throws: EnrolmentCommand.Problem(text: AgentOutcome.machineChanged.explanation)) {
+                try statusCommand(machine, identity).status()
+            }
+        }
+        for addresses: Set<String> in [[], ["other"]] {
+            machine.origin = MachineOrigin(machine: "fixture", addresses: addresses)
+            #expect(try await machine.start(server) == .enrolled)
+            let message = try statusCommand(machine, identity).status()
+            #expect(message.contains("network addresses") && message.contains("Reporting continues"))
+            #expect(!message.contains("other"))
+        }
+        machine.origin = MachineOrigin(machine: "fixture", addresses: ["adapter", "added"])
+        #expect(try !statusCommand(machine, identity).status().contains("network addresses"))
+        #expect(try await machine.start(server) == .enrolled)
+        #expect(await server.requestCount == 0)
+        #expect(try Data(contentsOf: URL(fileURLWithPath: marker)) == bytes)
+        try FileManager.default.removeItem(atPath: marker)
+        #expect(try statusCommand(machine, identity).status().contains(LinuxBindingStore.legacyWarning))
+        #expect(try await machine.start(server) == .enrolled)
+        #expect(!FileManager.default.fileExists(atPath: marker))
+    }
+
     enum KeyChange: CaseIterable {
         case noPrivateKey, noPublicKey, shortPrivateKey, readable, linked, pipe, another, openDirectory, otherKey, empty, gone
 
@@ -419,7 +499,7 @@ struct EnrolmentCommandTests {
         let parent = machine.root + "/home/linuxbrew"
         let prefix = parent + "/.linuxbrew"
         try FileManager.default.createDirectory(atPath: prefix, withIntermediateDirectories: true)
-        for file in [machine.binding, machine.state, prefix] { try #require(chown(file, service, gid_t.max) == 0) }
+        for file in [machine.binding, machine.state + "/" + LinuxBindingStore.marker, machine.state, prefix] { try #require(chown(file, service, gid_t.max) == 0) }
         let policy = machine.root + "/input"
         let bootstrap = command.settingsDirectory + "/policy-bootstrap.json"
         let snapshot = machine.root + "/" + LinuxReport.name

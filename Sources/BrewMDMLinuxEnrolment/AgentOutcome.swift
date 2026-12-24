@@ -18,6 +18,8 @@ package enum AgentOutcome: Int32, Error, CaseIterable {
     case reportStorage = 23
     case factsUnavailable = 24
     case factsNotConfirmed = 25
+    case machineChanged = 26
+    case storageFull = 27
 
     /// What to tell the administrator. It names no token, key or server answer.
     package var explanation: String {
@@ -54,6 +56,10 @@ package enum AgentOutcome: Int32, Error, CaseIterable {
             "The server accepted inventory, but the agent could not prepare device facts. Check the kernel and architecture."
         case .factsNotConfirmed:
             "The server accepted inventory, but delivery of device facts is uncertain. Check server health and the next report in the console."
+        case .machineChanged:
+            "The machine ID is missing or changed. Reporting stopped. Check /etc/machine-id. Enrol a copy separately and leave the original device active."
+        case .storageFull:
+            "The report could not be stored. Free space or inodes under /var/lib/brewmdm-report and start brewmdm-report.service."
         case .unusableObservation:
             "This device is enrolled, but there is no usable observation to report. See journalctl -u brewmdm-report.service."
         }

@@ -57,7 +57,8 @@ struct Machine {
     let signer: RunningSigner
     var state: String { root + "/state" }
     var binding: String { state + "/" + LinuxBindingStore.name }
-    var store: LinuxBindingStore { LinuxBindingStore(directory: state, isPersistent: { _ in true }) }
+    var origin: MachineOrigin? = MachineOrigin(machine: "fixture", addresses: ["adapter"])
+    var store: LinuxBindingStore { LinuxBindingStore(directory: state, isPersistent: { _ in true }, machine: { origin }) }
 
     init(key: Data = P256.Signing.PrivateKey().rawRepresentation) throws {
         signer = try RunningSigner(key: key)

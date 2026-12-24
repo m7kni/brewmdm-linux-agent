@@ -21,6 +21,22 @@ package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
     /// An origin that the caller has already checked.
     let base: URL
     var patienceSeconds: TimeInterval = 30
+    var diagnostic: @Sendable (String) -> Void = { FileHandle.standardError.write(Data(($0 + "\n").utf8)) }
+
+    // Never send a URL, response body, proxy configuration or error description to the journal.
+    static func hint(for error: any Error) -> String {
+        switch (error as? URLError)?.code {
+        case .cannotFindHost, .dnsLookupFailed:
+            "DNS lookup failed. Check the server name and the resolver used by the agent service."
+        case .secureConnectionFailed, .serverCertificateHasBadDate, .serverCertificateNotYetValid,
+            .serverCertificateUntrusted, .serverCertificateHasUnknownRoot, .clientCertificateRejected, .clientCertificateRequired:
+            "TLS verification failed. Check the clock, certificate chain and system trust store."
+        case .timedOut, .cannotConnectToHost, .notConnectedToInternet, .networkConnectionLost:
+            "The connection failed. Check network reachability and the HTTPS proxy settings of brewmdm-agent.service."
+        default:
+            "The secure request failed. Check DNS, the HTTPS proxy, system clock and TLS trust."
+        }
+    }
 
     package init(base: URL) { self.base = base }
 
@@ -80,10 +96,17 @@ package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
         let session = URLSession(configuration: configuration, delegate: exchange, delegateQueue: nil)
         defer { session.finishTasksAndInvalidate() }
         let task = session.dataTask(with: request)
-        return try await withCheckedThrowingContinuation { continuation in
+        exchange.diagnostic = diagnostic
+        let answer: EnrollmentHTTPResponse = try await withCheckedThrowingContinuation { continuation in
             exchange.continuation = continuation
             task.resume()
         }
+        if answer.statusCode == 407 {
+            diagnostic("The proxy requires authentication. Check the HTTPS proxy settings of brewmdm-agent.service.")
+        } else if [401, 403].contains(answer.statusCode), request.url?.path.hasPrefix("/agent/v1/authentication/") == true {
+            diagnostic("Device authentication was refused. Check the clock and ask an administrator to confirm the device is still active.")
+        }
+        return answer
     }
 }
 
@@ -174,6 +197,7 @@ extension EnrolmentHTTPClient: FormulaTransport {
 /// `@unchecked` because the session calls it on one serial queue, and only after the task has started.
 private final class HTTPExchange: NSObject, URLSessionDataDelegate, @unchecked Sendable {
     var continuation: CheckedContinuation<EnrollmentHTTPResponse, any Error>?
+    var diagnostic: (@Sendable (String) -> Void)?
     private let bodyLimit: Int
     private var body = Data()
     private var isTooLarge = false
@@ -206,7 +230,8 @@ private final class HTTPExchange: NSObject, URLSessionDataDelegate, @unchecked S
         self.continuation = nil
         if isTooLarge {
             continuation?.resume(throwing: EnrollmentHTTPTransportError.responseTooLarge)
-        } else if error != nil {
+        } else if let error {
+            diagnostic?(EnrolmentHTTPClient.hint(for: error))
             continuation?.resume(throwing: EnrollmentHTTPTransportError.transportFailedPostDispatch)
         } else if let response = task.response as? HTTPURLResponse {
             continuation?.resume(

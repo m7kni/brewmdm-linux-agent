@@ -35,6 +35,7 @@ struct LinuxReport {
     let key: LinuxSignerClient
     let transport: any LinuxReportTransport
     var facts = LinuxDeviceFacts()
+    var readSpace: (Int32, inout statvfs) -> Int32 = { fstatvfs($0, &$1) }
     var now: @Sendable () -> Date = { Date() }
     var pause: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
 
@@ -96,6 +97,10 @@ struct LinuxReport {
         do {
             return try PreparedInventory.save(snapshot, for: key, in: folder, transport: transport)
         } catch {
+            var space = statvfs()
+            if readSpace(folder, &space) == 0, space.f_bavail == 0 || (space.f_files > 0 && space.f_favail == 0) {
+                throw .storageFull
+            }
             throw .reportStorage
         }
     }

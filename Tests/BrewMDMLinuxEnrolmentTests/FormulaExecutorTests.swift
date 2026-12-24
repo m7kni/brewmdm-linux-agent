@@ -533,6 +533,17 @@ extension FormulaExecutorTests {
         #expect(try store.recover()?.pending == nil)
     }
 
+    @Test("The kernel clock for a launch lease includes time spent suspended")
+    func suspendClock() throws {
+        let elapsed = try FormulaDeadline.now { clock, value in
+            #expect(clock == CLOCK_BOOTTIME)
+            value.pointee = timespec(tv_sec: 12, tv_nsec: 345)
+            return 0
+        }
+        #expect(elapsed == 12_000_000_345)
+        #expect(throws: FormulaJob.Refusal.unavailable) { try FormulaDeadline.now { _, _ in -1 } }
+    }
+
     @Test("A delayed reply cannot renew or overflow the original boot deadline")
     func deadlineBounds() throws {
         let boot = try FormulaDeadline.now()

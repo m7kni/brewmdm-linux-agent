@@ -34,7 +34,9 @@ mode and size. It starts no service and never reads the private key. A successfu
 enrolment is intact. Only the signer can check the private key's contents. Check the console to see
 whether the device is still active.
 
-The command also shows a known agent failure or a failed observation that prevented the agent from running.
+The command checks the local machine fingerprint and the report timer. It also shows a known agent
+failure or a failed observation that prevented the agent from running. For recovery steps, see
+[Check a Linux device](support.md).
 A report failure leaves the local enrolment in place. If enrolment succeeded but the first report
 could not be queued, check `systemctl status brewmdm-report.timer` and request a report below.
 Keep the existing enrolment.
@@ -87,6 +89,8 @@ The agent uses these exit codes for reports.
 | 23 | Check free space, permissions and competing writers in `/var/lib/brewmdm-report`. Leave the files in place. |
 | 24 | The server accepted inventory. Check the kernel and architecture on the device for missing device facts. |
 | 25 | The server accepted inventory. Check whether device facts arrive with the next report. |
+| 26 | Check for a missing or changed machine ID. Enrol a copy separately and leave the original device active. |
+| 27 | Free space or inodes under `/var/lib/brewmdm-report` and request a fresh report. |
 
 ## Report formula availability
 
@@ -139,7 +143,7 @@ It starts no service, runs no Homebrew command and writes no state.
 | Path | Content |
 | --- | --- |
 | `/etc/brewmdm/agent.json` | The server address |
-| `/var/lib/brewmdm` | The signed enrolment, which the `brewmdm` account owns |
+| `/var/lib/brewmdm` | The signed enrolment and, for new enrolments, the local fingerprint in `machine-origin.v1` |
 | `/var/lib/brewmdm-identity` | The [device key](packages.md#the-device-key-signer), which only root can read |
 | `/var/lib/brewmdm-report` | The prepared report and its upload attempt, retained across restarts |
 | `/run/brewmdm-report` | The last observation, until the next one or a restart |

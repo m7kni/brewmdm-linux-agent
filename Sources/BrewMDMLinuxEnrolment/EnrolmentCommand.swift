@@ -29,7 +29,7 @@ package struct EnrolmentCommand {
     /// The status of an enrolled device, with what the command cannot know.
     static let enrolledStatus = """
         \(AgentOutcome.enrolled.explanation)
-        This is what the files on this machine say. It does not show that the device key works, or that the server still knows the device.
+        This local check cannot confirm server access or distinguish a copy with the same machine ID. Enrol copies separately.
         """
     static let unusableKey = Problem(
         text: "This device has an enrolment, but the files of its device key are missing or changed, so the key service cannot start "
@@ -97,21 +97,43 @@ package struct EnrolmentCommand {
         // Asked first, so that an enrolment which is being stored now is not taken for a damaged one.
         let state = serviceState()
         guard !hasUnusableKey() else { throw Self.unusableKey }
+        var lines = [Self.enrolledStatus]
         do {
-            _ = try checkEnrolment()
+            _ = try checkEnrolment { lines.append($0) }
         } catch {
             guard error == .damagedEnrolment, let state, !Self.endedStates.contains(state) else {
                 throw Problem(text: error.explanation)
             }
             throw Self.stillWorking
         }
-        if state == "failed", let failure = serviceFailure() {
-            return Self.enrolledStatus + "\nLast agent failure: " + failure.explanation
+        for unit in ["brewmdm-report.timer", LinuxReport.service, "brewmdm-signer.service", Self.unit] {
+            if let warning = reportingWarning(unit, agentState: state) { lines.append(warning) }
         }
-        if state == "inactive", serviceState(LinuxReport.service) == "failed" {
-            return Self.enrolledStatus + "\nThe last observation failed. See journalctl -u brewmdm-report.service."
+        return lines.joined(separator: "\n")
+    }
+
+    /// A successful oneshot is normally inactive. Only the timer must stay active.
+    private func reportingWarning(_ unit: String, agentState: String?) -> String? {
+        let answer = manage(["show", unit, "--property=LoadState,ActiveState,ConditionResult,ConditionTimestampMonotonic"])
+        guard answer.status == 0 else { return "Could not check \(unit). Check systemctl status \(unit)." }
+        let fields = answer.output.split(separator: "\n")
+        if fields.contains("LoadState=masked") { return "\(unit) is masked. Check with your administrator before unmasking it." }
+        if fields.contains("LoadState=not-found") { return "\(unit) is missing. Check the installed package." }
+        if unit == Self.unit, fields.contains("ActiveState=failed"), let failure = serviceFailure() {
+            return "Last agent failure: " + failure.explanation
         }
-        return Self.enrolledStatus
+        if unit == LinuxReport.service, agentState == "inactive", fields.contains("ActiveState=failed") {
+            return "The last observation failed. See journalctl -u brewmdm-report.service and the system audit log."
+        }
+        guard fields.contains("LoadState=loaded") else { return nil }
+        if unit == "brewmdm-report.timer" {
+            return fields.contains("ActiveState=active") ? nil : "Scheduled reporting is stopped. To resume, run sudo systemctl start brewmdm-report.timer."
+        }
+        if fields.contains("ConditionResult=no"), !fields.contains("ConditionTimestampMonotonic=0") {
+            return "\(unit) was skipped. Check systemctl status \(unit) and the system audit log."
+        }
+        guard fields.contains("ActiveState=failed") else { return nil }
+        return "\(unit) failed. Check journalctl -u \(unit) and the system audit log."
     }
 
     /// Whether the signer would refuse its files for a reason that shows without opening them. The private
@@ -137,8 +159,8 @@ package struct EnrolmentCommand {
     }
 
     /// The same check as the daemon's, against the public key that the signer keeps.
-    private func checkEnrolment() throws(AgentOutcome) -> DeviceEnrollmentBindingV5 {
-        guard let record = try store.read() else { throw .notEnrolled }
+    private func checkEnrolment(warning: (String) -> Void = { _ in }) throws(AgentOutcome) -> DeviceEnrollmentBindingV5 {
+        guard let record = try store.read(warning: warning) else { throw .notEnrolled }
         guard let settings = try AgentInputs(settingsDirectory: settingsDirectory).readSettings() else { throw .unusableSettings }
         let origin = try settings.origin()
         let directory = AgentFiles.openDirectory(identityDirectory)
