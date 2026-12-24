@@ -70,12 +70,14 @@ struct LinuxPolicyStoreTests {
         let duplicate = dup(directory)
         close(directory)
         try #require(duplicate >= 0)
-        let release = Task.detached {
+        let released = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
             usleep(20_000)
             close(duplicate)
+            released.signal()
         }
         #expect(try store.recover() != nil)
-        await release.value
+        released.wait()
     }
 
     @Test("The signed floor survives restart and rejects a replay, conflicting revision, downgrade or replacement root")
