@@ -7,8 +7,8 @@ Name: brewmdm
 Version: %{agent_version}
 Release: 1
 Summary: BrewMDM agent
-# Private CI packages only; release packaging must review redistribution notices.
-License: LicenseRef-BrewMDM AND Apache-2.0 WITH LLVM-exception
+# The package carries the full notices for Swift, its runtime and the linked dependencies.
+License: Apache-2.0 AND (Apache-2.0 WITH Swift-exception) AND BSD-3-Clause AND BSD-2-Clause AND MIT AND CC0-1.0 AND Unicode-3.0 AND Unicode-DFS-2015 AND (GPL-3.0-or-later WITH GCC-exception-3.1) AND LGPL-2.1-or-later
 ExclusiveArch: x86_64 aarch64
 # The private Swift libraries are not a public library provider. Their OS
 # dependencies are listed explicitly for the Fedora target.
@@ -43,6 +43,7 @@ if [ "$1" -eq 0 ]; then
 fi
 
 %files
+%license /usr/share/doc/brewmdm/THIRD-PARTY-NOTICES
 /usr/bin/brewmdm
 /usr/libexec/brewmdm-agent
 /usr/lib/brewmdm

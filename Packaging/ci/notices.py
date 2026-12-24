@@ -1,0 +1,142 @@
+"""Account for release linker inputs, the Swift runtime and its system dependencies."""
+import hashlib
+import json
+from pathlib import Path
+import re
+import subprocess
+import sys
+from urllib.request import urlopen
+
+
+ALLOWED = {
+    "Apache-2.0", "Apache-2.0 WITH Swift-exception", "Apache-2.0 AND BSD-3-Clause",
+    "(Apache-2.0 WITH Swift-exception) AND BSD-2-Clause AND MIT",
+    "Unicode-3.0", "Unicode-DFS-2015", "CC0-1.0",
+}
+# The build distribution supplies startup objects and the system shared libraries.
+SYSTEM = {
+    "BSD-3-Clause", "BSD-4-Clause", "MIT", "MIT-style (SIPB)", "Apache-2.0", "Zlib", "curl",
+    "LGPL-2.0-or-later", "LGPL-2.1-or-later with OpenSSL exception",
+    "OLDAP-2.8", "LGPL-2.1-or-later", "LGPL-3.0-or-later",
+    "GPL-3.0-or-later WITH GCC-exception-3.1",
+}
+
+
+def check(inventory, pins):
+    locked = {pin["identity"] for pin in pins}
+    recorded = {name for name, entry in inventory.items() if "revision" in entry}
+    if locked != recorded or len(locked) != len(pins):
+        raise ValueError(f"Package.resolved and notices differ: {sorted(locked ^ recorded)}")
+    for pin in pins:
+        name, state = pin["identity"], pin["state"]
+        entry = inventory[name]
+        version = state.get("version", state.get("branch", state["revision"]))
+        if (entry["location"], entry["revision"], entry["version"]) != (
+                pin["location"], state["revision"], version):
+            raise ValueError(f"Update notices for {name} {version}")
+        for kind in ("LICENSE", "NOTICE"):
+            if not any(path.startswith(f".build/checkouts/{name}/{kind}") for path in entry["texts"]):
+                raise ValueError(f"Missing {kind} for {name}")
+    for name, entry in inventory.items():
+        for child in entry.get("embedded", []):
+            if child not in inventory:
+                raise ValueError(f"Missing notice for {child} in {name}")
+        if entry["licence"] not in (SYSTEM if entry.get("system") else ALLOWED):
+            raise ValueError(f"Unapproved licence for {name}")
+        if not entry["version"] or not entry["texts"] or any(
+                not re.fullmatch("[0-9a-f]{64}", digest) for digest in entry["texts"].values()):
+            raise ValueError(f"Missing version or pinned text for {name}")
+
+
+def verified(source, data, expected):
+    if hashlib.sha256(data).hexdigest() != expected:
+        raise ValueError(f"Notice digest changed for {source}")
+    return data.decode("utf-8")
+
+
+def read_text(source, digest):
+    if source.startswith("https://raw.githubusercontent.com/"):
+        with urlopen(source, timeout=30) as response:
+            data = response.read()
+    else:
+        data = Path(source).read_bytes()
+    text = verified(source, data, digest)
+    if source.endswith("/KeccakHash.c"):
+        # The waiver is the leading comment. Include the complete CC0 text separately.
+        return text.split("*/", 1)[0] + "*/"
+    return text
+
+
+def link_inputs(trace):
+    # ld --trace emits one absolute path per line, with archive members in parentheses.
+    return {Path(match).name for match in re.findall(
+        r"^(/[^\n()]+?\.(?:o|a|so(?:\.\d+)*))(?:\([^)]+\))?$", trace, re.MULTILINE)}
+
+
+def classify(inventory, inputs):
+    known = {item for entry in inventory.values() for item in entry["inputs"]}
+    if inputs - known:
+        raise ValueError(f"Missing notices for linked inputs: {sorted(inputs - known)}")
+
+
+def inputs_for(trace, folder):
+    inputs = link_inputs(trace)
+    for exe in ("brewmdm", "brewmdm-agent", "brewmdm-signer"):
+        output = subprocess.check_output(["ldd", folder / exe], text=True)
+        if "not found" in output:
+            raise ValueError(output)
+        inputs.update(re.findall(r"^\s*(\S+) => /", output, re.MULTILINE))
+    if len(re.findall(r"^/.*/swiftrt\.o$", trace, re.MULTILINE)) != 3:
+        raise ValueError("Expected a Swift link trace for each release executable")
+    return inputs
+
+
+def build(inventory, common, trace, folder):
+    inputs = inputs_for(trace, folder)
+    classify(inventory, inputs)
+    swift = subprocess.check_output(["swift", "--version"], text=True).split()[2]
+    if swift != inventory["Swift"]["version"]:
+        raise ValueError(f"Update runtime notices for Swift {swift}")
+    parts = ["BrewMDM Linux agent\nSource: https://github.com/m7kni/brewmdm-linux-agent",
+             "Copyright and licences for the agent, locked Swift packages and runtime.\n"
+             "System versions identify the build image. The host supplies system shared libraries."]
+    texts = {}
+
+    def reference(source, digest):
+        text = read_text(source, digest)
+        if source.startswith("/usr/share/doc/"):
+            for licence in re.findall(r"/usr/share/common-licenses/[-A-Za-z0-9.]+", text):
+                if licence.rstrip(".") not in common:
+                    raise ValueError(f"Missing common licence {licence} for {source}")
+        if digest not in texts:
+            texts[digest] = (len(texts) + 1, text)
+        return f"[{texts[digest][0]}] {source}"
+
+    for name, entry in inventory.items():
+        used = sorted(inputs.intersection(entry["inputs"]))
+        if entry.get("system"):
+            if not used:
+                continue
+            version = subprocess.check_output(["dpkg-query", "-W", "-f=${Version}", name], text=True)
+            if version != entry["version"]:
+                raise ValueError(f"Update system notices for {name} {version}")
+        heading = f"{name} {entry['version']}\nLicence: {entry['licence']}"
+        if "revision" in entry:
+            heading += f"\nSource: {entry['location']} at {entry['revision']}"
+        if used:
+            heading += "\nLinked: " + ", ".join(used)
+        print(heading)
+        refs = [reference(path, digest) for path, digest in entry["texts"].items()]
+        parts.append("\n".join([heading, *refs]))
+    parts.append("Common licence texts referenced by the distribution\n" + "\n".join(
+        reference(path, digest) for path, digest in common.items()))
+    parts.extend(f"[{index}]\n{text}" for index, text in texts.values())
+    (folder / "THIRD-PARTY-NOTICES").write_text("\n\n".join(parts) + "\n", encoding="utf-8")
+
+
+if __name__ == "__main__":
+    book = json.loads(Path("Packaging/notices.json").read_text())
+    check(book["components"], json.loads(Path("Package.resolved").read_text())["pins"])
+    if sys.argv[1:] != ["check"]:
+        log, destination = sys.argv[1:]
+        build(book["components"], book["common"], Path(log).read_text(), Path(destination))

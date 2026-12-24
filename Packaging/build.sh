@@ -21,6 +21,12 @@ case "$(uname -m)" in
 esac
 
 tree=$work/tree
+docs=$tree/usr/share/doc/brewmdm
+if [[ ! -s "$runtime/THIRD-PARTY-NOTICES" ]]; then
+    echo 'Cannot build a package without third-party notices.' >&2
+    exit 1
+fi
+install -D -m 0644 "$runtime/THIRD-PARTY-NOTICES" "$docs/THIRD-PARTY-NOTICES"
 install -D -m 0755 "$runtime/brewmdm" "$tree/usr/lib/brewmdm/brewmdm"
 install -m 0755 "$runtime/brewmdm-signer" "$tree/usr/lib/brewmdm/brewmdm-signer"
 # Its own account must not be able to read it. The signer checks this mode.
@@ -55,6 +61,7 @@ case "$format" in
     deb)
         test "$(dpkg --print-architecture)" = "$deb_arch"
         install -d "$tree/DEBIAN"
+        install -m 0644 "$docs/THIRD-PARTY-NOTICES" "$docs/copyright"
         printf 'Package: brewmdm\nVersion: %s\nArchitecture: %s\n' "$version" "$deb_arch" > "$tree/DEBIAN/control"
         # The observer does not use FoundationXML. Ubuntu 26.04's libxml2-16
         # has a different SONAME from libxml2, so do not list it as an alternative.

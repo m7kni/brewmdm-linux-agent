@@ -31,7 +31,8 @@ install_version() {
     case "$format" in
         deb)
             arch=$(dpkg --print-architecture)
-            dpkg --install "packages/brewmdm_${version}_${arch}.deb"
+            # Minimal Ubuntu images normally discard everything here except copyright.
+            dpkg --path-include='/usr/share/doc/brewmdm/*' --install "packages/brewmdm_${version}_${arch}.deb"
             installed=$(dpkg-query -W -f='${Version}:${Architecture}' brewmdm)
             test "$installed" = "$version:$arch"
             ;;
@@ -48,6 +49,14 @@ install_version() {
 confinement() { sed -n '/^\[Service\]$/,$p' "$1" | grep -Ev '^(#|ExecStart=|StandardOutput=|$)'; }
 
 assert_installed() {
+    local notices=/usr/share/doc/brewmdm/THIRD-PARTY-NOTICES
+    cmp runtime/THIRD-PARTY-NOTICES "$notices"
+    grep -Fq 'Copyright 2026 BrewMDM contributors' "$notices"
+    grep -Fq 'UNICODE LICENSE V3' "$notices"
+    grep -Fq 'GCC RUNTIME LIBRARY EXCEPTION' "$notices"
+    if [[ $format == deb ]]; then
+        cmp "$notices" /usr/share/doc/brewmdm/copyright
+    fi
     test -x "$cli"
     if [[ $format = rpm ]]; then
         # Check Fedora's default file context even in a container without SELinux.
@@ -361,6 +370,8 @@ case "$format" in
     deb) dpkg --remove brewmdm; dpkg --purge brewmdm ;;
     rpm) rpm -e brewmdm ;;
 esac
+test ! -e /usr/share/doc/brewmdm/THIRD-PARTY-NOTICES
+test ! -e /usr/share/doc/brewmdm/copyright
 test ! -e "$cli"
 test ! -L "$cli"
 test ! -e "$unit"

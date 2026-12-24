@@ -36,15 +36,16 @@ the snapshot. See [observation prerequisites](observe.md) for the Homebrew trust
 Use a machine with systemd as PID 1. Check the [signer requirements](#the-device-key-signer)
 before enrolment. A container can test a package upgrade but cannot run the enrolled agent.
 
-Choose a release with all four packages and `SHA256SUMS`. Use a recent
+The first release, `v0.1.0`, has source archives only. Its build did not include
+third-party notices. Choose a later release with all four packages and `SHA256SUMS`. Use a recent
 [GitHub CLI](https://cli.github.com/) with `gh attestation verify`. Run the following
-in Bash as an ordinary user. Replace `v0.1.0` with your chosen tag. Start in a fresh directory
+in Bash as an ordinary user. Replace `v0.1.1` with your chosen tag. Start in a fresh directory
 so an old download cannot pass for the file you just requested.
 
 ```bash
 set -e
 repo=m7kni/brewmdm-linux-agent
-tag=v0.1.0
+tag=v0.1.1
 version=${tag#v}
 . /etc/os-release
 case "$ID" in
@@ -61,6 +62,15 @@ Check that the checksum output names your package and says `OK`. GitHub must ver
 the package came from this repository’s CI workflow. Stop if either check fails.
 The attestation does not replace a distribution package signature. In particular,
 use the RPM only where local policy permits an unsigned RPM. Keep signature checks enabled.
+
+## Where to find the licences
+
+Both packages install `/usr/share/doc/brewmdm/THIRD-PARTY-NOTICES`. On Ubuntu,
+`/usr/share/doc/brewmdm/copyright` contains the same text. Minimised images may keep
+only the copyright file. The file lists versions,
+licences and full terms for the agent, its Swift dependencies and the Swift libraries
+it ships. For libraries supplied by your distribution, the versions describe the build
+environment. Your machine may have newer versions.
 
 ## Install the verified package
 

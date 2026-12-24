@@ -31,12 +31,17 @@ swift_gate := '''
         cp Package.resolved "$work/Package.resolved"
     fi
     swiftpm test
-    swiftpm build -c release
     if [[ ${3:-} == observe-proof ]]; then
+        swiftpm build -c release -Xlinker --trace -v > "$work/link.log" 2>&1 || {
+            tail -n 80 "$work/link.log" >&2
+            exit 1
+        }
         cmp Package.resolved "$work/Package.resolved"
         bin=$(swiftpm build -c release --show-bin-path)
         install -D -m 0555 "$bin/brewmdm" "$work/proof/brewmdm"
         install -m 0555 "$bin/brewmdm-agent" "$bin/brewmdm-signer" "$work/proof/"
+
+        python3 -I Packaging/ci/notices.py "$work/link.log" "$work/proof"
 
         # Build the verifier only after saving the release binary from the unmodified manifest.
         install -D -m 0444 .github/linux-observe/Verify.swift Sources/ObserveProofVerifier/main.swift
@@ -46,7 +51,9 @@ swift_gate := '''
         swiftpm build -c release --product ObserveProofVerifier
         cmp Package.resolved "$work/Package.resolved"
         install -m 0555 "$bin/ObserveProofVerifier" "$work/proof/verify"
-        tar -cf - -C "$work/proof" brewmdm brewmdm-agent brewmdm-signer verify -C "$PWD/.github/linux-observe" proof.sh >&3
+        tar -cf - -C "$work/proof" brewmdm brewmdm-agent brewmdm-signer THIRD-PARTY-NOTICES verify -C "$PWD/.github/linux-observe" proof.sh >&3
+    else
+        swiftpm build -c release
     fi
 '''
 
@@ -113,6 +120,7 @@ test-release:
 # Exercise the package notice gate without downloading sources.
 [group('check')]
 test-notices:
+    @python3 -I Packaging/ci/notices.py check
     @python3 -B Packaging/ci/notices_test.py
 
 # Parse the Swift package manifest.
@@ -143,11 +151,11 @@ privacy:
 
 # Run the complete local gate.
 [group('check')]
-check: fmt-check lint test policy-check manifest-check hygiene-check test-release
+check: fmt-check lint test policy-check manifest-check hygiene-check test-release test-notices
 
 # Run the fast local gate (no Swift): justfile format, policy tests, policy and hygiene checks.
 [group('check')]
-check-fast: fmt-check test policy-check hygiene-check test-release
+check-fast: fmt-check test policy-check hygiene-check test-release test-notices
 
 # CI-only entry points keep each job's executable step to one Just invocation.
 [private]

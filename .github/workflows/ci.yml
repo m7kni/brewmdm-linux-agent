@@ -14,7 +14,7 @@ on:
   workflow_dispatch:
     inputs:
       release_tag:
-        description: Build and attach packages to an existing release (run from main, e.g. v0.1.0)
+        description: Build packages for an existing tag that includes third-party notices (run from main)
         required: false
         type: string
       control_plane_image:
@@ -215,6 +215,14 @@ jobs:
       - name: Install just
         uses: rknightion/.github/.github/actions/setup-just@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
 
+      - name: Require notices in the tagged source
+        if: needs.native-checks.outputs.tag != ''
+        run: |
+          if [[ ! -s Packaging/notices.json || ! -s Packaging/ci/notices.py ]]; then
+            echo 'This tag cannot supply packages because it lacks third-party notices.' >&2
+            exit 1
+          fi
+
       - name: Assert native architecture
         run: |
           test "$(uname -m)" = "$EXPECTED_MACHINE"
@@ -262,8 +270,8 @@ jobs:
         timeout-minutes: 5
         run: just _ci-observe < "$RUNNER_TEMP/linux-observe.tar"
 
-      # Older tags predate the versioned lifecycle test. Bring only the harness
-      # from the dispatch commit, after building and proving the tagged programs.
+      # Test the tagged installers with today's checks, including the installed
+      # notices. Never add missing notices to a historical build.
       - name: Get the current package test harness for a backfill
         if: github.event_name == 'workflow_dispatch' && needs.native-checks.outputs.tag != ''
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1

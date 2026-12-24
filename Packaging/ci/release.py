@@ -36,6 +36,8 @@ def tag_commit(tag, refs=None):
 def version(tag):
     if not re.fullmatch(TAGS, tag):
         raise ValueError("Expected a release tag such as v1.2.3")
+    if tag == "v0.1.0":
+        raise ValueError("v0.1.0 is source-only because its packages lack third-party notices.")
     return tag[1:]
 
 
@@ -44,7 +46,7 @@ def resolve(tag):
     version(tag)
     refs = tags()
     commit = tag_commit(tag, refs)
-    ordered = sorted((name for name in refs if re.fullmatch(TAGS, name)),
+    ordered = sorted((name for name in refs if name != "v0.1.0" and re.fullmatch(TAGS, name)),
                      key=lambda name: tuple(map(int, name[1:].split("."))))
     index = ordered.index(tag)
     print(f"tag={tag}")
@@ -132,7 +134,10 @@ def publish(tag, commit, folder):
 if __name__ == "__main__":
     match sys.argv[1:]:
         case ["resolve", tag]:
-            resolve(tag)
+            try:
+                resolve(tag)
+            except ValueError as error:
+                raise SystemExit(str(error)) from None
         case ["prepare", tag, folder]:
             prepare(tag, Path(folder))
         case ["publish", tag, commit, folder]:

@@ -122,13 +122,30 @@ release to draft, then checks GitHub’s asset digests before publishing it agai
 
 To attach packages to an existing tag or recover an interrupted upload, choose **Actions →
 CI → Run workflow**, select **main** and enter the tag in **release_tag**. For example,
-run `gh workflow run ci.yml --ref main -f release_tag=v0.1.0`. The tag must exist. The run
+run `gh workflow run ci.yml --ref main -f release_tag=v0.1.1` if that tag exists. The run
 uses the selected tag’s programs and packaging script with the current upgrade test.
 A retry verifies an already complete release and leaves its downloads intact. If the run
 stopped during upload, leave the draft in place for the retry.
 
-Check Swift runtime redistribution notices before publishing. Follow the
-[package guide](docs/packages.md#download-and-verify-a-package) to verify a download.
+The first tag, `v0.1.0`, stays source-only. It predates the third-party notices. CI rejects
+that tag and starts the first upgrade test with a locally built earlier version.
+
+### How packages get their notices
+
+`just test-notices` compares every source URL, revision and version in `Package.resolved`
+with [the notice inventory](Packaging/notices.json). It also checks the allowed licences.
+A dependency update changes its entry and the SHA-256 digests of any changed texts in
+the same pull request.
+
+On both architectures, CI traces the release linker and resolves the three executables’
+shared libraries with `ldd`. The build fails on an unknown input, a different build
+dependency version or a changed notice. It reads the Swift package checkouts and the
+pinned image, and fetches missing upstream texts by commit. Each digest covers the
+original bytes. The inventory includes the code embedded in Swift Crypto and Foundation.
+
+The package tests compare the installed notices with the build output after the upgrade.
+The Debian test also compares the copyright file. The [package guide](docs/packages.md#download-and-verify-a-package)
+describes how to verify a download.
 
 ## Reporting a security problem
 

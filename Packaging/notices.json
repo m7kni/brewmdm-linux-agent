@@ -1,0 +1,569 @@
+{
+  "components": {
+    "BrewMDM Linux agent": {
+      "version": "tagged source",
+      "licence": "Apache-2.0",
+      "inputs": [
+        "main.o",
+        "BrewMDMLinuxAgent.o",
+        "BrewMDMLinuxEnrolment.o",
+        "BrewMDMLinuxEnrolmentHTTP.o",
+        "BrewMDMLinuxSigner.o",
+        "CBrewMDMLinuxSystem.o"
+      ],
+      "texts": {
+        "LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        "NOTICE": "1ff6f2a3b0a16af2769802ff95e29c9f7acbce77fd5d5da78dda83bd533f8366"
+      }
+    },
+    "brewmdm-agent-core": {
+      "version": "v0.1.41",
+      "licence": "Apache-2.0",
+      "location": "https://github.com/m7kni/brewmdm-agent-core.git",
+      "revision": "c4c2159fcf3e85de5977e99d755369e7cfd1af15",
+      "inputs": [
+        "BrewMDMBuild.o",
+        "BrewMDMDeviceProof.o",
+        "BrewMDMDeviceReporting.o",
+        "BrewMDMEnrollmentCore.o",
+        "BrewMDMInventoryCore.o"
+      ],
+      "texts": {
+        ".build/checkouts/brewmdm-agent-core/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        ".build/checkouts/brewmdm-agent-core/NOTICE": "d3290994bd824b56d35bcb29d8adac584335b8753e09eb9fc4f0789fcd52d75e"
+      }
+    },
+    "brewmdm-protocol": {
+      "version": "c71835d229328ad11190fb59c6d3357ab421eaae",
+      "licence": "Apache-2.0",
+      "location": "https://github.com/m7kni/brewmdm-protocol.git",
+      "revision": "c71835d229328ad11190fb59c6d3357ab421eaae",
+      "inputs": [
+        "BrewMDMProtocol.o"
+      ],
+      "texts": {
+        ".build/checkouts/brewmdm-protocol/LICENSE": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        ".build/checkouts/brewmdm-protocol/NOTICE": "dcdf461c1bff2eb8bb3957e88ca224dda0b4133937984b55560cab8d75a181cf"
+      }
+    },
+    "swift-asn1": {
+      "version": "1.7.1",
+      "licence": "Apache-2.0",
+      "location": "https://github.com/apple/swift-asn1.git",
+      "revision": "a9a5efd40eaf558a2bcd48d64b1d1646be686008",
+      "inputs": [],
+      "texts": {
+        ".build/checkouts/swift-asn1/LICENSE.txt": "8c6db340475136df3c1201d458fa5755698eace76e510471ecc9d857d6083dac",
+        ".build/checkouts/swift-asn1/NOTICE.txt": "11dd3b3b783e6ec26098dd38ebc962986ea109b85447e28e62867b83bd0f8c5b"
+      }
+    },
+    "swift-crypto": {
+      "version": "5.4.0",
+      "licence": "Apache-2.0",
+      "location": "https://github.com/apple/swift-crypto.git",
+      "revision": "df01f95c89b1e93435419ed15ffd51c9d98293db",
+      "inputs": [
+        "Crypto.o",
+        "CryptoBoringWrapper.o"
+      ],
+      "texts": {
+        ".build/checkouts/swift-crypto/LICENSE.txt": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+        ".build/checkouts/swift-crypto/NOTICE.txt": "b3ddc2ae068e76b3beb71be03c0400f90090f9469aa491bf7b1ac42320af37b8"
+      },
+      "embedded": [
+        "BoringSSL and fiat-crypto",
+        "XKCP"
+      ]
+    },
+    "BoringSSL and fiat-crypto": {
+      "version": "d6467d0883ec51ec0a1f91736b0fb45c7ae7268f",
+      "licence": "Apache-2.0 AND BSD-3-Clause",
+      "inputs": [
+        "CCryptoBoringSSL.o"
+      ],
+      "texts": {
+        ".build/checkouts/swift-crypto/Sources/CCryptoBoringSSL/hash.txt": "43fa6e78a31d96d447bbb42ff0caef6858117168ea1abd89e65472859830c171",
+        "https://raw.githubusercontent.com/google/boringssl/d6467d0883ec51ec0a1f91736b0fb45c7ae7268f/LICENSE": "827c8d8fc207c2392794eef9e00fe246f9f61fdcc132556c275be3dd8c3cd97f",
+        "https://raw.githubusercontent.com/google/boringssl/d6467d0883ec51ec0a1f91736b0fb45c7ae7268f/third_party/fiat/LICENSE": "9eacbcb81be660840c714a560a9d65ba07913db98dd4baf969f78dd499fdd60f"
+      }
+    },
+    "XKCP": {
+      "version": "swift-crypto 5.4.0",
+      "licence": "CC0-1.0",
+      "inputs": [
+        "CXKCP.o",
+        "CXKCPShims.o"
+      ],
+      "texts": {
+        ".build/checkouts/swift-crypto/Sources/CXKCP/FIPS202-opt64/KeccakHash.c": "0e2b1e9e9e30e0d7a1042f11ac35d7d7ccd8dd86ac2a48718c863f7a45335064",
+        "/usr/share/common-licenses/CC0-1.0": "a2010f343487d3f7618affe54f789f5487602331c0a8d03f49e9a7c547cf0499"
+      }
+    },
+    "Swift": {
+      "version": "6.4.3",
+      "licence": "Apache-2.0 WITH Swift-exception",
+      "inputs": [
+        "swiftrt.o",
+        "libswiftCore.so",
+        "libswiftGlibc.so",
+        "libswiftObservation.so",
+        "libswiftSynchronization.so",
+        "libswift_Builtin_float.so",
+        "libswift_Concurrency.so",
+        "libswift_RegexParser.so",
+        "libswift_StringProcessing.so"
+      ],
+      "texts": {
+        "/usr/share/swift/LICENSE.txt": "770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55"
+      },
+      "embedded": [
+        "Swift Unicode data"
+      ]
+    },
+    "Swift Unicode data": {
+      "version": "Swift 6.4.3",
+      "licence": "Unicode-DFS-2015",
+      "inputs": [],
+      "texts": {
+        "https://raw.githubusercontent.com/swiftlang/swift/51bb1b87378c36f0b1dc9cfbb5491d6bb4af3ac2/utils/UnicodeData/COPYRIGHT.txt": "a7dc1de7052d8122e9fa216a563885a8d90d07195610c94e95324838a06cfc6f"
+      }
+    },
+    "swift-corelibs-libdispatch": {
+      "version": "Swift 6.4.3 / 2017c8a7ed86a201604cec55cd648b725afadab5",
+      "licence": "Apache-2.0 WITH Swift-exception",
+      "inputs": [
+        "libBlocksRuntime.so",
+        "libdispatch.so",
+        "libswiftDispatch.so"
+      ],
+      "texts": {
+        "https://raw.githubusercontent.com/swiftlang/swift-corelibs-libdispatch/2017c8a7ed86a201604cec55cd648b725afadab5/LICENSE": "0ca84095d1de77cad1a866ebbad28f8db98a0826c6055d92b0608c5baa1643e2"
+      }
+    },
+    "swift-corelibs-foundation": {
+      "version": "Swift 6.4.3 / 8ddfb630bbb581f71fba5960a821dbbd9215a70e",
+      "licence": "Apache-2.0 WITH Swift-exception",
+      "inputs": [
+        "libFoundation.so",
+        "libFoundationNetworking.so"
+      ],
+      "texts": {
+        "https://raw.githubusercontent.com/swiftlang/swift-corelibs-foundation/8ddfb630bbb581f71fba5960a821dbbd9215a70e/LICENSE": "0ca84095d1de77cad1a866ebbad28f8db98a0826c6055d92b0608c5baa1643e2"
+      }
+    },
+    "swift-foundation": {
+      "version": "Swift 6.4.3 / 5fa10afe2b806f979c8a888e8bdeef0b321bf33c",
+      "licence": "(Apache-2.0 WITH Swift-exception) AND BSD-2-Clause AND MIT",
+      "inputs": [
+        "libFoundationEssentials.so",
+        "libFoundationInternationalization.so"
+      ],
+      "texts": {
+        "https://raw.githubusercontent.com/swiftlang/swift-foundation/5fa10afe2b806f979c8a888e8bdeef0b321bf33c/LICENSE.md": "2245a990b635558be210fb3eb4f8a6f7a49aebc0fefbf5859146a65ddc7ddcf3",
+        "https://raw.githubusercontent.com/swiftlang/swift-foundation/5fa10afe2b806f979c8a888e8bdeef0b321bf33c/NOTICE.txt": "c2e757911b86a76230099804831d8d847a865e88b5912171627492a7a49f0456"
+      },
+      "embedded": [
+        "swift-collections (FoundationCollections)"
+      ]
+    },
+    "swift-foundation-icu": {
+      "version": "Swift 6.4.3 / f986d0728da0766cf81f371521b909d4a11681d2",
+      "licence": "Apache-2.0 WITH Swift-exception",
+      "inputs": [
+        "lib_FoundationICU.so"
+      ],
+      "texts": {
+        "https://raw.githubusercontent.com/swiftlang/swift-foundation-icu/f986d0728da0766cf81f371521b909d4a11681d2/LICENSE.md": "2245a990b635558be210fb3eb4f8a6f7a49aebc0fefbf5859146a65ddc7ddcf3"
+      },
+      "embedded": [
+        "ICU and Unicode data"
+      ]
+    },
+    "swift-collections (FoundationCollections)": {
+      "version": "1.1.6",
+      "licence": "Apache-2.0 WITH Swift-exception",
+      "inputs": [],
+      "texts": {
+        "https://raw.githubusercontent.com/apple/swift-collections/c11818f3cae0780656baa430b49e7f163f08dffd/LICENSE.txt": "770af8291f708538d8ff885a0bbc4e045cd700531741c4f99528d435c14d7f55"
+      }
+    },
+    "ICU and Unicode data": {
+      "version": "76.1",
+      "licence": "Unicode-3.0",
+      "inputs": [],
+      "texts": {
+        "https://raw.githubusercontent.com/unicode-org/icu/8eca245c7484ac6cc179e3e5f7c1ea7680810f39/LICENSE": "01edac20612b1e590c1c1cfb02b7218c6adc7b0a944eda7a1e03aeee10725aed"
+      }
+    },
+    "libbrotli1": {
+      "version": "1.0.9-2ubuntu0.1",
+      "licence": "MIT",
+      "system": true,
+      "inputs": [
+        "libbrotlicommon.so.1",
+        "libbrotlidec.so.1"
+      ],
+      "texts": {
+        "/usr/share/doc/libbrotli1/copyright": "24a64e5bb83d0960d1835696a1e23c0896ad6055b0ca47c66ab0eb9a766324b1"
+      }
+    },
+    "libc6": {
+      "version": "2.35-0ubuntu3.18",
+      "licence": "LGPL-2.1-or-later",
+      "system": true,
+      "inputs": [
+        "libc.so.6",
+        "libm.so.6",
+        "libresolv.so.2",
+        "ld-linux-aarch64.so.1",
+        "ld-linux-x86-64.so.2"
+      ],
+      "texts": {
+        "/usr/share/doc/libc6/copyright": "d3c95b56fa33e28b57860580f0baf4e4f4de2a268a2b80f1d031a5191bade265"
+      }
+    },
+    "libcom-err2": {
+      "version": "1.46.5-2ubuntu1.2",
+      "licence": "MIT-style (SIPB)",
+      "system": true,
+      "inputs": [
+        "libcom_err.so.2"
+      ],
+      "texts": {
+        "/usr/share/doc/libcom-err2/copyright": "9e3a4384b6d8d2358d44103f62bcd948328b3f8a63a1a6baa66abeb43302d581"
+      }
+    },
+    "libssl3": {
+      "version": "3.0.2-0ubuntu1.30",
+      "licence": "Apache-2.0",
+      "system": true,
+      "inputs": [
+        "libcrypto.so.3",
+        "libssl.so.3"
+      ],
+      "texts": {
+        "/usr/share/doc/libssl3/copyright": "6a7da622fe0637a334d2a8fc470852d2ffb77d9a2b2f930f854e32a41ad6ef35"
+      }
+    },
+    "libcurl4": {
+      "version": "7.81.0-1ubuntu1.30",
+      "licence": "curl",
+      "system": true,
+      "inputs": [
+        "libcurl.so.4"
+      ],
+      "texts": {
+        "/usr/share/doc/libcurl4/copyright": "d8fef27baefaf797112424a88959cfc1122b884cdfe215e84e4c07df49a35189"
+      }
+    },
+    "libffi8": {
+      "version": "3.4.2-4",
+      "licence": "MIT",
+      "system": true,
+      "inputs": [
+        "libffi.so.8"
+      ],
+      "texts": {
+        "/usr/share/doc/libffi8/copyright": "7258c8acc378030d8dbe1fcdf394e915769fa31dcbaf3d2991d9a79891f3bcdc"
+      }
+    },
+    "libgcc-s1": {
+      "version": "12.3.0-1ubuntu1~22.04.3",
+      "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "system": true,
+      "inputs": [
+        "libgcc_s.so.1"
+      ],
+      "texts": {
+        "/usr/share/doc/libgcc-s1/copyright": "da8191658b3452ce9caf31638ba61dab31a38c619fa39df119812e050f592fd3"
+      }
+    },
+    "libgmp10": {
+      "version": "2:6.2.1+dfsg-3ubuntu1",
+      "licence": "LGPL-3.0-or-later",
+      "system": true,
+      "inputs": [
+        "libgmp.so.10"
+      ],
+      "texts": {
+        "/usr/share/doc/libgmp10/copyright": "f73f781beb9f85b3f921f9bf540fc89d6eff9e20689ef9323ce510d077a30878"
+      }
+    },
+    "libgnutls30": {
+      "version": "3.7.3-4ubuntu1.9",
+      "licence": "LGPL-2.1-or-later",
+      "system": true,
+      "inputs": [
+        "libgnutls.so.30"
+      ],
+      "texts": {
+        "/usr/share/doc/libgnutls30/copyright": "c2a08ee31ea9f0a4fc0f4d590c5481f5b7fc2d325b04ae74c719fa7894dcbdd7"
+      }
+    },
+    "libgssapi-krb5-2": {
+      "version": "1.19.2-2ubuntu0.10",
+      "licence": "MIT",
+      "system": true,
+      "inputs": [
+        "libgssapi_krb5.so.2"
+      ],
+      "texts": {
+        "/usr/share/doc/libgssapi-krb5-2/copyright": "4a2d321ab57260e8de4b67bde8cff76c07d28be69c2d8b22dfc2bfa42f5c41b9"
+      }
+    },
+    "libhogweed6": {
+      "version": "3.7.3-1build2",
+      "licence": "LGPL-3.0-or-later",
+      "system": true,
+      "inputs": [
+        "libhogweed.so.6"
+      ],
+      "texts": {
+        "/usr/share/doc/libhogweed6/copyright": "d8b51ce04d337e49df2f6258a5c8558f3080ff2cf629deb9f07c0361d1757e7b"
+      }
+    },
+    "libidn2-0": {
+      "version": "2.3.2-2build1",
+      "licence": "LGPL-3.0-or-later",
+      "system": true,
+      "inputs": [
+        "libidn2.so.0"
+      ],
+      "texts": {
+        "/usr/share/doc/libidn2-0/copyright": "41702469f28e8ff406345e3d1dd0c741f11bdfca319264f67036efd6aaa79e4b"
+      }
+    },
+    "libk5crypto3": {
+      "version": "1.19.2-2ubuntu0.10",
+      "licence": "MIT",
+      "system": true,
+      "inputs": [
+        "libk5crypto.so.3"
+      ],
+      "texts": {
+        "/usr/share/doc/libk5crypto3/copyright": "4a2d321ab57260e8de4b67bde8cff76c07d28be69c2d8b22dfc2bfa42f5c41b9"
+      }
+    },
+    "libkeyutils1": {
+      "version": "1.6.1-2ubuntu3",
+      "licence": "LGPL-2.0-or-later",
+      "system": true,
+      "inputs": [
+        "libkeyutils.so.1"
+      ],
+      "texts": {
+        "/usr/share/doc/libkeyutils1/copyright": "6ab5c541723d8211cab7ebc1643d53aa51c4863c1c838e4625d797ece9472ee8"
+      }
+    },
+    "libkrb5-3": {
+      "version": "1.19.2-2ubuntu0.10",
+      "licence": "MIT",
+      "system": true,
+      "inputs": [
+        "libkrb5.so.3"
+      ],
+      "texts": {
+        "/usr/share/doc/libkrb5-3/copyright": "4a2d321ab57260e8de4b67bde8cff76c07d28be69c2d8b22dfc2bfa42f5c41b9"
+      }
+    },
+    "libkrb5support0": {
+      "version": "1.19.2-2ubuntu0.10",
+      "licence": "MIT",
+      "system": true,
+      "inputs": [
+        "libkrb5support.so.0"
+      ],
+      "texts": {
+        "/usr/share/doc/libkrb5support0/copyright": "4a2d321ab57260e8de4b67bde8cff76c07d28be69c2d8b22dfc2bfa42f5c41b9"
+      }
+    },
+    "libldap-2.5-0": {
+      "version": "2.5.20+dfsg-0ubuntu0.22.04.1",
+      "licence": "OLDAP-2.8",
+      "system": true,
+      "inputs": [
+        "liblber-2.5.so.0",
+        "libldap-2.5.so.0"
+      ],
+      "texts": {
+        "/usr/share/doc/libldap-2.5-0/copyright": "0690f1ee382f98e95b446743db55395641d5e258de65939e9cb1c660d67a43a8"
+      }
+    },
+    "libnettle8": {
+      "version": "3.7.3-1build2",
+      "licence": "LGPL-3.0-or-later",
+      "system": true,
+      "inputs": [
+        "libnettle.so.8"
+      ],
+      "texts": {
+        "/usr/share/doc/libnettle8/copyright": "d8b51ce04d337e49df2f6258a5c8558f3080ff2cf629deb9f07c0361d1757e7b"
+      }
+    },
+    "libnghttp2-14": {
+      "version": "1.43.0-1ubuntu0.4",
+      "licence": "MIT",
+      "system": true,
+      "inputs": [
+        "libnghttp2.so.14"
+      ],
+      "texts": {
+        "/usr/share/doc/libnghttp2-14/copyright": "2310a85e31051d9d60e22be1b35e20ee447ad1de8b80a88bb46711154374318e"
+      }
+    },
+    "libp11-kit0": {
+      "version": "0.24.0-6ubuntu0.1",
+      "licence": "BSD-3-Clause",
+      "system": true,
+      "inputs": [
+        "libp11-kit.so.0"
+      ],
+      "texts": {
+        "/usr/share/doc/libp11-kit0/copyright": "b19d4f3a62c6257c770607ba0e872ac21ba22806710ede0384c622882f84d61b"
+      }
+    },
+    "libpsl5": {
+      "version": "0.21.0-1.2build2",
+      "licence": "MIT",
+      "system": true,
+      "inputs": [
+        "libpsl.so.5"
+      ],
+      "texts": {
+        "/usr/share/doc/libpsl5/copyright": "a530da63c89b707cb51a9c84667aecd0f2a138b0503734cbc8e73ea7cc6fbae0"
+      }
+    },
+    "librtmp1": {
+      "version": "2.4+20151223.gitfa8646d.1-2build4",
+      "licence": "LGPL-2.1-or-later",
+      "system": true,
+      "inputs": [
+        "librtmp.so.1"
+      ],
+      "texts": {
+        "/usr/share/doc/librtmp1/copyright": "4302abcc1ea1b6cbe8d19c79b892acf78878030220210707c19006828866207c"
+      }
+    },
+    "libsasl2-2": {
+      "version": "2.1.27+dfsg2-3ubuntu1.2",
+      "licence": "BSD-4-Clause",
+      "system": true,
+      "inputs": [
+        "libsasl2.so.2"
+      ],
+      "texts": {
+        "/usr/share/doc/libsasl2-2/copyright": "071d60cc8a42129b80fd2b8b6a8873971a0a06738eabdf5c87bc1df2424e7fd1"
+      }
+    },
+    "libssh-4": {
+      "version": "0.9.6-2ubuntu0.22.04.8",
+      "licence": "LGPL-2.1-or-later with OpenSSL exception",
+      "system": true,
+      "inputs": [
+        "libssh.so.4"
+      ],
+      "texts": {
+        "/usr/share/doc/libssh-4/copyright": "7e8414e138a9170e3a463e80020a8a7e168a6e736bac37a4f38fdb1ce4180d65"
+      }
+    },
+    "libstdc++6": {
+      "version": "12.3.0-1ubuntu1~22.04.3",
+      "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "system": true,
+      "inputs": [
+        "libstdc++.so.6",
+        "libstdc++.so"
+      ],
+      "texts": {
+        "/usr/share/doc/libstdc++6/copyright": "da8191658b3452ce9caf31638ba61dab31a38c619fa39df119812e050f592fd3"
+      }
+    },
+    "libtasn1-6": {
+      "version": "4.18.0-4ubuntu0.2",
+      "licence": "LGPL-2.1-or-later",
+      "system": true,
+      "inputs": [
+        "libtasn1.so.6"
+      ],
+      "texts": {
+        "/usr/share/doc/libtasn1-6/copyright": "88a94e40a34bb28145805747cad4018e7eb976b5fd0bf2329dedf90088ebc6e4"
+      }
+    },
+    "libunistring2": {
+      "version": "1.0-1",
+      "licence": "LGPL-3.0-or-later",
+      "system": true,
+      "inputs": [
+        "libunistring.so.2"
+      ],
+      "texts": {
+        "/usr/share/doc/libunistring2/copyright": "0035f89e5317f3cec389383e8727788521b0fde3e75cea881fa0e92e1d48cb57"
+      }
+    },
+    "zlib1g": {
+      "version": "1:1.2.11.dfsg-2ubuntu9.2",
+      "licence": "Zlib",
+      "system": true,
+      "inputs": [
+        "libz.so.1"
+      ],
+      "texts": {
+        "/usr/share/doc/zlib1g/copyright": "d77204eee882807240f6351c4f5ae2a4bcdb5b773ff77d10647b9b66b826b2fb"
+      }
+    },
+    "libzstd1": {
+      "version": "1.4.8+dfsg-3build1",
+      "licence": "BSD-3-Clause",
+      "system": true,
+      "inputs": [
+        "libzstd.so.1"
+      ],
+      "texts": {
+        "/usr/share/doc/libzstd1/copyright": "8cf66791fbe72801cb1d701c832b7e395dad0000bb9699dc42df94b49d699e91"
+      }
+    },
+    "libgcc-11-dev": {
+      "version": "11.4.0-1ubuntu1~22.04.3",
+      "licence": "GPL-3.0-or-later WITH GCC-exception-3.1",
+      "system": true,
+      "inputs": [
+        "libgcc.a",
+        "crtbeginS.o",
+        "crtendS.o"
+      ],
+      "texts": {
+        "/usr/share/doc/libgcc-11-dev/copyright": "c2ff6bea4ff8eb81e93a10878e3a03db5015051b32272b363a6f23d3b86b11a2"
+      }
+    },
+    "libc6-dev": {
+      "version": "2.35-0ubuntu3.18",
+      "licence": "LGPL-2.1-or-later",
+      "system": true,
+      "inputs": [
+        "Scrt1.o",
+        "crti.o",
+        "crtn.o",
+        "libm.so"
+      ],
+      "texts": {
+        "/usr/share/doc/libc6-dev/copyright": "d3c95b56fa33e28b57860580f0baf4e4f4de2a268a2b80f1d031a5191bade265"
+      }
+    }
+  },
+  "common": {
+    "/usr/share/common-licenses/Apache-2.0": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+    "/usr/share/common-licenses/Artistic": "b7fd9b73ea99602016a326e0b62e6646060d18febdd065ceca8bb482208c3d88",
+    "/usr/share/common-licenses/BSD": "5d588eb3b157d52112afea935c88a7ff9efddc1e2d95a42c25d3b96ad9055008",
+    "/usr/share/common-licenses/GFDL-1.2": "56976e64523fa1e68db4e6f464f5b2cb89d7d08f54b1d012e317b8db286b3faf",
+    "/usr/share/common-licenses/GFDL-1.3": "4748f03ed2dbcc14cde6ebc30799899c403e356a7465dc30fcf2b80c45fc0059",
+    "/usr/share/common-licenses/GPL": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "/usr/share/common-licenses/GPL-1": "d77d235e41d54594865151f4751e835c5a82322b0e87ace266567c3391a4b912",
+    "/usr/share/common-licenses/GPL-2": "8177f97513213526df2cf6184d8ff986c675afb514d4e68a404010521b880643",
+    "/usr/share/common-licenses/GPL-3": "8ceb4b9ee5adedde47b31e975c1d90c73ad27b6b165a1dcd80c7c545eb65b903",
+    "/usr/share/common-licenses/LGPL": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+    "/usr/share/common-licenses/LGPL-2": "b7993225104d90ddd8024fd838faf300bea5e83d91203eab98e29512acebd69c",
+    "/usr/share/common-licenses/LGPL-2.1": "dc626520dcd53a22f727af3ee42c770e56c97a64fe3adb063799d8ab032fe551",
+    "/usr/share/common-licenses/LGPL-3": "da7eabb7bafdf7d3ae5e9f223aa5bdc1eece45ac569dc21b3b037520b4464768",
+    "/usr/share/common-licenses/MPL-2.0": "fab3dd6bdab226f1c08630b1dd917e11fcb4ec5e1e020e2c16f83a0a13863e85"
+  }
+}

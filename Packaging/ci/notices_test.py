@@ -23,7 +23,7 @@ class Notices(unittest.TestCase):
     def setUp(self):
         import notices
         self.notices = notices
-        self.inventory = json.loads(Path("Packaging/notices.json").read_text())
+        self.inventory = json.loads(Path("Packaging/notices.json").read_text())["components"]
         self.pins = json.loads(Path("Package.resolved").read_text())["pins"]
         notices.check(self.inventory, self.pins)
 
@@ -44,6 +44,16 @@ class Notices(unittest.TestCase):
             with self.subTest(key=key), patch.dict(self.inventory["swift-crypto"], {key: value}):
                 with self.assertRaisesRegex(ValueError, "swift-crypto"):
                     self.notices.check(self.inventory, self.pins)
+
+    def test_keep_the_licence_even_when_the_notice_is_present(self):
+        del self.inventory["swift-crypto"]["texts"][".build/checkouts/swift-crypto/LICENSE.txt"]
+        with self.assertRaisesRegex(ValueError, "swift-crypto"):
+            self.notices.check(self.inventory, self.pins)
+
+    def test_runtime_requires_embedded_notices(self):
+        del self.inventory["ICU and Unicode data"]
+        with self.assertRaisesRegex(ValueError, "ICU"):
+            self.notices.check(self.inventory, self.pins)
 
     def test_digest_checks_the_bytes_that_ship(self):
         with self.assertRaisesRegex(ValueError, "LICENSE"):

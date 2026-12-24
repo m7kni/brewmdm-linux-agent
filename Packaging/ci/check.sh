@@ -50,6 +50,12 @@ tar -cf - -C "$work/input" brewmdm brewmdm-agent brewmdm-signer -C "$source/ci" 
         -euo pipefail -c 'cd /work; tar --no-same-owner -xf -; bash swift-runtime.sh' \
     | tar --no-same-owner -xf - -C "$work"
 
+if ! tar -xOf "$archive" THIRD-PARTY-NOTICES > "$work/runtime/THIRD-PARTY-NOTICES" ||
+    [[ ! -s "$work/runtime/THIRD-PARTY-NOTICES" ]]; then
+    echo 'Cannot package this build because its third-party notices are missing.' >&2
+    exit 1
+fi
+
 # The base images fetch only distro tooling during setup. All lifecycle
 # scenarios then run with no network, on the same native CPU as the build.
 machine=$(uname -m)
