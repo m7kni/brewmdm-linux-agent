@@ -34,7 +34,13 @@ install -m 0755 "$runtime/brewmdm-signer" "$tree/usr/lib/brewmdm/brewmdm-signer"
 # daemon stays in systemd's SELinux domain and cannot connect to its server.
 install -D -m 0711 "$runtime/brewmdm-agent" "$tree/usr/libexec/brewmdm-agent"
 install -m 0644 "$runtime"/*.so* "$tree/usr/lib/brewmdm/"
-install -D -m 0755 "$source/brewmdm-launcher" "$tree/usr/bin/brewmdm"
+commit=$(<"$runtime/source-commit")
+if [[ ! $commit =~ ^[0-9a-f]{40}$ ]]; then
+    echo 'Expected the source commit of the packaged executables.' >&2
+    exit 1
+fi
+sed -e "s/@VERSION@/$version/g" -e "s/@COMMIT@/$commit/g" "$source/brewmdm-launcher" > "$work/launcher"
+install -D -m 0755 "$work/launcher" "$tree/usr/bin/brewmdm"
 install -m 0644 "$source/updates.py" "$tree/usr/lib/brewmdm/"
 install -D -m 0644 "$source/brewmdm.service" "$tree/usr/lib/systemd/system/brewmdm.service"
 for unit in brewmdm-formula.service brewmdm-inspect.service brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer \

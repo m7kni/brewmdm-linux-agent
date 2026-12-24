@@ -5,6 +5,7 @@ archive=$1
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
 source=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
+commit=$(git -C "$source" rev-parse --verify HEAD)
 
 # Exercise the hosted recipe without privilege or machine changes. Model sudo dropping
 # the image unless asked to keep it. An invalid override must fail before sudo.
@@ -50,6 +51,11 @@ tar -cf - -C "$work/input" brewmdm brewmdm-agent brewmdm-signer -C "$source/ci" 
         -euo pipefail -c 'cd /work; tar --no-same-owner -xf -; bash swift-runtime.sh' \
     | tar --no-same-owner -xf - -C "$work"
 
+tar -xOf "$archive" source-commit > "$work/runtime/source-commit"
+if [[ $(<"$work/runtime/source-commit") != "$commit" ]]; then
+    echo 'The executables and the packaging checkout come from different commits.' >&2
+    exit 1
+fi
 if ! tar -xOf "$archive" THIRD-PARTY-NOTICES > "$work/runtime/THIRD-PARTY-NOTICES" ||
     [[ ! -s "$work/runtime/THIRD-PARTY-NOTICES" ]]; then
     echo 'Cannot package this build because its third-party notices are missing.' >&2
@@ -122,6 +128,6 @@ for venue in deb rpm deb-resolute; do
                 bash lifecycle.sh "$@" >&2
                 test -s "packages/$package"
                 exec cat -- "packages/$package"
-                ' package-ci "$package" "$format" "$machine" "$version" "${previous#v}"
+                ' package-ci "$package" "$format" "$machine" "$version" "${previous#v}" "$commit"
     )
 done
