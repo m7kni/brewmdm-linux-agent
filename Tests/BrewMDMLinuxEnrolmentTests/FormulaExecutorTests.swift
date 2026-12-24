@@ -31,7 +31,8 @@ struct FormulaExecutorTests {
         try Data("fixture".utf8).write(to: URL(fileURLWithPath: tool))
         #expect(FormulaArchive.problem(tool) != nil)
         try #require(chmod(tool, 0o755) == 0)
-        #expect(FormulaArchive.problem(tool) == nil)
+        #expect(FormulaArchive.problem(tool, wrapper: mounted)?.contains("brewmdm-tar") == true)
+        #expect(FormulaArchive.problem(tool, wrapper: tool) == nil)
         #expect(!FormulaArchive.matches(tool, mounted))
         try Data("fixture".utf8).write(to: URL(fileURLWithPath: mounted))
         #expect(!FormulaArchive.matches(tool, mounted))
@@ -41,6 +42,16 @@ struct FormulaExecutorTests {
         #expect(FormulaArchive.matches(tool, mounted))
         #expect(!ready("rw"))
         #expect(ready("ro"))
+    }
+
+    @Test("The worker refuses the host mount table before opening its socket")
+    func workerMountGate() {
+        #expect(throws: FormulaRole.InvalidMounts.self) {
+            try FormulaService.run(observer: false) {
+                Issue.record("A worker outside the unit reached collection")
+                return Data()
+            }
+        }
     }
 
     @Test("The worker accepts one canonical core formula and no options, taps, paths or casks")
@@ -118,6 +129,7 @@ extension FormulaExecutorTests {
         var retainedKeg = false
         var previousKegs: [String] = []
         var leaveUnlinked = false
+        var missingLink = false
         let recipe: String
         let nextVersion: String
         var leaveOlderKeg = false
@@ -157,12 +169,13 @@ extension FormulaExecutorTests {
 
         func observe() throws -> Data {
             if let current = previousKegs.last {
-                let versions = launches == 0 ? previousKegs : previousKegs + [nextVersion]
+                let versions = launches == 0 || previousKegs.contains(nextVersion) ? previousKegs : previousKegs + [nextVersion]
                 let linked = launches == 0 || leaveUnlinked ? current : nextVersion
                 let line = try LinuxReportTests().homebrew(installed: linked, at: clock)
                 var snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: line)
                 snapshot.content.installed.formulae[0].installed = versions.map { .init(version: $0, installedOnRequest: true) }
-                if launches == 0 {
+                if missingLink { snapshot.content.installed.formulae[0].linkedVersion = nil }
+                if launches == 0 && !satisfied {
                     snapshot.content.outdated.formulae[0].installedVersions = versions
                 } else {
                     snapshot.content.installed.formulae[0].outdated = false
@@ -316,6 +329,25 @@ extension FormulaExecutorTests {
         #expect(try store.recover()?.pending == nil)
     }
 
+    @Test("The linked keg and installed versions must both allow an upgrade", arguments: ["wrong link", "no link", "already installed"])
+    func upgradeEvidence(_ condition: String) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(.upgrade, formulaReader: true), policy: policy)
+        harness.previousKegs = condition == "already installed" ? ["2.2.1", "2.2.2"] : ["2.2.0"]
+        harness.satisfied = condition == "wrong link"
+        harness.missingLink = condition == "no link"
+        try await harness.run(store)
+        #expect(!harness.started && harness.launches == 0)
+        #expect(harness.refusals == 1 && harness.outcomes.isEmpty)
+        #expect(try store.recover()?.pending == nil)
+    }
+
     @Test("Two upgrades keep the old kegs and must link the new one", arguments: [false, true])
     func consecutiveUpgrades(_ leaveUnlinked: Bool) async throws {
         let machine = try Machine()
@@ -366,6 +398,61 @@ extension FormulaExecutorTests {
                 return nil
             }
         }
+    }
+
+    @Test("The worker must resolve the same removal before execution", arguments: [false, true])
+    func removalHandshake(_ retained: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let offer = try host.offer(.uninstall, formulaReader: true)
+        let harness = try Harness(root: machine.root, offer: offer, policy: policy)
+        harness.retainedKeg = retained
+        let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: harness.observe())
+        let terms = try store.catalogueTerms(policy, inventory: snapshot, at: Date(timeIntervalSince1970: Double(now)))
+        var sockets: [Int32] = [-1, -1]
+        try #require(socketpair(AF_UNIX, Int32(SOCK_SEQPACKET.rawValue), 0, &sockets) == 0)
+        defer {
+            for socket in sockets { close(socket) }
+        }
+
+        func transfer(_ message: FormulaMessage, from: Int, to: Int) throws -> FormulaMessage {
+            let bytes = try LinuxPolicyStore.encoded(message)
+            let sent = bytes.withUnsafeBytes { brewmdm_send(sockets[from], $0.baseAddress, bytes.count) }
+            try #require(sent == 0)
+            var buffer = [UInt8](repeating: 0, count: 32768)
+            let count = brewmdm_receive(sockets[to], &buffer, buffer.count, 1000)
+            try #require(count == bytes.count)
+            return try JSONDecoder().decode(FormulaMessage.self, from: Data(buffer.prefix(count)))
+        }
+
+        var session = FormulaService.WorkerSession()
+        var planned: FormulaJob?
+        var executed: [FormulaJob] = []
+        func request(_ message: FormulaMessage) throws -> FormulaMessage {
+            let reply = try session.reply(
+                to: transfer(message, from: 0, to: 1),
+                resolve: { job in
+                    planned = job
+                    return nil
+                }, execute: { job, _, _ in executed.append(job) })
+            return try transfer(reply, from: 1, to: 0)
+        }
+        let plan = try FormulaPlan(offer: offer, terms: terms, inventory: snapshot) { job in
+            guard case .resolved(let candidate) = try request(.resolve(job)) else { throw FormulaJob.Refusal.invalid }
+            return candidate
+        }
+        #expect(planned == plan.job)
+        #expect(plan.job.removeAllVersions == retained)
+        let deadline = try FormulaDeadline(expires: 110, serverTime: 100, sentAt: 0)
+        let execute = FormulaMessage.execute(plan.job, plan.candidate, deadline)
+        guard case .accepted = try request(execute) else { throw FormulaJob.Refusal.unavailable }
+        #expect(throws: FormulaJob.Refusal.invalid) { try request(execute) }
+        #expect(executed == [plan.job])
     }
 
     @Test("Removing a formula includes retained versions and fails if any keg remains", arguments: [false, true])

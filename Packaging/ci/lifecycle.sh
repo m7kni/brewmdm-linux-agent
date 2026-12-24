@@ -114,6 +114,15 @@ assert_installed() {
     fi
     systemd-analyze verify "$unit" "$signer_unit" "$agent_unit" "$report_unit" "$report_timer" "$worker_unit" "$inspect_unit"
     test "$("$cli" status --formula-operations)" = 'Formula operations are disabled in this build.'
+    local wrapper=/usr/lib/brewmdm/brewmdm-tar
+    local unavailable="Formula operations are unavailable because $wrapper is missing or cannot run."
+    test "$(stat -c '%a' "$wrapper")" = 755
+    chmod a-x "$wrapper"
+    test "$("$cli" status --formula-operations)" = "$unavailable"
+    chmod 755 "$wrapper"
+    mv "$wrapper" "$wrapper.saved"
+    test "$("$cli" status --formula-operations)" = "$unavailable"
+    mv "$wrapper.saved" "$wrapper"
     test "$(stat -c '%U:%G %a' /run/brewmdm-prefix.lock)" = 'root:brewmdm-prefix 440'
     for service in "$worker_unit" "$report_unit" /usr/lib/systemd/system/brewmdm-refresh@.service; do
         grep -Fxq 'SupplementaryGroups=brewmdm-prefix' "$service"

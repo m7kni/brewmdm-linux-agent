@@ -7,7 +7,7 @@ import Glibc
 
 /// One message per sequenced packet. A large snapshot is pulled in pieces so that a slow
 /// reader never needs an unbounded queue. The only data going to the worker is a typed job.
-private enum FormulaMessage: Codable {
+enum FormulaMessage: Codable {
     case ready, idle, snapshot, next, accepted, refused
     case resolve(FormulaJob)
     case resolved(FormulaJob.Candidate?)
@@ -100,7 +100,7 @@ package enum FormulaService {
     /// Only the packaged units can enter this loop. Neither accepts a path, argument vector or environment.
     package static func run(observer: Bool, collect: () throws -> Data) throws {
         let role: FormulaRole = observer ? .observer : .worker
-        guard role.ready() else { throw FormulaJob.Refusal.unavailable }
+        try role.requireReady()
         let path = role.socket
         if unlink(path) != 0 && errno != ENOENT { throw FormulaJob.Refusal.unavailable }
         let listener = brewmdm_listen(path)
@@ -138,24 +138,35 @@ package enum FormulaService {
         defer { withExtendedLifetime(lock) {} }
         try socket.send(.ready)
         let brew = FormulaBrew()
-        var planned: FormulaJob?
-        var candidate: FormulaJob.Candidate?
-        var launched = false
+        var session = WorkerSession()
         while true {
             let request = try socket.read()
             guard FormulaRole.worker.ready() else { throw FormulaJob.Refusal.unavailable }
+            try socket.send(session.reply(to: request, resolve: brew.resolve, execute: brew.execute))
+        }
+    }
+
+    struct WorkerSession {
+        private var planned: FormulaJob?
+        private var candidate: FormulaJob.Candidate?
+        private var launched = false
+
+        mutating func reply(
+            to request: FormulaMessage, resolve: (FormulaJob) throws -> FormulaJob.Candidate?,
+            execute: (FormulaJob, FormulaJob.Candidate?, FormulaDeadline) throws -> Void
+        ) throws -> FormulaMessage {
             switch request {
-            case .idle: try socket.send(.accepted)
+            case .idle: return .accepted
             case .resolve(let job) where !launched && (planned == nil || planned == job):
+                candidate = try resolve(job)
                 planned = job
-                candidate = try brew.resolve(job)
-                try socket.send(.resolved(candidate))
+                return .resolved(candidate)
             case .execute(let job, let approved, let deadline) where !launched && job == planned && candidate == approved:
                 launched = true
                 do {
-                    try brew.execute(job, approved: approved, deadline: deadline)
-                    try socket.send(.accepted)
-                } catch { try socket.send(.refused) }
+                    try execute(job, approved, deadline)
+                    return .accepted
+                } catch { return .refused }
             default: throw FormulaJob.Refusal.invalid
             }
         }
