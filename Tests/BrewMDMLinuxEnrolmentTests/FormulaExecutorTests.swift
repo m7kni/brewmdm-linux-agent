@@ -10,6 +10,25 @@ import Testing
 
 @Suite("One contained Linux formula")
 struct FormulaExecutorTests {
+    @Test("A missing or mismatched archive tool refuses the worker and explains the missing prerequisite")
+    func archiveTool() throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let tool = machine.root + "/bsdtar"
+        let mounted = machine.root + "/tar"
+        #expect(FormulaArchive.problem(tool) == "Formula operations are unavailable because /usr/bin/bsdtar is missing or cannot run.")
+        try Data("fixture".utf8).write(to: URL(fileURLWithPath: tool))
+        #expect(FormulaArchive.problem(tool) != nil)
+        try #require(chmod(tool, 0o755) == 0)
+        #expect(FormulaArchive.problem(tool) == nil)
+        #expect(!FormulaArchive.matches(tool, mounted))
+        try Data("fixture".utf8).write(to: URL(fileURLWithPath: mounted))
+        #expect(!FormulaArchive.matches(tool, mounted))
+        try FileManager.default.removeItem(atPath: mounted)
+        try #require(link(tool, mounted) == 0)
+        #expect(FormulaArchive.matches(tool, mounted))
+    }
+
     @Test("The worker accepts one canonical core formula and no options, taps, paths or casks")
     func arguments() throws {
         for invalid in ["tree", "homebrew/core/--force", "other/tap/tree", "homebrew/core/tree\n", "homebrew/core/a/b", "homebrew/core/..", "homebrew/core/TREE", "homebrew/core/tree;id"] {
