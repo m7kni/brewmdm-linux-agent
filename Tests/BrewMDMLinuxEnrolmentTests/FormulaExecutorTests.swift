@@ -118,6 +118,7 @@ extension FormulaExecutorTests {
         var retainedKeg = false
         var previousKegs: [String] = []
         var leaveUnlinked = false
+        var missingLink = false
         let recipe: String
         let nextVersion: String
         var leaveOlderKeg = false
@@ -162,7 +163,8 @@ extension FormulaExecutorTests {
                 let line = try LinuxReportTests().homebrew(installed: linked, at: clock)
                 var snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: line)
                 snapshot.content.installed.formulae[0].installed = versions.map { .init(version: $0, installedOnRequest: true) }
-                if launches == 0 {
+                if missingLink { snapshot.content.installed.formulae[0].linkedVersion = nil }
+                if launches == 0 && !satisfied {
                     snapshot.content.outdated.formulae[0].installedVersions = versions
                 } else {
                     snapshot.content.installed.formulae[0].outdated = false
@@ -313,6 +315,25 @@ extension FormulaExecutorTests {
         try await harness.run(store)
         #expect(harness.launches == (satisfied ? 0 : 1))
         #expect(harness.outcomes == [.executedContained])
+        #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("The linked keg and installed versions must both allow an upgrade", arguments: ["wrong link", "no link", "already installed"])
+    func upgradeEvidence(_ condition: String) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(.upgrade, formulaReader: true), policy: policy)
+        harness.previousKegs = condition == "already installed" ? ["2.2.1", "2.2.2"] : ["2.2.0"]
+        harness.satisfied = condition == "wrong link"
+        harness.missingLink = condition == "no link"
+        try await harness.run(store)
+        #expect(!harness.started && harness.launches == 0)
+        #expect(harness.refusals == 1 && harness.outcomes.isEmpty)
         #expect(try store.recover()?.pending == nil)
     }
 
