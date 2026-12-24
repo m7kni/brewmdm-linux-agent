@@ -189,6 +189,16 @@ install -d -m 0755 "$cache/internal"
 printf 'fixture\n' >"$metadata"
 chmod 0444 "$metadata"
 touch -d '8 days ago' "$metadata"
+# The cache survives removal. A missing installation cannot refresh its metadata.
+mv /home/linuxbrew/.linuxbrew/bin/brew /work/paused
+for request in 'observe' 'observe --format=v2' 'formulae --outdated'; do
+    status=0
+    setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs "$cli" $request >out 2>err || status=$?
+    test "$status" = 1
+    test ! -s out
+    grep -Fx 'unavailable: Homebrew is not executable at the default Linux prefix' err
+done
+mv /work/paused /home/linuxbrew/.linuxbrew/bin/brew
 for format_arg in '' --format=v2; do
     status=0
     observe ${format_arg:+"$format_arg"} >out 2>err || status=$?
