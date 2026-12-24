@@ -263,6 +263,15 @@ public enum LinuxHomebrewObservation {
             // Homebrew's Ruby load cache writes under its cache directory, which the observer cannot.
             "HOMEBREW_NO_BOOTSNAP": "1",
         ]
+        // Homebrew 7 can omit an untrusted tap from both installed and outdated JSON.
+        // Only use a separately provisioned observer grant, never the caller's profile.
+        let config = "/etc/brewmdm"
+        let directory = "\(config)/homebrew"
+        if protected(config, type: mode_t(S_IFDIR)), protected(directory, type: mode_t(S_IFDIR)),
+            protected("\(directory)/trust.json", type: mode_t(S_IFREG))
+        {
+            environment["XDG_CONFIG_HOME"] = config
+        }
         let cache = stagedCache
         var isDirectory: ObjCBool = false
         if FileManager.default.fileExists(atPath: "\(cache)/api", isDirectory: &isDirectory), isDirectory.boolValue {
@@ -271,6 +280,12 @@ public enum LinuxHomebrewObservation {
             environment["HOMEBREW_NO_INSTALL_FROM_API"] = "1"
         }
         return environment
+    }
+
+    private static func protected(_ path: String, type: mode_t) -> Bool {
+        var info = stat()
+        return lstat(path, &info) == 0 && info.st_mode & mode_t(S_IFMT) == type
+            && info.st_uid == 0 && info.st_mode & 0o022 == 0
     }
 
     // Old metadata would report outdated formulae as current. Homebrew keeps the download time as

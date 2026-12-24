@@ -214,7 +214,9 @@ echo '{"trustedformulae":["sample/tools/tree"]}' >/work/owner/homebrew/trust.jso
 XDG_CONFIG_HOME=/work/owner require_unavailable --format=v2
 install -m 0644 /work/owner/homebrew/trust.json "$trust"
 observe --format=v2 >out 2>err || { echo 'Explicit observer trust was ignored' >&2; exit 1; }
-grep -Fq '"tap":"sample/tools"' out
+python3 -c 'import json, sys
+items = json.load(sys.stdin)["content"]["installed"]["formulae"]
+assert [item["identity"]["tap"] for item in items] == ["sample/tools"]' <out
 chmod 0666 "$trust"
 require_unavailable
 rm "$trust"
