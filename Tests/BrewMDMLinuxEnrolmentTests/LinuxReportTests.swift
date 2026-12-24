@@ -64,7 +64,9 @@ struct LinuxReportTests {
         defer { machine.remove() }
         let device = try await machine.open(EnrolmentServer())
         var authority = PreviewAuthority(device: device)
-        let prohibited = try authority.policy()
+        var prohibiting = authority
+        prohibiting.revision = 5
+        let prohibited = try prohibiting.policy()
         authority.allowsTree = true
         let allowed = try authority.policy()
         let trust = URL(fileURLWithPath: machine.root + "/settings/policy-bootstrap.json")
@@ -86,7 +88,16 @@ struct LinuxReportTests {
         #expect(try await report(8, policy: allowed) == ["homebrew/core/tree"])
         #expect(await server.policyReads == 1)
         #expect(await Set(server.uploads.suffix(2)).count == 1)
+        #expect(try await report(12, policy: allowed) == ["homebrew/core/tree"])
+        authority.revision = 4
+        await server.setPolicy(try authority.policy())
+        #expect(try await machine.report(bytes: homebrew(installed: "2.2.1", at: now - 11), to: server) == .enrolled)
+        let store = try LinuxPolicyStore(files: machine.store, device: device, bootstrap: Data(contentsOf: trust))
+        #expect(try store.recover()?.floor.revision == 4)
+        #expect(try await report(10, policy: allowed).isEmpty)
         #expect(try await report(7, policy: prohibited).isEmpty)
+        #expect(try store.recover()?.floor.revision == 5)
+        authority.revision = 6
         #expect(try await report(6, policy: authority.policy(issued: now - 7201)).isEmpty)
         #expect(try await report(5, policy: authority.policy(cask: true)).isEmpty)
         #expect(try await report(4, policy: authority.policy(target: device.keyId)).isEmpty)
@@ -428,7 +439,7 @@ extension Machine {
         try Data("ID=ubuntu\nVERSION_ID=\"24.04\"\n".utf8).write(to: URL(fileURLWithPath: root + "/os-release"))
         do {
             try await LinuxReport(
-                directory: directory, reports: reports, owner: geteuid(), settings: root + "/settings", key: key, transport: server, facts: facts,
+                directory: directory, reports: reports, owner: geteuid(), settings: root + "/settings", state: store, key: key, transport: server, facts: facts,
                 now: { Date(timeIntervalSince1970: TimeInterval(now)) }, pause: { _ in }
             ).send(for: device)
             return .enrolled

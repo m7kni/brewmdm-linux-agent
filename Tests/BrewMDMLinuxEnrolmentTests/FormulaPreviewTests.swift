@@ -11,6 +11,8 @@ struct PreviewAuthority {
     let device: DeviceEnrollmentBindingV5
     let key = P256.Signing.PrivateKey()
     var allowsTree = false
+    var revision: UInt64 = 3
+    var baseline: UInt64 = 1
 
     private func sign(_ data: Data) throws -> String {
         try DeviceAuthenticationProtocolV2.normalizeP1363Signature(
@@ -37,7 +39,7 @@ struct PreviewAuthority {
             formulae: rules, casks: empty, forbiddenPackages: indirect ? [.init(kind: .cask, identity: "homebrew/cask/other")] : nil)
         let data = try EffectivePolicyProtocolV2.canonicalPayloadBytes(terms)
         var envelope = EffectivePolicyEnvelopeV2(
-            instanceId: device.instanceId, deviceId: target ?? device.deviceId, baselineRevision: 1, effectiveRevision: 3,
+            instanceId: device.instanceId, deviceId: target ?? device.deviceId, baselineRevision: baseline, effectiveRevision: revision,
             signingKeyEpoch: 1, issuedAt: issued, payload: terms,
             canonicalPayloadSha256: EffectivePolicyProtocolV2.encodeCanonicalBase64URL(Data(SHA256.hash(data: data))),
             canonicalPayloadLength: UInt64(data.count), signatures: [.init(epoch: 1, signature: try sign(Data()))])

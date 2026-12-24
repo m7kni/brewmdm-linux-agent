@@ -1,0 +1,195 @@
+#if os(Linux)
+@testable import BrewMDMLinuxEnrolment
+import BrewMDMProtocol
+import Foundation
+import Glibc
+import Testing
+
+@Suite("Durable Linux policy and formula operation journal")
+struct LinuxPolicyStoreTests {
+    private typealias Refusal = LinuxPolicyStore.Refusal
+
+    /// Only public binding bytes and an independent bootstrap cross the crash-test process boundary.
+    private struct Host: Codable, Sendable {
+        let directory: String
+        let binding: Data
+        let bootstrap: Data
+
+        init(_ machine: Machine, _ authority: PreviewAuthority) throws {
+            directory = machine.state
+            binding = try DeviceEnrollmentBindingProtocolV5.buildSignedBytes(authority.device)
+            bootstrap = try authority.bootstrap()
+        }
+
+        func open() throws -> LinuxPolicyStore {
+            try LinuxPolicyStore(
+                files: LinuxBindingStore(directory: directory, isPersistent: { _ in true }),
+                device: DeviceEnrollmentBindingProtocolV5.parseSignedBytes(binding), bootstrap: bootstrap)
+        }
+
+        @discardableResult
+        func accept(_ policy: Data, checkpoint: AgentFiles.Publication? = nil) throws -> LinuxPolicyStore {
+            var store = try open()
+            store.checkpoint = { if $0 == checkpoint { kill(getpid(), SIGKILL) } }
+            let line = try LinuxReportTests().homebrew(installed: "2.2.1", at: now)
+            let inventory = try HomebrewInventoryConformance.decodeSnapshotV2(from: line)
+            try store.accept(policy, inventory: inventory, at: Date(timeIntervalSince1970: TimeInterval(now)))
+            return store
+        }
+
+        func offer(
+            _ operation: HomebrewPolicyOperationV1 = .install, kind: HomebrewPackageKindV1 = .formula,
+            id: String = UUID().uuidString.lowercased()
+        ) throws -> OperationOfferV1 {
+            let store = try open()
+            let identity = try #require(try store.recover()?.floor.identity)
+            return try buildOperationOfferV1(
+                OperationOfferDraftV1(
+                    operationId: id, deliveryAttemptId: UUID().uuidString.lowercased(), requestDigest: identity.authenticatedEnvelopeDigest,
+                    targetBinding: store.binding, operation: operation,
+                    target: HomebrewPackageReferenceV1(kind: kind, identity: kind == .formula ? "homebrew/core/tree" : "homebrew/cask/app"),
+                    policyIdentity: identity, offeredAt: now, leaseExpiresAt: now + 1))
+        }
+    }
+
+    @Test("The signed floor survives restart and rejects a replay, conflicting revision, downgrade or replacement root")
+    func revisionFloor() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let device = try await machine.open(EnrolmentServer(), request: testRequest)
+        var authority = PreviewAuthority(device: device)
+        let host = try Host(machine, authority)
+        #expect(try host.open().recover() == nil)
+        let first = try authority.policy(version: 2)
+        try host.accept(first)
+        #expect(try host.open().recover()?.floor.identity == nil)
+        authority.revision = 4
+        try host.accept(authority.policy(version: 11))
+        authority.revision = 5
+        authority.baseline = 2
+        let current = try authority.policy()
+        try host.accept(current)
+        #expect(throws: Refusal.rollback) { try host.accept(first) }
+        #expect(throws: Refusal.replay) { try host.accept(current) }
+        authority.allowsTree = true
+        #expect(throws: Refusal.conflict) { try host.accept(authority.policy()) }
+        authority.revision = 6
+        #expect(throws: Refusal.rollback) { try host.accept(authority.policy(version: 11)) }
+        authority.baseline = 1
+        #expect(throws: Refusal.rollback) { try host.accept(authority.policy()) }
+        authority.baseline = 2
+        #expect(throws: (any Error).self) { try host.accept(authority.policy(issued: now - 7201)) }
+        #expect(throws: (any Error).self) { try host.accept(authority.policy(cask: true)) }
+        var other = PreviewAuthority(device: device)
+        other.revision = 9
+        #expect(throws: (any Error).self) { try Host(machine, other).accept(other.policy()) }
+        #expect(throws: (any Error).self) { try host.accept(other.policy()) }
+        #expect(try host.open().recover()?.floor.revision == 5)
+        try host.accept(authority.policy())
+        #expect(try host.open().recover()?.floor.identity?.effectiveRevision == 6)
+    }
+
+    @Test("Unreadable, truncated or lost state cannot reset a previously established floor")
+    func damagedStore() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        let host = try Host(machine, authority)
+        let policy = try authority.policy()
+        try host.accept(policy)
+        let file = URL(fileURLWithPath: machine.state + "/" + LinuxPolicyStore.name)
+        try #require(chmod(file.path, 0o644) == 0)
+        #expect(throws: (any Error).self) { try host.accept(policy) }
+        try #require(chmod(file.path, 0o600) == 0)
+        try Data("{}".utf8).write(to: file)
+        #expect(throws: (any Error).self) { try host.accept(policy) }
+        try FileManager.default.removeItem(at: file)
+        #expect(throws: Refusal.unsafe) { try host.accept(policy) }
+    }
+
+    @Test("A policy change prevents a pending offer starting and only one operation owns the slot")
+    func journal() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        let host = try Host(machine, authority)
+        let store = try host.accept(authority.policy())
+        let first = try host.offer()
+        let second = try host.offer(.upgrade)
+        let cask = try host.offer(.uninstall, kind: .cask)
+        #expect(throws: Refusal.conflict) { try store.record(cask, phase: .received, at: now) }
+        #expect(throws: Refusal.conflict) { try store.record(first, phase: .received, at: first.leaseExpiresAt) }
+        let lock = try machine.store.openDirectory()
+        defer { close(lock) }
+        try #require(flock(lock, LOCK_EX | LOCK_NB) == 0)
+        #expect(throws: Refusal.busy) { try store.record(first, phase: .received, at: now) }
+        try #require(flock(lock, LOCK_UN) == 0)
+        try store.record(first, phase: .received, at: now)
+        #expect(throws: Refusal.busy) { try host.open().record(second, phase: .received, at: now) }
+        #expect(throws: Refusal.invalidTransition) { try store.record(first, phase: .startAccepted, at: now) }
+        try store.record(first, phase: .preflightAccepted, at: now)
+        authority.revision += 1
+        try host.accept(authority.policy())
+        #expect(throws: Refusal.conflict) { try store.record(first, phase: .startAccepted, at: now) }
+        try store.record(first, phase: .resultPending, at: now + 60)
+        try host.open().complete(first)
+        let redelivery = try host.offer(id: first.operationId)
+        #expect(throws: Refusal.conflict) { try store.record(redelivery, phase: .received, at: now) }
+        let removal = try host.offer(.uninstall)
+        try store.record(removal, phase: .received, at: now)
+        #expect(try host.open().recover()?.pending?.offer == removal)
+    }
+
+    @Test("Killing the writer either side of rename leaves a whole floor and the same pending offer")
+    func crashDuringPolicyUpdate() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        let host = try Host(machine, authority)
+        let first = try authority.policy()
+        let store = try host.accept(first)
+        let offer = try host.offer()
+        try store.record(offer, phase: .received, at: now)
+        authority.revision += 1
+        let next = try authority.policy()
+        await #expect(processExitsWith: .signal(SIGKILL)) { [host = host as Host, next = next as Data] in
+            try host.accept(next, checkpoint: .beforeRename)
+        }
+        #expect(try host.open().recover()?.floor.revision == 3)
+        #expect(throws: Refusal.replay) { try host.accept(first) }
+        await #expect(processExitsWith: .signal(SIGKILL)) { [host = host as Host, next = next as Data] in
+            try host.accept(next, checkpoint: .afterRename)
+        }
+        let recovered = try #require(try host.open().recover())
+        #expect(recovered.floor.revision == 4)
+        #expect(recovered.pending?.offer == offer)
+        #expect(throws: Refusal.rollback) { try host.accept(first) }
+        #expect(throws: Refusal.replay) { try host.accept(next) }
+    }
+
+    @Test("After a crash at start, only reconciliation and result delivery can proceed")
+    func crashAfterStart() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        let host = try Host(machine, authority)
+        let store = try host.accept(authority.policy())
+        let offer = try host.offer(.upgrade)
+        try store.record(offer, phase: .received, at: now)
+        try store.record(offer, phase: .preflightAccepted, at: now)
+        await #expect(processExitsWith: .signal(SIGKILL)) { [host = host as Host, offer = offer as OperationOfferV1] in
+            try host.open().record(offer, phase: .startAccepted, at: now)
+            kill(getpid(), SIGKILL)
+        }
+        let restarted = try host.open()
+        #expect(try restarted.recover()?.pending?.phase == .startAccepted)
+        #expect(throws: Refusal.invalidTransition) { try restarted.record(offer, phase: .startAccepted, at: now) }
+        #expect(throws: Refusal.invalidTransition) { try restarted.complete(offer) }
+        try restarted.record(offer, phase: .awaitingInventory, at: now + 60)
+        try restarted.record(offer, phase: .resultPending, at: now + 90)
+        try host.open().complete(offer)
+        #expect(try host.open().recover()?.pending == nil)
+        #expect(throws: Refusal.conflict) { try store.record(offer, phase: .received, at: now) }
+    }
+}
+#endif

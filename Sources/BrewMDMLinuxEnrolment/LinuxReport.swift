@@ -27,6 +27,7 @@ struct LinuxReport {
     var reports = LinuxBindingStore(directory: "/var/lib/brewmdm-report")
     var owner: uid_t = 0
     var settings = AgentSettings.directory
+    var state = LinuxBindingStore()
     let key: any DeviceIdentitySigningKey
     let transport: any LinuxReportTransport
     var facts = LinuxDeviceFacts()
@@ -75,7 +76,7 @@ struct LinuxReport {
     private func scoped(
         _ observation: HomebrewInventorySnapshotV2, device: DeviceEnrollmentBindingV5, session: KeptSession
     ) async throws(AgentOutcome) -> HomebrewInventorySnapshotV2 {
-        guard !observation.content.catalogueMetadata.isEmpty else { return observation }
+        // A policy can change even when none of its targets is installed.
         var scope = Set<String>()
         if let bootstrap = try? PreviewFiles.bootstrap(in: settings),
             let credential = try? await session.acquireSession(),
@@ -83,8 +84,8 @@ struct LinuxReport {
         {
             if response.statusCode == 401 { await session.invalidateSession(rejectedCredential: credential) }
             if response.statusCode == 200,
-                let terms = try? FormulaPreview.verifiedTerms(
-                    response.body, bootstrap: bootstrap, device: device, inventory: observation, at: now())
+                let store = try? LinuxPolicyStore(files: state, device: device, bootstrap: bootstrap),
+                let terms = try? store.catalogueTerms(response.body, inventory: observation, at: now())
             {
                 scope = Set(terms.formulae.allowed + terms.formulae.required)
                     .subtracting(terms.formulae.prohibited)
