@@ -14,7 +14,10 @@ if arguments == ["formula-service"] || arguments == ["inspection-service"] {
     do {
         try FormulaService.run(observer: arguments == ["inspection-service"], collect: LinuxHomebrewObservation.collectSnapshotLine)
         exit(0)
-    } catch { exit(1) }
+    } catch {
+        FileHandle.standardError.write(Data("The service isolation or socket check failed. Check the packaged unit and Homebrew ownership.\n".utf8))
+        exit(1)
+    }
 }
 let v2 = arguments == ["observe", "--format=v2"]
 let list = arguments == ["formulae"] || arguments == ["formulae", "--outdated"]

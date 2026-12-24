@@ -105,10 +105,10 @@ assert_installed() {
     for service in "$worker_unit" "$report_unit" /usr/lib/systemd/system/brewmdm-refresh@.service; do
         grep -Fxq 'SupplementaryGroups=brewmdm-prefix' "$service"
     done
-    local archive=BindReadOnlyPaths=/usr/bin/bsdtar:/usr/bin/tar
+    local archive=BindReadOnlyPaths=/usr/lib/brewmdm/brewmdm-tar:/usr/bin/tar
     grep -Fxq "$archive" "$worker_unit"
     grep -Fxq 'RestrictSUIDSGID=yes' "$worker_unit"
-    if grep -Fq 'bsdtar' "$agent_unit" "$inspect_unit" "$report_unit" "$refresh_unit"; then
+    if grep -Eq 'bsdtar|brewmdm-tar' "$agent_unit" "$inspect_unit" "$report_unit" "$refresh_unit"; then
         echo 'Only the formula worker should use the private archive mount.' >&2
         exit 1
     fi
@@ -121,11 +121,22 @@ assert_installed() {
     sample=$(mktemp -d)
     mkdir -p "$sample/input/formula/1.0/bin" "$sample/output"
     printf 'test\n' > "$sample/input/formula/1.0/bin/example"
-    tar -czf "$sample/bottle.tar.gz" -C "$sample/input" formula
+    printf 'utf8\n' > "$sample/input/formula/1.0/bin/café"
+    tar --format=pax -czf "$sample/bottle.tar.gz" -C "$sample/input" formula
     chown -R brewmdm-formula:brewmdm-formula "$sample"
-    runuser -u brewmdm-formula -- /usr/bin/bsdtar --extract --no-same-owner --file "$sample/bottle.tar.gz" --directory "$sample/output"
+    local extractor=${archive#*=}
+    # Homebrew overrides the worker locale when extracting bottles.
+    runuser -u brewmdm-formula -- env -i PATH=/usr/bin:/bin LC_ALL=en_US.UTF-8 "${extractor%:*}" --extract --no-same-owner --file "$sample/bottle.tar.gz" --directory "$sample/output"
     cmp "$sample/input/formula/1.0/bin/example" "$sample/output/formula/1.0/bin/example"
+    cmp "$sample/input/formula/1.0/bin/café" "$sample/output/formula/1.0/bin/café"
     rm -r "$sample"
+    # A service launched without its packaged isolation must fail visibly.
+    for verb in formula-service inspection-service; do
+        if "$cli" "$verb" 2>service.err; then exit 1; fi
+        grep -Fq 'service isolation or socket' service.err
+    done
+    grep -Fxq 'StandardError=journal' "$worker_unit"
+    grep -Fxq 'StandardError=journal' "$inspect_unit"
     grep -Fxq 'ExecStart=/usr/bin/brewmdm formula-service' "$worker_unit"
     grep -Fxq 'ExecStart=/usr/bin/brewmdm inspection-service' "$inspect_unit"
     if grep -q '^ConditionFileIsExecutable=' "$worker_unit" "$inspect_unit"; then

@@ -82,6 +82,10 @@ environment. Your machine may have newer versions.
 
 ## Install the verified package
 
+On Ubuntu, enable the Universe repository before installing the agent. It supplies
+`libarchive-tools`. The formula worker uses its `bsdtar` command to extract bottles
+with UTF-8 filenames, even on a host without the US English locale.
+
 Use the same directory and shell. On Ubuntu 24.04 or 26.04, run
 
 ```bash
@@ -115,7 +119,10 @@ esac
 sudo brewmdm status
 ```
 
-Upgrading starts the report timer even if you previously stopped it.
+Upgrading asks systemd to start the report timer even if you previously stopped it.
+If installation warns that systemd could not reload the units, restart the signer or
+start the timer, check the journal and repeat the command in the warning. Confirm
+the timer is active with `systemctl is-active brewmdm-report.timer`.
 
 ## Check or stop formula operations
 

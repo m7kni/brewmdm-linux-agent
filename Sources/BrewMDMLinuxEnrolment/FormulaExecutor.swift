@@ -13,6 +13,11 @@ package enum FormulaRoute: Sendable {
     case failure(String)
 }
 
+extension OperationOfferV1 {
+    // An inverted interval in recovered data must be empty.
+    fileprivate var lease: Range<UInt64> { offeredAt..<max(offeredAt, leaseExpiresAt) }
+}
+
 /// A run holds one authenticated worker connection and its prefix lock. Only the stack frame
 /// which first records a start receipt can hand a job to the worker.
 struct FormulaExecutor {
@@ -23,7 +28,7 @@ struct FormulaExecutor {
     let policy: () async throws -> Data
     let observe: () throws -> Data
     let resolve: (FormulaJob) throws -> FormulaJob.Candidate?
-    let launch: (FormulaJob, FormulaJob.Candidate?, UInt64) throws -> Void
+    let launch: (FormulaJob, FormulaJob.Candidate?, Range<UInt64>) throws -> Void
     let request: (FormulaRoute, Data) async throws -> Data
     var currentDate: (() -> Date)?
     let enabled: () -> Bool
@@ -44,7 +49,7 @@ struct FormulaExecutor {
         let bytes = try await request(.poll, Data())
         guard !bytes.isEmpty else { return }
         let offer = try decodeOperationOfferV1(bytes)
-        guard offer.targetBinding == store.binding, verifyOperationOfferDigestV1(offer), now() >= offer.offeredAt, now() < offer.leaseExpiresAt else {
+        guard offer.targetBinding == store.binding, verifyOperationOfferDigestV1(offer), offer.lease.contains(now()) else {
             throw FormulaJob.Refusal.invalid
         }
         _ = try await verify(offer, observation: observe())
@@ -62,7 +67,11 @@ struct FormulaExecutor {
         let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: observation)
         let bytes = try await policy()
         let terms = try store.catalogueTerms(bytes, inventory: snapshot, at: currentDate?() ?? Date(timeIntervalSince1970: Double(now())))
-        guard let floor = try store.recover()?.floor, (2...4).contains(floor.version), floor.identity == offer.policyIdentity, now() < offer.leaseExpiresAt else {
+        let floor = try store.recover()?.floor
+        let time = now()
+        guard let floor, (2...4).contains(floor.version), floor.identity == offer.policyIdentity,
+            offer.lease.contains(time)
+        else {
             throw FormulaJob.Refusal.changed
         }
         return FormulaPlanInputs(snapshot: snapshot, terms: terms)
@@ -82,7 +91,7 @@ struct FormulaExecutor {
         let offer = pending.offer
         // A reserved request might already have reached the server. Reconcile its
         // receipt, even when the operator has since stopped new work.
-        if !enabled() || now() >= offer.leaseExpiresAt, try store.execution()?.startRequest == nil { return try await refuse(offer) }
+        if !enabled() || !offer.lease.contains(now()), try store.execution()?.startRequest == nil { return try await refuse(offer) }
         if case .received = pending.phase {
             let bytes: Data
             let checked: FormulaPlan
@@ -92,7 +101,7 @@ struct FormulaExecutor {
             } catch { return try await refuse(offer) }
             // Homebrew may have spent the rest of the lease resolving the candidate.
             let time = now()
-            guard time < offer.leaseExpiresAt else { return try await refuse(offer) }
+            guard offer.lease.contains(time) else { return try await refuse(offer) }
             try store.record(
                 offer, phase: .preflightAccepted(plan: LinuxPolicyStore.encoded(checked.plan), preState: bytes),
                 at: time, execution: FormulaRecord(preparedAt: time, candidate: checked.candidate))
@@ -109,14 +118,14 @@ struct FormulaExecutor {
         let state = try FormulaPlan.state(HomebrewInventoryConformance.decodeSnapshotV2(from: pre))
         let journal = try journalDigest(offer)
         if case .preflightAccepted = value.phase {
-            guard now() < offer.leaseExpiresAt else { return try await refuse(offer) }
+            guard offer.lease.contains(now()) else { return try await refuse(offer) }
             let ack = OperationAcknowledgementRequestV1(
                 operationId: offer.operationId, deliveryAttemptId: offer.deliveryAttemptId,
                 offerDigest: offer.offerDigest, journalDigest: journal, acknowledgedAt: record.preparedAt)
             let bytes: Data
             do { bytes = try await request(.acknowledge(offer.operationId), wire(ack)) } catch FormulaJob.Refusal.changed { return try await refuse(offer) }
             guard try decodeOperationAcknowledgementReceiptV1(bytes).journalDigest == journal else { throw FormulaJob.Refusal.invalid }
-            guard now() < offer.leaseExpiresAt else { return try await refuse(offer) }
+            guard offer.lease.contains(now()) else { return try await refuse(offer) }
             try store.record(offer, phase: .startPending(acknowledgement: bytes), at: now())
             try checkpoint(.acknowledged)
             value = try entry()
@@ -136,7 +145,7 @@ struct FormulaExecutor {
             do {
                 let fresh = try await inspect(offer, observe())
                 guard try LinuxPolicyStore.encoded(fresh.plan) == plan, fresh.preState == state, fresh.candidate == record.candidate,
-                    now() < offer.leaseExpiresAt
+                    offer.lease.contains(now())
                 else { throw FormulaJob.Refusal.changed }
                 before = fresh
             } catch { return try await refuse(offer) }
@@ -154,7 +163,7 @@ struct FormulaExecutor {
             guard enabled() else { throw FormulaJob.Refusal.changed }
             let fresh = try await inspect(offer, observe())
             guard try LinuxPolicyStore.encoded(fresh.plan) == plan, fresh.preState == state, fresh.candidate == record.candidate,
-                now() < offer.leaseExpiresAt
+                offer.lease.contains(now())
             else { throw FormulaJob.Refusal.changed }
             if let mutation = (before ?? fresh).mutation {
                 try mutation.recheckAfterStart(state: fresh.preState, policy: fresh.policy, prediction: fresh.plan)
@@ -162,7 +171,7 @@ struct FormulaExecutor {
             // Resolution can use the network. Check the server head once more before handoff.
             _ = try await verify(offer, observation: pre)
             live = fresh
-            if !fresh.satisfied { try launch(fresh.job, fresh.candidate, offer.leaseExpiresAt) }
+            if !fresh.satisfied { try launch(fresh.job, fresh.candidate, offer.lease) }
             exited = true
         } catch {
             // A lost worker reply cannot establish failure or success.

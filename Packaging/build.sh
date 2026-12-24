@@ -34,6 +34,7 @@ install -m 0755 "$runtime/brewmdm-signer" "$tree/usr/lib/brewmdm/brewmdm-signer"
 # daemon stays in systemd's SELinux domain and cannot connect to its server.
 install -D -m 0711 "$runtime/brewmdm-agent" "$tree/usr/libexec/brewmdm-agent"
 install -m 0644 "$runtime"/*.so* "$tree/usr/lib/brewmdm/"
+install -m 0755 "$source/brewmdm-tar" "$tree/usr/lib/brewmdm/"
 install -D -m 0755 "$source/brewmdm-launcher" "$tree/usr/bin/brewmdm"
 install -m 0644 "$source/updates.py" "$tree/usr/lib/brewmdm/"
 install -D -m 0644 "$source/brewmdm.service" "$tree/usr/lib/systemd/system/brewmdm.service"

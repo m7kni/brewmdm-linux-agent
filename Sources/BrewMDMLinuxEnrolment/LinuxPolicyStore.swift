@@ -45,6 +45,7 @@ struct LinuxPolicyStore {
     private let pinned: PolicyPinnedTrustV2
     let binding: TargetBindingV1
     var formulaReader = false
+    var waitForWriter: () -> Void = { usleep(2_000) }
     enum Boundary: String, Codable { case prepare, state, commit }
     var checkpoint: (Boundary, AgentFiles.Publication) -> Void = { _, _ in }
 
@@ -189,10 +190,15 @@ struct LinuxPolicyStore {
         defer { close(directory) }
         // A killed writer cannot unlock explicitly. A concurrent fork can keep its
         // duplicate until exec, even with O_CLOEXEC. Bound the wait for a live writer.
-        let deadline = ContinuousClock.now + .milliseconds(100)
+        var deadline: ContinuousClock.Instant?
         while flock(directory, LOCK_EX | LOCK_NB) != 0 {
-            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else { throw Refusal.busy }
-            usleep(2_000)
+            guard errno == EWOULDBLOCK || errno == EINTR else { throw Refusal.busy }
+            if let deadline {
+                guard ContinuousClock.now < deadline else { throw Refusal.busy }
+            } else {
+                deadline = ContinuousClock.now + .milliseconds(100)
+            }
+            waitForWriter()
         }
         defer { _ = flock(directory, LOCK_UN) }
         let marker = try AgentFiles.read(Self.anchor, in: directory, owner: files.owner, forbidden: 0o7177, limit: 512)

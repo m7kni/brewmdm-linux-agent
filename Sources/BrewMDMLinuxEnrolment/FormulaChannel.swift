@@ -11,7 +11,7 @@ private enum FormulaMessage: Codable {
     case ready, idle, snapshot, next, accepted, refused
     case resolve(FormulaJob)
     case resolved(FormulaJob.Candidate?)
-    case execute(FormulaJob, FormulaJob.Candidate?, UInt64)
+    case execute(FormulaJob, FormulaJob.Candidate?, Range<UInt64>)
     case size(Int)
 }
 
@@ -91,8 +91,8 @@ struct FormulaChannel {
         return candidate
     }
 
-    func launch(_ job: FormulaJob, _ candidate: FormulaJob.Candidate?, _ expires: UInt64) throws {
-        guard case .accepted = try worker.request(.execute(job, candidate, expires), timeout: 900_000) else { throw FormulaJob.Refusal.unavailable }
+    func launch(_ job: FormulaJob, _ candidate: FormulaJob.Candidate?, _ lease: Range<UInt64>) throws {
+        guard case .accepted = try worker.request(.execute(job, candidate, lease), timeout: 900_000) else { throw FormulaJob.Refusal.unavailable }
     }
 }
 
@@ -110,7 +110,8 @@ package enum FormulaService {
             unlink(path)
         }
         guard chmod(path, 0o660) == 0, brewmdm_notify_ready() == 0 else { throw FormulaJob.Refusal.unavailable }
-        while role.ready() {
+        while true {
+            guard role.ready() else { throw FormulaJob.Refusal.unavailable }
             let connection = brewmdm_accept(listener)
             guard connection >= 0 else { throw FormulaJob.Refusal.unavailable }
             guard let socket = try? FormulaSocket(connection, peer: .daemon) else { continue }
@@ -149,10 +150,10 @@ package enum FormulaService {
                 planned = job
                 candidate = try brew.resolve(job)
                 try socket.send(.resolved(candidate))
-            case .execute(let job, let approved, let expires) where !launched && job == planned && candidate == approved:
+            case .execute(let job, let approved, let lease) where !launched && job == planned && candidate == approved:
                 launched = true
                 do {
-                    try brew.execute(job, approved: approved, expires: expires)
+                    try brew.execute(job, approved: approved, lease: lease)
                     try socket.send(.accepted)
                 } catch { try socket.send(.refused) }
             default: throw FormulaJob.Refusal.invalid

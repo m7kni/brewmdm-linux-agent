@@ -11,6 +11,86 @@ import Testing
 
 @Suite("Reports of an enrolled device")
 struct LinuxReportTests {
+    @Test("A lost signer during the session is distinct from a server refusal")
+    func signerDuringReport() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        let body = try JSONEncoder().encode(observation(minute: 0, homebrew: "7.0.0"))
+        #expect(try await machine.report(bytes: body, to: server, trustsSigner: false) == .signerUnavailable)
+        #expect(await server.uploads.isEmpty)
+        #expect(try await machine.report(bytes: nil, to: server) == .enrolled)
+    }
+
+    @Test("A server error on facts cannot disown inventory the server already accepted")
+    func rejectedFacts() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        await server.failFacts()
+        let result = try await machine.report(observation(minute: 0, homebrew: "7.0.0"), to: server)
+        #expect(result.rawValue == 25)
+        #expect(result.explanation.contains("accepted inventory"))
+        #expect(await server.stored.count == 1)
+        #expect(await server.facts.count == 1)
+    }
+
+    @Test("An unwritable report store is distinct from invalid observation data")
+    func reportDisk() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        let directory = machine.root + "/prepared"
+        try #require(mkdir(directory, 0o700) == 0)
+        let blocked = directory + "/" + AgentFiles.temporaryName(PreparedInventory.name)
+        try #require(mkdir(blocked, 0o700) == 0)
+        let result = try await machine.report(observation(minute: 0, homebrew: "7.0.0"), to: server)
+        #expect(result.rawValue == 23)
+        #expect(result.explanation.contains("/var/lib/brewmdm-report"))
+        #expect(await server.uploads.isEmpty)
+        try #require(rmdir(blocked) == 0)
+        #expect(try await machine.report(bytes: nil, to: server) == .enrolled)
+    }
+
+    @Test("Missing device facts leave the accepted inventory visible and report partial delivery")
+    func missingFacts() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        let bytes = try JSONEncoder().encode(observation(minute: 0, homebrew: "7.0.0"))
+        let result = try await machine.report(bytes: bytes, to: server, architecture: "unknown")
+        #expect(result.rawValue == 24)
+        #expect(result.explanation.contains("facts"))
+        #expect(await server.stored.count == 1)
+        #expect(await server.facts.isEmpty)
+    }
+
+    @Test("A timeout on device facts retries the same bytes")
+    func factsTimeout() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        await server.timeoutNextFacts()
+        #expect(try await machine.report(observation(minute: 0, homebrew: "7.0.0"), to: server) == .enrolled)
+        let attempts = await server.facts
+        try #require(attempts.count == 2)
+        #expect(attempts[0] == attempts[1])
+    }
+
+    @Test("A server error at each hourly report keeps the binding and recovers with the latest observation")
+    func reportOutage() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        let binding = try machine.store.read()
+        await server.failInventory(true)
+        for minute in [0, 60] {
+            let result = try await machine.report(observation(minute: minute, homebrew: "7.0.0"), to: server)
+            #expect(result != .enrolled)
+            #expect(result.explanation.contains("server health"))
+        }
+        #expect(await server.stored.isEmpty)
+        #expect(await server.uploads.count == 2)
+        #expect(try machine.store.read() == binding)
+        await server.failInventory(false)
+        #expect(try await machine.report(bytes: nil, to: server) == .enrolled)
+        #expect(await server.stored.count == 1)
+    }
+
     @Test("A build without formula operations refuses the runtime before opening a channel")
     func unreleasedReader() async throws {
         let (machine, server) = try await enrolledMachine()
@@ -429,7 +509,9 @@ extension Machine {
     }
 
     /// What the daemon does after the report service has started it.
-    fileprivate func report(bytes: Data?, mode: mode_t = 0o640, to server: ReportServer, capacity: LinuxCapacity? = nil) async throws -> AgentOutcome {
+    fileprivate func report(
+        bytes: Data?, mode: mode_t = 0o640, to server: ReportServer, capacity: LinuxCapacity? = nil, architecture: String = "x86_64", trustsSigner: Bool = true
+    ) async throws -> AgentOutcome {
         let directory = root + "/report"
         let reports = LinuxBindingStore(directory: root + "/prepared", isPersistent: { _ in true })
         try #require(mkdir(reports.directory, 0o700) == 0 || errno == EEXIST)
@@ -440,11 +522,11 @@ extension Machine {
             try #require(chmod(file, mode) == 0)
         }
         let device = try await open(EnrolmentServer())
-        let key = LinuxSignerClient(socketPath: signer.path, trusts: { _ in true })
+        let key = LinuxSignerClient(socketPath: signer.path, trusts: { _ in trustsSigner })
         var facts = LinuxDeviceFacts()
         if let capacity { facts.readCapacity = { capacity } }
         facts.releaseFiles = [root + "/os-release"]
-        facts.kernel = LinuxDeviceFacts.Kernel(release: "6.8.0-31-generic", machine: "x86_64")
+        facts.kernel = LinuxDeviceFacts.Kernel(release: "6.8.0-31-generic", machine: architecture)
         if let security { facts.readSecurity = { security } }
         try Data("ID=ubuntu\nVERSION_ID=\"24.04\"\n".utf8).write(to: URL(fileURLWithPath: root + "/os-release"))
         do {
@@ -473,6 +555,12 @@ private actor ReportServer: LinuxReportTransport {
     private var isOffline = false
     private var isRetired = false
     private var losesAnswer = false
+    private var inventoryUnavailable = false
+    private var factsUnavailable = false
+    func failFacts() { factsUnavailable = true }
+    private var factsTimeout = false
+    func failInventory(_ value: Bool) { inventoryUnavailable = value }
+    func timeoutNextFacts() { factsTimeout = true }
     private var losesFactsAnswer = false
     private var policy: Data?
     private(set) var policyReads = 0
@@ -551,6 +639,11 @@ private actor ReportServer: LinuxReportTransport {
     func deviceFacts(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
         guard isCurrent(credential) else { return try answer(401, [:]) }
         facts.append(body)
+        if factsUnavailable { return try answer(500, [:]) }
+        if factsTimeout {
+            factsTimeout = false
+            return try answer(408, [:])
+        }
         if losesFactsAnswer {
             losesFactsAnswer = false
             throw AgentHTTPTransportError.transportFailed
@@ -564,6 +657,10 @@ private actor ReportServer: LinuxReportTransport {
 
     func inventory(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
         guard isCurrent(credential) else { return try answer(401, [:]) }
+        if inventoryUnavailable {
+            uploads.append(body)
+            return try answer(500, [:])
+        }
         uploads.append(body)
         let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: body)
         let known = stored[snapshot.collectedAt]

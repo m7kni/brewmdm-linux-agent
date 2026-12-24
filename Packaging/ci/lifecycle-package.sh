@@ -8,12 +8,17 @@ git archive HEAD | tar xf - -C "$work/src"
 python3 -I Packaging/ci/lifecycle_build.py "$work/src"
 docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -v "$work:/work" -w /work/src "$SWIFT_IMAGE" bash -euc '
-    swift build -j 4 -c release --force-resolved-versions -Xlinker --trace -v > /work/build.log 2>&1 || {
-        tail -n 30 /work/build.log
-        exit 1
-    }
+    # Keep verbose compiler output out of the three linker traces read by notices.py.
+    mkdir /work/traces
+    for exe in brewmdm brewmdm-agent brewmdm-signer; do
+        swift build -j 4 -c release --product "$exe" --force-resolved-versions -Xlinker --trace -v \
+            > /work/build.log 2> "/work/traces/$exe" || {
+            tail -n 30 /work/build.log "/work/traces/$exe" >&2
+            exit 1
+        }
+    done
     bin=$(swift build -c release --show-bin-path)
-    python3 -I Packaging/ci/notices.py /work/build.log "$bin"
+    python3 -I Packaging/ci/notices.py /work/traces "$bin"
     cd "$bin"
     set -o pipefail
     bash /work/src/Packaging/ci/swift-runtime.sh | tar xf - -C /work
@@ -21,3 +26,9 @@ docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u)
 docker build --quiet --iidfile "$work/image" - < "Packaging/ci/Dockerfile.$format"
 docker run --rm --network none -v "$work:/work" "$(cat "$work/image")" \
     bash /work/src/Packaging/build.sh "$format" 0.0.0 /work/runtime /work/payload
+# A successful packager must supply exactly one non-empty installer for this guest.
+set -- "$work/payload/"*."$format"
+if [[ $# != 1 || ! -f $1 || ! -s $1 ]]; then
+    echo "Expected one non-empty $format installer for the lifecycle guest" >&2
+    exit 1
+fi

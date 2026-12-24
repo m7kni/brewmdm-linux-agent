@@ -15,6 +15,9 @@ package enum AgentOutcome: Int32, Error, CaseIterable {
     case reportNotSent = 20
     case reportRefused = 21
     case unusableObservation = 22
+    case reportStorage = 23
+    case factsUnavailable = 24
+    case factsNotConfirmed = 25
 
     /// What to tell the administrator. It names no token, key or server answer.
     package var explanation: String {
@@ -25,7 +28,7 @@ package enum AgentOutcome: Int32, Error, CaseIterable {
             "The server refused the token. It may be used, expired, revoked or for another platform. "
                 + "An interrupted attempt can also use it up: see \"Start again\" in the enrolment guide."
         case .serverRefused:
-            "The server ended the enrolment. If this machine is a copy of another, or was enrolled before, "
+            "The server ended the enrolment. Check server health and the machine's clock. If this machine is a copy of another, or was enrolled before, "
                 + "see \"Start again\" in the enrolment guide."
         case .unreachable:
             "The server gave no usable answer. Check its address, the network and this machine's clock, then try the same token again."
@@ -41,10 +44,16 @@ package enum AgentOutcome: Int32, Error, CaseIterable {
         case .enrolmentNotStored:
             "The server enrolled this device, but the enrolment could not be stored here. See \"Start again\" in the enrolment guide."
         case .reportNotSent:
-            "This device is enrolled, but its last report did not reach the server. The next one is due within two hours."
+            "The agent could not confirm delivery. Check server health, the network and journalctl -u brewmdm-agent.service."
         case .reportRefused:
-            "This device is enrolled here, but the server did not accept its last report. "
-                + "Check in the console that the device is still active."
+            "This device is enrolled here, but the server did not confirm the last report. "
+                + "Check server health, the machine's clock and whether the device is still active in the console."
+        case .reportStorage:
+            "The agent could not prepare its report. Check free space, write access and locks in /var/lib/brewmdm-report."
+        case .factsUnavailable:
+            "The server accepted inventory, but the agent could not prepare device facts. Check the kernel and architecture."
+        case .factsNotConfirmed:
+            "The server accepted inventory, but delivery of device facts is uncertain. Check server health and the next report in the console."
         case .unusableObservation:
             "This device is enrolled, but there is no usable observation to report. See journalctl -u brewmdm-report.service."
         }

@@ -39,7 +39,7 @@ struct FormulaPlan {
         case .tapAdd: throw FormulaJob.Refusal.invalid
         case .install: satisfied = installed != nil
         case .upgrade:
-            guard let installed, !installed.pinned, installed.installed.count == 1,
+            guard let installed, !installed.pinned, Self.activeVersion(installed) != nil,
                 terms.upgradeSafety == nil
             else { throw FormulaJob.Refusal.invalid }
             satisfied = !installed.outdated
@@ -51,12 +51,20 @@ struct FormulaPlan {
         if !satisfied && offer.operation != .uninstall {
             guard let candidate, !policy.requiresCandidateLicenceEvidence,
                 !terms.versionCeilings.contains(where: { $0.package.identity == target }),
-                installed?.installed.first?.version != candidate.version
+                installed?.installed.contains(where: { $0.version == candidate.version }) != true
             else { throw FormulaJob.Refusal.invalid }
         }
         plan = HomebrewDependencyPlanV2(operation: offer.operation, target: offer.target, references: [offer.target])
         // A current installation needs no upgrade. A mutation plan must never admit that case.
         mutation = satisfied ? nil : try OperationPlan(offer: offer, policy: policy, state: preState, prediction: plan)
+    }
+
+    /// Homebrew can retain older kegs. An unlinked set has no unambiguous current version.
+    private static func activeVersion(_ formula: HomebrewInventoryFormulaV1) -> String? {
+        if let linked = formula.linkedVersion {
+            return formula.installed.contains { $0.version == linked } ? linked : nil
+        }
+        return formula.installed.count == 1 ? formula.installed.first?.version : nil
     }
 
     static func formula(_ snapshot: HomebrewInventorySnapshotV2, _ identity: String) -> HomebrewInventoryFormulaV1? {
@@ -79,7 +87,7 @@ struct FormulaPlan {
         if job.operation == .uninstall && Self.formula(post, job.target.identity) != nil { return .failed }
         if let candidate {
             guard let installed = Self.formula(post, job.target.identity),
-                installed.installed.contains(where: { $0.version == candidate.version }), !installed.outdated
+                Self.activeVersion(installed) == candidate.version, !installed.outdated
             else { return .failed }
         }
         return .succeeded

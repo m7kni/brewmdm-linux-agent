@@ -49,7 +49,13 @@ fi
 # Switch a link, so that the observer sees the old cache or the new one. Keep the old one for an
 # observation that is still reading it.
 generation=api-$(date +%s)-$$
-previous=$(readlink "$cache/api" || true)
+previous=
+if [ -L "$cache/api" ]; then
+    previous=$(readlink "$cache/api") || {
+        echo 'brewmdm: cannot read the current metadata link. Keeping the previous cache.' >&2
+        exit 1
+    }
+fi
 mv "$work/api" "$cache/$generation"
 chmod -R u=rwX,go=rX "$cache/$generation"
 if [ ! -L "$cache/api" ]; then rm -rf "$cache/api"; fi

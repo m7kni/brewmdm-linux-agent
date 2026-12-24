@@ -32,7 +32,9 @@ final class RunningSigner: Sendable {
         let signingKey = try P256.Signing.PrivateKey(rawRepresentation: key)
         Thread.detachNewThread { [self] in
             let service = SignerService(key: signingKey, peers: EveryPeer(), patienceMilliseconds: 1000)
-            while !isStopping.withLock({ $0 }) { service.serveNext(on: listener) }
+            do {
+                while !isStopping.withLock({ $0 }) { try service.serveNext(on: listener) }
+            } catch { Issue.record(error) }
             ended.signal()
         }
     }
@@ -118,6 +120,8 @@ actor EnrolmentServer: EnrollmentHTTPTransport {
     private let receiptChanges: [String: any Sendable]
     private var isUsed = false
     private var enrolledKeys = Set<String>()
+    var unavailable = false
+    func stopClaims() { unavailable = true }
     private var claimedKey = ""
 
     /// `losing` names the steps whose first answer is lost after the server has acted on the request.
@@ -138,6 +142,7 @@ actor EnrolmentServer: EnrollmentHTTPTransport {
     func createClaim(body: Data) async throws -> EnrollmentHTTPResponse {
         requestCount += 1
         claims.append(body)
+        if unavailable { return try answer(.claim, 500, nil) }
         let claim = try PreauthorisedEnrollmentProtocolV2.decodeClaimInitiationV3(body)
         guard !isUsed, claim.preAuthorization == testToken else {
             return try answer(

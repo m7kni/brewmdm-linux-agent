@@ -9,16 +9,28 @@ import Glibc
 ///
 /// The daemon checks the signer before it sends anything, even the request for the public key, and
 /// again before it accepts the answer. What it learnt on one connection does not count for the next.
-struct LinuxSignerClient: DeviceIdentitySigningKey {
+actor LinuxSignerClient: DeviceIdentitySigningKey {
     private static let controlGroup = "0::/system.slice/brewmdm-signer.service\n"
     private static let publicPointBytes = 65
     private static let signatureBytes = 64
 
-    var socketPath = LinuxSigner.socketPath
-    var trusts: @Sendable (Int32) -> Bool = { connection in
-        SignerPeerFacts(connection: connection).map { LinuxSignerClient.isSigner($0) } ?? false
+    private let socketPath: String
+    private let trusts: @Sendable (Int32) -> Bool
+    private let patienceMilliseconds: Int32
+    // The shared clients can report a local signing failure as a refusal. Remember only the
+    // outcome of the last exchange in this run, never the request or its answer.
+    private(set) var unavailable = false
+
+    init(
+        socketPath: String = LinuxSigner.socketPath,
+        trusts: @escaping @Sendable (Int32) -> Bool = { connection in
+            SignerPeerFacts(connection: connection).map { LinuxSignerClient.isSigner($0) } ?? false
+        }, patienceMilliseconds: Int32 = 10_000
+    ) {
+        self.socketPath = socketPath
+        self.trusts = trusts
+        self.patienceMilliseconds = patienceMilliseconds
     }
-    var patienceMilliseconds: Int32 = 10_000
 
     /// Root alone is not enough: a socket that the service manager opened also belongs to root.
     static func isSigner(_ facts: SignerPeerFacts) -> Bool {
@@ -27,8 +39,10 @@ struct LinuxSignerClient: DeviceIdentitySigningKey {
 
     func publicKeyX963() async throws -> Data {
         guard let point = ask([SignerMessage.version, SignerMessage.publicKey]), point.count == Self.publicPointBytes else {
+            unavailable = true
             throw DeviceIdentityError.publicKeyUnavailable
         }
+        unavailable = false
         return point
     }
 
@@ -37,8 +51,10 @@ struct LinuxSignerClient: DeviceIdentitySigningKey {
         guard let length = UInt8(exactly: name.count) else { throw DeviceIdentityError.signingFailed }
         let request = [SignerMessage.version, SignerMessage.sign, length] + name + [UInt8](message)
         guard let signature = ask(request), signature.count == Self.signatureBytes else {
+            unavailable = true
             throw DeviceIdentityError.signingFailed
         }
+        unavailable = false
         return signature
     }
 

@@ -102,8 +102,8 @@ struct FormulaBrew {
         return try job.candidate(info, dependencies: dependencies)
     }
 
-    func execute(_ job: FormulaJob, approved: FormulaJob.Candidate?, expires: UInt64) throws {
-        guard try resolve(job) == approved, Date().timeIntervalSince1970 < Double(expires) else { throw FormulaJob.Refusal.changed }
+    func execute(_ job: FormulaJob, approved: FormulaJob.Candidate?, lease: Range<UInt64>) throws {
+        guard try resolve(job) == approved, lease.contains(UInt64(max(0, Date().timeIntervalSince1970))) else { throw FormulaJob.Refusal.changed }
         _ = try run(job.arguments, capture: false)
     }
 
