@@ -9,10 +9,13 @@ enum FormulaArchive {
     static let extractor = "/usr/lib/brewmdm/brewmdm-tar"
     static let mount = "/usr/bin/tar"
 
-    static func problem(_ path: String = executable) -> String? {
-        var info = stat()
-        guard stat(path, &info) == 0, info.st_mode & mode_t(S_IFMT) == S_IFREG, access(path, X_OK) == 0 else {
-            return "Formula operations are unavailable because /usr/bin/bsdtar is missing or cannot run."
+    static func problem(_ path: String = executable, wrapper: String = extractor) -> String? {
+        for (file, name) in [(path, executable), (wrapper, extractor)] {
+            var info = stat()
+            // Status runs as root, but the worker runs as a separate service account.
+            guard stat(file, &info) == 0, info.st_mode & mode_t(S_IFMT) == S_IFREG,
+                info.st_mode & mode_t(S_IXOTH) != 0, access(file, X_OK) == 0
+            else { return "Formula operations are unavailable because \(name) is missing or cannot run." }
         }
         return nil
     }
