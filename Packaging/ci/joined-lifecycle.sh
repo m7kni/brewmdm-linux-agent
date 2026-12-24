@@ -21,7 +21,8 @@ work=$(mktemp -d "$RUNNER_TEMP/lifecycle.XXXXXXXX")
 here=$PWD/Packaging/ci
 export COMPOSE_FILE=$here/joined/compose.yaml COMPOSE_PROJECT_NAME=joined-lifecycle COMPOSE_PROGRESS=quiet
 export BREWMDM_PROOF_WORK=$work/stack
-export BREWMDM_PROOF_SERVER_IMAGE=ghcr.io/m7kni/brewmdm-control-plane:main@sha256:ec1e1a89eae86d073bf8a98868e5bead8484241822678149ebd78488067d01a6
+# Use Compose's default pin. The override is for the systemd proof's manual CI input.
+unset BREWMDM_PROOF_SERVER_IMAGE
 stage=setup
 step() {
     stage=$1

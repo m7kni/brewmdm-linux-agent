@@ -37,8 +37,8 @@ services:
         aliases: [mdm.example.test, id.example.test]
 
   control-plane:
-    # The tag moves and the digest does not. Old builds are deleted after 90 days, so keep the digest recent.
-    image: ${BREWMDM_PROOF_SERVER_IMAGE:-ghcr.io/m7kni/brewmdm-control-plane:main@sha256:67d2d80a9d3eb78e7585f8fa7d523d824c104cffed43c2c2755db3c3bfdecab7}
+    # Both joined proofs use this public release's multi-platform index by default.
+    image: ${BREWMDM_PROOF_SERVER_IMAGE:-ghcr.io/m7kni/brewmdm-control-plane:main-fd92657@sha256:20cfc751c4cf83ae2989e35da16a6499b36af23a47431eab4574696423583dae}
     depends_on:
       postgres: {condition: service_healthy}
       provider: {condition: service_started}
