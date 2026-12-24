@@ -30,10 +30,10 @@ restore clock synchronisation. If the server consumed the token, use a fresh one
 
 `brewmdm status` checks that the stored enrolment belongs to this device's key and to the server in the
 settings, and that the [key files](packages.md#the-device-key-signer) are in place with the right owner,
-mode and size. It reads files only, and does not open the private key. It cannot tell you that:
-
-- the private key file has the wrong content, which only the signer finds when it starts;
-- the device was retired on the server, or a [report](#reports) failed.
+mode and size. It also checks the local machine fingerprint and asks systemd about
+scheduled reporting and failed units. It does not open the private key or contact the
+server. Only the signer can check the key contents. For a warning, an old inventory or
+a device that looks offline, see [Check a Linux device](support.md).
 
 ## Reports
 
@@ -123,7 +123,7 @@ It starts no service, runs no Homebrew command and writes no state.
 | Path | Content |
 | --- | --- |
 | `/etc/brewmdm/agent.json` | The server address |
-| `/var/lib/brewmdm` | The signed enrolment, which the `brewmdm` account owns |
+| `/var/lib/brewmdm` | The signed enrolment and, for new enrolments, the local fingerprint in `machine-origin.v1` |
 | `/var/lib/brewmdm-identity` | The [device key](packages.md#the-device-key-signer), which only root can read |
 | `/var/lib/brewmdm-report` | The prepared report and its upload attempt, retained across restarts |
 | `/run/brewmdm-report` | The last observation, until the next one or a restart |

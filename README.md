@@ -95,6 +95,7 @@ Native CI proves offline observation on amd64 and arm64 with synthetic Homebrew.
 
 - [Observe Homebrew on Linux](docs/observe.md) - execution boundary, Homebrew 7 staged API cache, and failure semantics
 - [Enrol a Linux machine](docs/enrol.md) - tokens, what enrolment stores, and how to start again
+- [Check a Linux device](docs/support.md) - offline devices, stale reports and copied images
 - [Native Linux packages](docs/packages.md) - `.deb` and `.rpm` packaging, systemd unit hardening, and service lifecycle
 - [Dependency pinning](docs/dependency-pinning.md) - immutable lockstep contract across protocol, agent core, and this agent
 - [Contributing](CONTRIBUTING.md) - contributor workflow and pull request checks
