@@ -55,7 +55,7 @@ jobs:
 
       - name: Install just
         id: just
-        uses: rknightion/.github/.github/actions/setup-just@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
+        uses: rknightion/.github/.github/actions/setup-just@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
 
       - name: Resolve a release tag once for both native builds
         id: release
@@ -83,7 +83,7 @@ jobs:
           git -C "$manifest_checkout" remote remove origin
           test "$(git -C "$manifest_checkout" rev-parse HEAD)" = "$GITHUB_SHA"
 
-      - uses: rknightion/.github/.github/actions/setup-uv@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
+      - uses: rknightion/.github/.github/actions/setup-uv@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
 
       - name: Prepare the managed policy interpreter
         id: python
@@ -213,7 +213,7 @@ jobs:
           persist-credentials: false
 
       - name: Install just
-        uses: rknightion/.github/.github/actions/setup-just@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
+        uses: rknightion/.github/.github/actions/setup-just@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
 
       - name: Require notices in the tagged source
         if: needs.native-checks.outputs.tag != ''
@@ -232,7 +232,7 @@ jobs:
             *) echo 'Docker server does not match the native matrix leg' >&2; exit 1 ;;
           esac
 
-      - uses: rknightion/.github/.github/actions/setup-uv@282c2e532e9f25650b5e4e9d45ccd67b64c02fab # v1.64.2
+      - uses: rknightion/.github/.github/actions/setup-uv@848b7e8bd695d80eee75a85dab9ed7deb7db140f # v1.64.3
 
       - name: Prepare the managed pin reader interpreter
         timeout-minutes: 5
