@@ -20,17 +20,16 @@ enforcement is not yet implemented.
 | Capability | Status | Details |
 | --- | --- | --- |
 | Local Homebrew formula observation | Implemented | `brewmdm observe` (v1 default and `--format=v2`) via fixed read-only probes; see [Observe Homebrew on Linux](docs/observe.md) |
-| Native packages and systemd service | CI-verified (unpublished) | `.deb` and `.rpm` packaging with hardened `brewmdm.service` on amd64 and arm64; see [Native Linux packages](docs/packages.md) |
-| Enrolment | Implemented (unpublished) | `brewmdm enrol` with an enrolment token; see [Enrol a Linux machine](docs/enrol.md) |
-| Authenticated reporting | Implemented (unpublished) | An enrolled machine reports its inventory every hour; see [Reports](docs/enrol.md#reports) |
+| Native packages and systemd service | Implemented | `.deb` and `.rpm` packaging with hardened `brewmdm.service` on amd64 and arm64; see [Native Linux packages](docs/packages.md) |
+| Enrolment | Implemented | `brewmdm enrol` with an enrolment token; see [Enrol a Linux machine](docs/enrol.md) |
+| Authenticated reporting | Implemented | An enrolled machine reports its inventory every hour; see [Reports](docs/enrol.md#reports) |
 | Ubuntu security updates | Local preview | Run [`brewmdm updates`](docs/packages.md#check-for-ubuntu-security-updates) as an ordinary user on Ubuntu 24.04 with the native package installed. |
 | Policy enforcement | Planned | Tracked in [#6](https://github.com/m7kni/brewmdm-linux-agent/issues/6); depends on a proven observation path |
 
 ## Usage
 
-There is no published package repository or signed download yet. For a disposable test machine,
-follow the [package guide](docs/packages.md#install-a-test-package) to install a local build,
-check the service and enrol. Run the observation commands below as an ordinary user.
+Follow the [package guide](docs/packages.md#download-and-verify-a-package) to verify a release
+download, install the agent, check the service and enrol. Run the observation commands below as an ordinary user.
 
 ```sh
 # List formulae, installed versions and Linux bottle availability from the local catalogue
