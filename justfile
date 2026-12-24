@@ -110,6 +110,11 @@ policy-check *args:
 test-release:
     @python3 -B Packaging/ci/release_test.py
 
+# Exercise the package notice gate without downloading sources.
+[group('check')]
+test-notices:
+    @python3 -B Packaging/ci/notices_test.py
+
 # Parse the Swift package manifest.
 [group('check')]
 [no-exit-message]
@@ -158,7 +163,7 @@ _ci-policy-python:
     test "$actual" = "Python $version"
 
 [private]
-_ci-host: fmt-check test policy-check hygiene-check test-release
+_ci-host: fmt-check test policy-check hygiene-check test-release test-notices
 
 # Stream only lint inputs; no runner paths, dependency checkouts or credentials enter the containers.
 [private]
