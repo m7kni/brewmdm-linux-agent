@@ -400,6 +400,29 @@ extension FormulaExecutorTests {
         }
     }
 
+    @Test("The worker must resolve the same removal before execution", arguments: [false, true])
+    func removalHandshake(_ retained: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let offer = try host.offer(.uninstall, formulaReader: true)
+        let harness = try Harness(root: machine.root, offer: offer, policy: policy)
+        harness.retainedKeg = retained
+        let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: harness.observe())
+        let terms = try store.catalogueTerms(policy, inventory: snapshot, at: Date(timeIntervalSince1970: Double(now)))
+        var planned: FormulaJob?
+        let plan = try FormulaPlan(offer: offer, terms: terms, inventory: snapshot) { job in
+            planned = job
+            return nil
+        }
+        #expect(planned == plan.job)
+        #expect(plan.job.removeAllVersions == retained)
+    }
+
     @Test("Removing a formula includes retained versions and fails if any keg remains", arguments: [false, true])
     func retainedKegs(_ remaining: Bool) async throws {
         let machine = try Machine()
