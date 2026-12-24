@@ -77,6 +77,11 @@ effective policy. If trust is missing, the policy is unavailable or either input
 the preview checks, inventory and outdated facts still report without catalogue details.
 The daemon does not acknowledge application, start Homebrew or change packages.
 
+The sender keeps one prepared report in `/var/lib/brewmdm-report`. Restarting the
+agent sends the same bytes for that collection time, even if policy has changed.
+If the stored report is damaged after an upload attempt, collect a new observation
+with `sudo systemctl start brewmdm-report.service`. Leave the state files in place.
+
 ## Preview a signed formula policy
 
 Use this offline comparison on an enrolled host where the `brewmdm` service account owns

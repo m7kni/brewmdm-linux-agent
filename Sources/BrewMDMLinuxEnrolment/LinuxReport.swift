@@ -24,6 +24,7 @@ struct LinuxReport {
     static let name = "snapshot.json"
 
     var directory = Self.directory
+    var reports = LinuxBindingStore(directory: "/var/lib/brewmdm-report")
     var owner: uid_t = 0
     var settings = AgentSettings.directory
     let key: any DeviceIdentitySigningKey
@@ -36,16 +37,14 @@ struct LinuxReport {
 
     /// Returns only when the server has the observation and the facts.
     func send(for device: DeviceEnrollmentBindingV5) async throws(AgentOutcome) {
-        let observation = try Self.readSnapshot(directory: directory, owner: owner)
         let session = KeptSession(
             client: DeviceSessionClient(
                 instanceId: device.instanceId, deviceId: device.deviceId, keyId: device.keyId,
                 proofBuilder: DeviceIdentityProofBuilder(signingKey: key), transport: transport,
                 idempotencyKey: { UUID().uuidString.lowercased() }))
-        // Freeze the projection before retries. A changed policy must never change a replay.
-        let snapshot = try await scoped(observation, device: device, session: session)
+        let prepared = try await prepare(device: device, session: session)
         let client = HomebrewInventoryReportClient(
-            collect: { snapshot }, sessionAcquirer: session, transport: transport, sleep: pause)
+            collect: { prepared.snapshot }, sessionAcquirer: session, transport: prepared, sleep: pause)
         do {
             _ = try await client.report()
         } catch {
@@ -54,6 +53,21 @@ struct LinuxReport {
         // A machine that the record cannot describe still reports its packages.
         guard let body = facts.encoded(at: now()) else { return }
         try await sendFacts(body, session: session)
+    }
+
+    private func prepare(device: DeviceEnrollmentBindingV5, session: KeptSession) async throws(AgentOutcome) -> PreparedInventory {
+        do {
+            let folder = try reports.openDirectory()
+            defer { close(folder) }
+            guard flock(folder, LOCK_EX | LOCK_NB) == 0 else { throw AgentFiles.Unusable() }
+            let observation = try Self.readSnapshot(directory: directory, owner: owner)
+            let key = PreparedInventory.Key(device: device, observation: observation)
+            if let saved = try PreparedInventory.read(for: key, in: folder, owner: reports.owner, transport: transport) { return saved }
+            let snapshot = try await scoped(observation, device: device, session: session)
+            return try PreparedInventory.save(snapshot, for: key, in: folder, transport: transport)
+        } catch {
+            throw .unusableObservation
+        }
     }
 
     /// The console presents catalogue rows as policy terms. An installed package is not necessarily

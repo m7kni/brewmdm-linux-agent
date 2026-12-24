@@ -46,7 +46,7 @@ struct LinuxBindingStore {
             && AgentFiles.isAbsent(AgentFiles.temporaryName(Self.name), in: descriptor)
     }
 
-    private func openDirectory() throws(AgentOutcome) -> Int32 {
+    func openDirectory() throws(AgentOutcome) -> Int32 {
         let descriptor = AgentFiles.openDirectory(directory)
         guard descriptor >= 0 else { throw .unsafeStart }
         var status = stat()

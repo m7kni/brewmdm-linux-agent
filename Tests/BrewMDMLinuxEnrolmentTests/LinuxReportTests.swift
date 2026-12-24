@@ -37,6 +37,27 @@ struct LinuxReportTests {
         #expect(try HomebrewInventoryConformance.decodeSnapshotV2(from: last).content.catalogueMetadata.isEmpty)
     }
 
+    @Test("Damage after an attempted upload blocks reprojection until the observer supplies a new snapshot")
+    func damagedInventory() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        let directory = machine.root + "/prepared"
+        try #require(mkdir(directory, 0o700) == 0)
+        let file = URL(fileURLWithPath: directory + "/" + PreparedInventory.name)
+        try Data("interrupted".utf8).write(to: file)
+        try #require(chmod(file.path, 0o600) == 0)
+        let first = try observation(minute: 0, homebrew: "7.0.0")
+        #expect(try await machine.report(first, to: server) == .enrolled)
+        try Data("damaged".utf8).write(to: file)
+        #expect(try await machine.report(bytes: nil, to: server) == .unusableObservation)
+        try FileManager.default.removeItem(at: file)
+        #expect(try await machine.report(bytes: nil, to: server) == .unusableObservation)
+        #expect(try await machine.report(observation(minute: 0, homebrew: "7.0.1"), to: server) == .unusableObservation)
+        #expect(await server.uploads.count == 1)
+        #expect(try await machine.report(observation(minute: 1, homebrew: "7.0.1"), to: server) == .enrolled)
+        #expect(await server.stored.count == 2)
+    }
+
     @Test("Only verified policy terms carry the installed formula catalogue through the device session")
     func scopesCatalogue() async throws {
         let (machine, server) = try await enrolledMachine()
@@ -389,6 +410,8 @@ extension Machine {
     /// What the daemon does after the report service has started it.
     fileprivate func report(bytes: Data?, mode: mode_t = 0o640, to server: ReportServer, capacity: LinuxCapacity? = nil) async throws -> AgentOutcome {
         let directory = root + "/report"
+        let reports = LinuxBindingStore(directory: root + "/prepared", isPersistent: { _ in true })
+        try #require(mkdir(reports.directory, 0o700) == 0 || errno == EEXIST)
         try #require(mkdir(directory, 0o750) == 0 || errno == EEXIST)
         if let bytes {
             let file = directory + "/" + LinuxReport.name
@@ -405,7 +428,7 @@ extension Machine {
         try Data("ID=ubuntu\nVERSION_ID=\"24.04\"\n".utf8).write(to: URL(fileURLWithPath: root + "/os-release"))
         do {
             try await LinuxReport(
-                directory: directory, owner: geteuid(), settings: root + "/settings", key: key, transport: server, facts: facts,
+                directory: directory, reports: reports, owner: geteuid(), settings: root + "/settings", key: key, transport: server, facts: facts,
                 now: { Date(timeIntervalSince1970: TimeInterval(now)) }, pause: { _ in }
             ).send(for: device)
             return .enrolled
