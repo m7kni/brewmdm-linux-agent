@@ -200,8 +200,10 @@ time.sleep(30)
         # Only the manager's journal distinguishes it from an earlier report.
         guest = Path(__file__).with_name("lifecycle-guest.sh")
         script = r"""
-set -euo pipefail
-say() { echo "$1"; }
+set -Eeuo pipefail
+exec 3>&1
+say() { echo "$1" >&3; }
+trap 'say "failed line $LINENO exit $?"' ERR
 sleep() { :; }
 seq() { echo 1; }
 systemctl() {
@@ -218,7 +220,9 @@ journalctl() {
         *--show-cursor*) test ! -e started && echo '-- cursor: initial' ;;
         *--after-cursor=initial*"_PID=1 UNIT=brewmdm-agent.service JOB_TYPE=start"*JOB_RESULT*)
             test -e started && echo "$job" ;;
-        *"-u brewmdm-agent"*) echo 'private data'; echo 'The machine ID is missing or changed. Reporting stopped.' ;;
+        *"-u brewmdm-agent"*)
+            echo 'private data'
+            if [[ $status == 26 ]]; then echo 'The machine ID is missing or changed. Reporting stopped.'; fi ;;
         *--sync*) : ;;
         *) echo done ;;
     esac
@@ -234,7 +238,10 @@ report "$expected"
     def test_report_survives_unloaded_agent_and_requires_fresh_completion(self):
         run = self.guest_report("done")
         self.assertEqual(run.returncode, 0, run.stderr)
-        self.assertNotEqual(self.guest_report("").returncode, 0)
+        missing = self.guest_report("")
+        self.assertNotEqual(missing.returncode, 0)
+        with self.assertRaisesRegex(RuntimeError, "job missing.*brewmdm-agent exit 0 result success"):
+            self.replay(self.events[:2] + missing.stdout.splitlines())
         self.assertNotEqual(self.guest_report("failed").returncode, 0)
         self.assertEqual(self.guest_report("failed", 77, 77).returncode, 0)
         self.assertNotEqual(self.guest_report("done", 77, 77).returncode, 0)
