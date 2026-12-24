@@ -87,6 +87,9 @@ extension FormulaExecutorTests {
         var refusals = 0
         var satisfied = false
         var missingAfterExit = false
+        var retainedKeg = false
+        var leaveOlderKeg = false
+        var launchedArguments: [String] = []
         var headAfterStart: Data?
         var started = false
 
@@ -105,6 +108,7 @@ extension FormulaExecutorTests {
                     "deps --full-name --formula --include-implicit -- homebrew/core/tree") test ! -f '\(root)/implicit' || echo gdbm ;;
                     "uses --installed --recursive -- homebrew/core/tree") exit 0 ;;
                     "upgrade --formula --force-bottle -- homebrew/core/tree") echo tree >> '\(marker)' ;;
+                    "uninstall --formula --force -- homebrew/core/tree") echo tree >> '\(marker)' ;;
                     "uninstall --formula -- homebrew/core/tree") echo tree >> '\(marker)' ;;
                     "install --formula --force-bottle -- homebrew/core/tree") echo tree >> '\(marker)' ;;
                     *) exit 42 ;;
@@ -124,7 +128,13 @@ extension FormulaExecutorTests {
             if offer.operation == .upgrade && launches == 0 && !satisfied {
                 return try LinuxReportTests().homebrew(installed: "2.2.0", at: clock)
             }
-            let present = offer.operation == .uninstall ? launches == 0 && !satisfied : satisfied || (launches > 0 && !missingAfterExit)
+            if retainedKeg && launches == 0 {
+                value.content.installed.formulae[0].installed.insert(.init(version: "2.2.0", installedOnRequest: true), at: 0)
+            }
+            let present =
+                offer.operation == .uninstall
+                ? (launches == 0 && !satisfied) || leaveOlderKeg
+                : satisfied || (launches > 0 && !missingAfterExit)
             if present { value.content.installed.formulae[0].outdated = false } else { value.content.installed.formulae = [] }
             value.contentHash = try HomebrewInventoryConformance.contentHash(for: value.content)
             return try LinuxPolicyStore.encoded(value) + Data("\n".utf8)
@@ -190,6 +200,7 @@ extension FormulaExecutorTests {
                     return try self.brew.resolve(job)
                 },
                 launch: { job, candidate, _ in
+                    self.launchedArguments = job.arguments
                     #expect(try store.recover()?.pending?.events.count == 4)
                     if geteuid() == 0 {
                         #expect(throws: FormulaJob.Refusal.unavailable) { try self.brew.execute(job, approved: candidate, expires: UInt64.max) }
@@ -220,6 +231,24 @@ extension FormulaExecutorTests {
         try await harness.run(store)
         #expect(harness.launches == (satisfied ? 0 : 1))
         #expect(harness.outcomes == [.executedContained])
+        #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("Removing a formula includes retained versions and fails if any keg remains", arguments: [false, true])
+    func retainedKegs(_ remaining: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(.uninstall, formulaReader: true), policy: policy)
+        harness.retainedKeg = true
+        harness.leaveOlderKeg = remaining
+        try await harness.run(store)
+        #expect(harness.launchedArguments == ["uninstall", "--formula", "--force", "--", "homebrew/core/tree"])
+        #expect(harness.outcomes == [remaining ? .executionFailedContained : .executedContained])
         #expect(try store.recover()?.pending == nil)
     }
 
