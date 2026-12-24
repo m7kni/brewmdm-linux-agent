@@ -98,13 +98,17 @@ struct EnrolmentCommandTests {
 
     @Test("Each ending of the service has its own explanation")
     func explainsEveryOutcome() throws {
-        let host = try Host()
-        defer { host.remove() }
+        // A concurrently forked child can hold a duplicate of the previous lock until exec.
+        // Each outcome describes a separate enrolment, so give each its own request directory.
         for outcome in AgentOutcome.allCases where outcome != .enrolled {
+            let host = try Host()
+            defer { host.remove() }
             let command = try host.command(token: testToken, exit: outcome.rawValue)
             #expect(throws: EnrolmentCommand.Problem(text: outcome.explanation)) { try command.enrol(arguments) }
         }
         // The service did not run, so its last status says nothing.
+        let host = try Host()
+        defer { host.remove() }
         let error = #expect(throws: EnrolmentCommand.Problem.self) {
             try host.command(token: testToken, exit: -1).enrol(arguments)
         }

@@ -10,6 +10,8 @@ unit=/usr/lib/systemd/system/brewmdm.service
 signer_unit=/usr/lib/systemd/system/brewmdm-signer.service
 agent_unit=/usr/lib/systemd/system/brewmdm-agent.service
 report_unit=/usr/lib/systemd/system/brewmdm-report.service
+worker_unit=/usr/lib/systemd/system/brewmdm-formula.service
+inspect_unit=/usr/lib/systemd/system/brewmdm-inspect.service
 report_timer=/usr/lib/systemd/system/brewmdm-report.timer
 sysusers=/usr/lib/sysusers.d/brewmdm.conf
 refresh_unit=/usr/lib/systemd/system/brewmdm-refresh@.service
@@ -97,9 +99,37 @@ assert_installed() {
         echo 'A program other than the daemon links the network library' >&2
         exit 1
     fi
-    systemd-analyze verify "$unit" "$signer_unit" "$agent_unit" "$report_unit" "$report_timer"
+    systemd-analyze verify "$unit" "$signer_unit" "$agent_unit" "$report_unit" "$report_timer" "$worker_unit" "$inspect_unit"
+    test "$("$cli" status --formula-operations)" = 'Formula operations are disabled in this build.'
+    test "$(stat -c '%U:%G %a' /run/brewmdm-prefix.lock)" = 'root:brewmdm-prefix 440'
+    for service in "$worker_unit" "$report_unit" /usr/lib/systemd/system/brewmdm-refresh@.service; do
+        grep -Fxq 'SupplementaryGroups=brewmdm-prefix' "$service"
+    done
+    grep -Fxq 'ExecStart=/usr/bin/brewmdm formula-service' "$worker_unit"
+    grep -Fxq 'ExecStart=/usr/bin/brewmdm inspection-service' "$inspect_unit"
+    if grep -q '^ConditionFileIsExecutable=' "$worker_unit" "$inspect_unit"; then
+        echo 'Only the service accounts can check the executable in the Homebrew prefix' >&2
+        exit 1
+    fi
+    test -z "$(getent group brewmdm-prefix | cut -d: -f4)"
+    if grep -q brewmdm-prefix "$agent_unit" "$inspect_unit"; then
+        echo 'The agent and inventory service must not receive the prefix lock group' >&2
+        exit 1
+    fi
+    grep -Fxq 'SystemCallFilter=@system-service landlock_create_ruleset landlock_add_rule landlock_restrict_self' "$worker_unit"
+    grep -Fxq 'ProtectHome=tmpfs' /usr/lib/systemd/system/brewmdm-refresh@.service
+    grep -Fxq 'BindReadOnlyPaths=-/home/linuxbrew/.linuxbrew' /usr/lib/systemd/system/brewmdm-refresh@.service
+    for account in brewmdm-formula brewmdm-inspect; do
+        test "$(id -u "$account")" != 0
+        test "$(id -u "$account")" != "$(id -u brewmdm)"
+        test "$(stat -c '%U:%G %a' "/run/$account")" = "$account:brewmdm 2750"
+        grep -Fxq "User=$account" "/usr/lib/systemd/system/$account.service"
+    done
+    test "$(id -u brewmdm-formula)" != "$(id -u brewmdm-inspect)"
+    grep -Fxq 'PrivateNetwork=yes' "$inspect_unit"
+    grep -Fxq 'BindReadOnlyPaths=/home/linuxbrew/.linuxbrew' "$inspect_unit"
     confinement "$unit" >observer.settings
-    confinement "$report_unit" | cmp observer.settings -
+    confinement "$report_unit" | grep -vxF SupplementaryGroups=brewmdm-prefix | cmp observer.settings -
     test "$(readlink -f /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer)" = "$report_timer"
     test "$(stat -c '%U:%G %a %s' /run/brewmdm-report/snapshot.json)" = 'root:brewmdm 640 0'
     test "$(systemctl --root=/ is-enabled brewmdm.service)" = static
@@ -170,7 +200,7 @@ group=$(awk -F= '$1 == "Group" {print $2}' "$unit")
 read -r executable verb extra <<< "$(awk -F= '$1 == "ExecStart" {print $2}' "$unit")"
 test "$user:$group:$executable:$verb:${extra:-}" = "brewmdm:brewmdm:$cli:observe:"
 observe() {
-    setpriv --reuid "$user" --regid "$group" --clear-groups --no-new-privs \
+    setpriv --reuid "$user" --regid "$group" --groups brewmdm-prefix --no-new-privs \
         timeout --kill-after=2s 30s "$executable" "$verb" "$@"
 }
 if observe >out 2>err; then
@@ -186,6 +216,9 @@ setpriv --reuid nobody --regid "$(id -g nobody)" --clear-groups --no-new-privs \
 test ! -e /work/test-cache
 
 install -D -m 0555 brew.fixture /home/linuxbrew/.linuxbrew/bin/brew
+setpriv --reuid "$user" --regid "$group" --clear-groups --no-new-privs "$executable" observe >personal 2>warning
+grep -Fx 'The prefix lock is unavailable. This observation can overlap a package change.' warning
+grep -Fq '"contentHash":' personal
 observe >out 2>err
 test ! -s err
 test "$(wc -l <out)" -eq 1
@@ -324,7 +357,7 @@ systemd-analyze verify "brewmdm-refresh@$owner.service" "brewmdm-refresh@$owner.
 touch /work/empty-refresh
 install -d -o "$owner" /work/test-cache
 refresh() {
-    setpriv --reuid "$owner" --regid "$(id -g "$owner")" --clear-groups --no-new-privs \
+    setpriv --reuid "$owner" --regid "$(id -g "$owner")" --groups brewmdm-prefix --no-new-privs \
         env CACHE_DIRECTORY=/work/test-cache "$refresh_command"
 }
 refresh
@@ -393,6 +426,8 @@ test ! -L "$cli"
 test ! -e "$unit"
 test ! -e "$signer_unit"
 test ! -e "$agent_unit"
+test ! -e "$worker_unit"
+test ! -e "$inspect_unit"
 test ! -e "$report_unit"
 test ! -L /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer
 test ! -e "$sysusers"

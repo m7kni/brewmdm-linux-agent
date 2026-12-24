@@ -39,7 +39,7 @@ if [ "$1" -eq 1 ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi
 if [ "$1" -eq 0 ]; then
     /usr/lib/brewmdm/brewmdm-refresh-timer disable
     # The device key stays in /var/lib/brewmdm-identity.
-    if [ -d /run/systemd/system ]; then systemctl stop brewmdm-report.timer brewmdm-report.service brewmdm-agent.service brewmdm-signer.service; fi
+    if [ -d /run/systemd/system ]; then systemctl stop brewmdm-report.timer brewmdm-report.service brewmdm-agent.service brewmdm-formula.service brewmdm-inspect.service brewmdm-signer.service; fi
 fi
 
 %files
@@ -50,6 +50,8 @@ fi
 /usr/lib/brewmdm
 /usr/lib/systemd/system/brewmdm.service
 /usr/lib/systemd/system/brewmdm-agent.service
+/usr/lib/systemd/system/brewmdm-formula.service
+/usr/lib/systemd/system/brewmdm-inspect.service
 /usr/lib/systemd/system/brewmdm-signer.service
 /usr/lib/systemd/system/brewmdm-report.service
 /usr/lib/systemd/system/brewmdm-report.timer

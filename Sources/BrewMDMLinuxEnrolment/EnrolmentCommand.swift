@@ -13,7 +13,7 @@ package struct EnrolmentCommand {
         Usage: brewmdm observe
                brewmdm formulae [--outdated]
                brewmdm enrol --server URL [--name NAME] [--token-file FILE]
-               brewmdm status
+               brewmdm status [--formula-operations]
                brewmdm preview < effective-policy.json
 
         """
@@ -64,6 +64,15 @@ package struct EnrolmentCommand {
             let text: String
             if arguments == ["status"] {
                 text = try status()
+            } else if arguments == ["status", "--formula-operations"] {
+                guard geteuid() == 0 else { throw Problem(text: "Run this command as root.") }
+                if !FormulaRuntime.released {
+                    text = "Formula operations are disabled in this build."
+                } else if FormulaRuntime.enabled(in: settingsDirectory) {
+                    text = "New formula operations are allowed locally. Each report checks the policy and services."
+                } else {
+                    text = "New formula operations are disabled locally. Pending results can still be reported."
+                }
             } else if arguments == ["preview"] {
                 text = try preview()
             } else if arguments.first == "enrol" {

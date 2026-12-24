@@ -109,6 +109,26 @@ sudo brewmdm status
 
 Upgrading starts the report timer even if you previously stopped it.
 
+## Check or stop formula operations
+
+Run `sudo brewmdm status --formula-operations` to see whether the build and the local
+settings allow new requests. This build keeps formula operations disabled. Reports and
+metadata refreshes continue.
+
+On a build with the feature enabled, create a stop file as root to prevent new work.
+Leave reporting and both formula services available so the agent can check the result of
+a change that already started.
+
+```sh
+sudo touch /etc/brewmdm/disable-formula-operations
+sudo brewmdm status --formula-operations
+```
+
+Remove the stop file to allow requests at the next report. The agent still needs signed
+policy, the packaged services and a prefix owned by `brewmdm-formula`. A personal
+`brewmdm observe` can run without the service lock. If it warns about an overlapping
+change, repeat the observation after the change finishes.
+
 ## Check for Ubuntu security updates
 
 On Ubuntu 24.04, run the packaged command as an ordinary user. No enrolment or Homebrew

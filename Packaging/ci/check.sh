@@ -110,7 +110,7 @@ for venue in deb rpm deb-resolute; do
             exec > "$BREWMDM_CI_PACKAGE_OUTPUT/$package"
         fi
         tar -cf - -C "$work" runtime packages -C "$work/input" brewmdm brewmdm-agent brewmdm-signer \
-            -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer brewmdm.conf brewmdm-tmpfiles.conf deb-postinst deb-prerm brewmdm.spec \
+            -C "$source" build.sh brewmdm-launcher brewmdm.service brewmdm-formula.service brewmdm-inspect.service brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer brewmdm.conf brewmdm-tmpfiles.conf deb-postinst deb-prerm brewmdm.spec \
             'brewmdm-refresh@.service' 'brewmdm-refresh@.timer' brewmdm-refresh-cache brewmdm-refresh-timer updates.py \
             -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture updates-test.py \
             | docker run --rm -i --pull=never --network none --security-opt no-new-privileges \

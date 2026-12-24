@@ -54,7 +54,7 @@ test ! -s usage.out
 printf '%s\n' 'Usage: brewmdm observe' \
     '       brewmdm formulae [--outdated]' \
     '       brewmdm enrol --server URL [--name NAME] [--token-file FILE]' \
-    '       brewmdm status' \
+    '       brewmdm status [--formula-operations]' \
     '       brewmdm preview < effective-policy.json' | cmp - usage.err
 
 echo 'Check stdout for a fresh, conformant snapshot of the fixture inventory'

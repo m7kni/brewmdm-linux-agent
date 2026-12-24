@@ -11,6 +11,16 @@ import Testing
 
 @Suite("Reports of an enrolled device")
 struct LinuxReportTests {
+    @Test("A build without formula operations refuses the runtime before opening a channel")
+    func unreleasedReader() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        let device = try await machine.open(EnrolmentServer())
+        let key = LinuxSignerClient(socketPath: machine.signer.path, trusts: { _ in true })
+        let report = LinuxReport(state: machine.store, key: key, transport: server)
+        #expect(throws: FormulaRuntime.Unreleased.self) { try FormulaRuntime(report: report, device: device) }
+    }
+
     @Test("Two daemon starts send the same bytes for one observation even if policy disappears")
     func replaysPreparedInventory() async throws {
         let (machine, server) = try await enrolledMachine()

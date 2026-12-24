@@ -14,6 +14,9 @@ if [ "$(id -u)" -eq 0 ] || [ "$(id -un)" != "$(stat -c %U "$prefix")" ]; then
     exit 1
 fi
 
+# Do not replace the observer's metadata while a formula is being planned or run.
+exec 9</run/brewmdm-prefix.lock
+flock -x -w 60 9
 umask 022
 mkdir -p "$cache"
 rm -rf "$cache"/work.*

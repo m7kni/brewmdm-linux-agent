@@ -39,9 +39,10 @@ struct LinuxPolicyStoreTests {
 
         func offer(
             _ operation: HomebrewPolicyOperationV1 = .install, kind: HomebrewPackageKindV1 = .formula,
-            id: String = UUID().uuidString.lowercased()
+            id: String = UUID().uuidString.lowercased(), formulaReader: Bool = false
         ) throws -> OperationOfferV1 {
-            let store = try open()
+            var store = try open()
+            store.formulaReader = formulaReader
             let identity = try #require(try store.recover()?.floor.identity)
             return try buildOperationOfferV1(
                 OperationOfferDraftV1(
@@ -50,6 +51,33 @@ struct LinuxPolicyStoreTests {
                     target: HomebrewPackageReferenceV1(kind: kind, identity: kind == .formula ? "homebrew/core/tree" : "homebrew/cask/app"),
                     policyIdentity: identity, offeredAt: now, leaseExpiresAt: now + 1))
         }
+    }
+
+    @Test("Recovery waits for a writer descriptor held briefly after close")
+    func inheritedWriter() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let device = try await machine.open(EnrolmentServer(), request: testRequest)
+        let authority = PreviewAuthority(device: device)
+        let store = try Host(machine, authority).accept(authority.policy())
+
+        // Model a duplicate held until exec without inheriting other tests' descriptors.
+        let directory = try machine.store.openDirectory()
+        guard flock(directory, LOCK_EX | LOCK_NB) == 0 else {
+            close(directory)
+            throw Refusal.busy
+        }
+        let duplicate = dup(directory)
+        close(directory)
+        try #require(duplicate >= 0)
+        let released = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            usleep(20_000)
+            close(duplicate)
+            released.signal()
+        }
+        #expect(try store.recover() != nil)
+        released.wait()
     }
 
     @Test("The signed floor survives restart and rejects a replay, conflicting revision, downgrade or replacement root")
