@@ -32,6 +32,13 @@ swift_gate := '''
     fi
     swiftpm test
     if [[ ${3:-} == observe-proof ]]; then
+        # The worker refuses root before reaching the final launch deadline.
+        # Run the same suite as an ordinary user too, using the pinned Swift image.
+        if [[ $(id -u) == 0 ]]; then
+            tests=$(swiftpm build --show-bin-path)
+            setpriv --reuid=65534 --regid=65534 --clear-groups --no-new-privs \
+                "$tests/BrewMDMLinuxEnrolmentTests-test-runner" --testing-library swift-testing --filter FormulaExecutorTests
+        fi
         # Swift writes verbose commands to stdout and linker traces to stderr.
         # Mixing the streams can splice a compiler command into an input path.
         mkdir "$work/traces"
