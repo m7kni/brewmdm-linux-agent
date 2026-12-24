@@ -76,12 +76,13 @@ public enum LinuxHomebrewObservation {
     }
 
     enum Unavailable: Error, Equatable, CustomStringConvertible {
-        case rootAccount, homebrew, staleMetadata, version, inventory, output
+        case rootAccount, homebrew, staleMetadata, futureMetadata, version, inventory, output
 
         var description: String {
             switch self {
             case .rootAccount: "observation must run as an unprivileged account"
             case .homebrew: "Homebrew is not executable at the default Linux prefix"
+            case .futureMetadata: "staged Homebrew metadata is dated in the future"
             case .staleMetadata: "staged Homebrew metadata is more than seven days old"
             case .version: "Homebrew version could not be read"
             case .inventory: "Homebrew inventory could not be read or was incomplete"
@@ -304,10 +305,10 @@ public enum LinuxHomebrewObservation {
         let indexes = ((try? files.contentsOfDirectory(atPath: directory)) ?? [])
             .filter { $0.hasPrefix("packages.") && $0.hasSuffix(".jws.json") }
         // For an unfamiliar naming scheme require every candidate to be fresh.
-        let oldest = (indexes.contains(native) ? [native] : indexes)
+        let dates = (indexes.contains(native) ? [native] : indexes)
             .compactMap { (try? files.attributesOfItem(atPath: "\(directory)/\($0)"))?[.modificationDate] as? Date }
-            .min()
-        if let oldest, date.timeIntervalSince(oldest) > maximumMetadataAge { throw Unavailable.staleMetadata }
+        if dates.contains(where: { date.timeIntervalSince($0) > maximumMetadataAge }) { throw Unavailable.staleMetadata }
+        if dates.contains(where: { $0 > date }) { throw Unavailable.futureMetadata }
     }
 
     private static func capture(_ probe: Probe, environment: [String: String]) throws -> Data {

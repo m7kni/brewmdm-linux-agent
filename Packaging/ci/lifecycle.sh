@@ -170,7 +170,7 @@ if [[ -z $4 && $version == 0.0.2 ]]; then
     check_version "$previous"
     enrolment | cmp before-upgrade -
     if [[ $format == deb ]]; then
-        dpkg --unpack "packages/brewmdm_${version}_$(dpkg --print-architecture).deb"
+        dpkg --path-include='/usr/share/doc/brewmdm/*' --unpack "packages/brewmdm_${version}_$(dpkg --print-architecture).deb"
         test "$(dpkg-query -W -f='${db:Status-Status}' brewmdm)" = unpacked
         check_version "$version"
         enrolment | cmp before-upgrade -

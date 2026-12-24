@@ -41,6 +41,8 @@ swift_gate := '''
         install -D -m 0555 "$bin/brewmdm" "$work/proof/brewmdm"
         install -m 0555 "$bin/brewmdm-agent" "$bin/brewmdm-signer" "$work/proof/"
 
+        # Preserve the checkout that supplied the binaries, even if packaging happens later.
+        printf '%s\n' "$4" > "$work/proof/source-commit"
         python3 -I Packaging/ci/notices.py "$work/link.log" "$work/proof"
 
         # Build the verifier only after saving the release binary from the unmodified manifest.
@@ -51,7 +53,7 @@ swift_gate := '''
         swiftpm build -c release --product ObserveProofVerifier
         cmp Package.resolved "$work/Package.resolved"
         install -m 0555 "$bin/ObserveProofVerifier" "$work/proof/verify"
-        tar -cf - -C "$work/proof" brewmdm brewmdm-agent brewmdm-signer THIRD-PARTY-NOTICES verify -C "$PWD/.github/linux-observe" proof.sh >&3
+        tar -cf - -C "$work/proof" brewmdm brewmdm-agent brewmdm-signer source-commit THIRD-PARTY-NOTICES verify -C "$PWD/.github/linux-observe" proof.sh >&3
     else
         swiftpm build -c release
     fi
@@ -214,7 +216,7 @@ _ci-pins:
 # only the small proof archive; build and policy logs go to stderr.
 [private]
 _ci-swift:
-    @tar --exclude=./.git --exclude=./.build -cf - . | docker run --rm -i --entrypoint /bin/bash "$SWIFT_IMAGE" -euo pipefail -c 'exec 3>&1 >&2; test "$(uname -m)" = "$2"; mkdir /src; tar --no-same-owner -xf - -C /src; cd /src; python3 --version; core=/src/.private-dependencies/brewmdm-agent-core; protocol=/src/.private-dependencies/protocol; sh Scripts/check-dependency-policy.sh "$core" "$protocol"; exec bash -c "$1" swift-gate "$core" "$protocol" observe-proof' swift-image {{ quote(swift_gate) }} "$EXPECTED_MACHINE"
+    @tar --exclude=./.git --exclude=./.build --exclude=./codex -cf - . | docker run --rm -i --entrypoint /bin/bash "$SWIFT_IMAGE" -euo pipefail -c 'exec 3>&1 >&2; test "$(uname -m)" = "$2"; mkdir /src; tar --no-same-owner -xf - -C /src; cd /src; python3 --version; core=/src/.private-dependencies/brewmdm-agent-core; protocol=/src/.private-dependencies/protocol; sh Scripts/check-dependency-policy.sh "$core" "$protocol"; exec bash -c "$1" swift-gate "$core" "$protocol" observe-proof "$3"' swift-image {{ quote(swift_gate) }} "$EXPECTED_MACHINE" "$(git rev-parse --verify HEAD)"
 
 # Neither the source tree, dependency checkouts, nor runner credentials enter this container.
 [private]
