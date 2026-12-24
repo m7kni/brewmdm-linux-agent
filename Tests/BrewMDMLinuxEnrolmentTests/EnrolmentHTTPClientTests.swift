@@ -83,6 +83,15 @@ struct EnrolmentHTTPClientTests {
             #expect(hint.contains(keyword))
             #expect(!hint.contains("private detail"))
         }
+        let disconnected = try LoopbackServer(answer: Data())
+        defer { disconnected.stop() }
+        let journal = Mutex([String]())
+        var transport = EnrolmentHTTPClient(base: disconnected.base)
+        transport.diagnostic = { message in journal.withLock { $0.append(message) } }
+        await #expect(throws: (any Error).self) { try await transport.challenge(body: request) }
+        let logged = journal.withLock { $0 }
+        #expect(logged.count == 1)
+        #expect(logged == [EnrolmentHTTPClient.hint(for: URLError(.networkConnectionLost))] || logged == [EnrolmentHTTPClient.hint(for: URLError(.unknown))])
         for (status, keyword) in [("401 Unauthorized", "authentication"), ("407 Proxy Authentication Required", "proxy")] {
             let server = try LoopbackServer(answer: answer(status, body: "private detail"))
             defer { server.stop() }

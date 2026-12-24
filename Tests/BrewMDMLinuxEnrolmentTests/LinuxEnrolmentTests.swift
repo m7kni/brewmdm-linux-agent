@@ -49,6 +49,29 @@ struct LinuxEnrolmentTests {
         #expect(machine.store.isEmpty)
     }
 
+    @Test("A missing machine ID leaves the token unused")
+    func beforeClaim() async throws {
+        var machine = try Machine()
+        defer { machine.remove() }
+        let server = EnrolmentServer()
+        machine.origin = nil
+        #expect(try await machine.start(server, request: testRequest) == .machineChanged)
+        #expect(await server.requestCount == 0)
+        #expect(machine.store.isEmpty)
+        machine.origin = MachineOrigin(machine: "fixture", addresses: [])
+        #expect(try await machine.start(server, request: testRequest) == .enrolled)
+    }
+
+    @Test("A failed fingerprint publication never leaves a binding behind")
+    func markerFirst() throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let temporary = machine.state + "/" + AgentFiles.temporaryName(LinuxBindingStore.marker)
+        try #require(mkdir(temporary, 0o700) == 0)
+        #expect(throws: AgentOutcome.enrolmentNotStored) { try machine.store.create(Data("binding".utf8)) }
+        #expect(!FileManager.default.fileExists(atPath: machine.binding))
+    }
+
     @Test("A token enrols the device once, and later starts open what was stored")
     func enrolsOnce() async throws {
         let machine = try Machine()
