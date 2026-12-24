@@ -81,6 +81,9 @@ extension FormulaExecutorTests {
         var clock = now
         var serverClock: UInt64?
         var bootNanoseconds: UInt64 = 123
+        var pollDelay: UInt64 = 0
+        var acknowledgementDelay: UInt64 = 0
+        var startDelay: UInt64 = 0
         var suspendAt: FormulaExecutor.Step?
         var expireInWorker = false
         var enabled = true
@@ -163,12 +166,15 @@ extension FormulaExecutorTests {
             }
             switch route {
             case .poll:
+                bootNanoseconds += pollDelay
                 polls += 1
                 return try LinuxPolicyStore.encoded(offer) + Data("\n".utf8)
             case .acknowledge:
+                bootNanoseconds += acknowledgementDelay
                 let request = try decodeOperationAcknowledgementRequestV1(bytes)
                 return try receipt(OperationSchemaIDsV1.operation_acknowledgement_receipt, ["journalDigest": request.journalDigest, "state": "acknowledged"])
             case .start:
+                bootNanoseconds += startDelay
                 if rejectStart { throw FormulaJob.Refusal.changed }
                 started = true
                 let request = try decodeOperationStartRequestV1(bytes)
@@ -335,16 +341,84 @@ extension FormulaExecutorTests {
         #expect(try host.open().recover()?.pending == nil)
     }
 
+    @Test("A full long poll leaves only the unused part of the offer lease", arguments: [false, true])
+    func longPoll(atExpiry: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let lease = OperationTransportLimitsV1.offerLeaseSeconds
+        let hold = OperationTransportLimitsV1.longPollWaitSeconds
+        try #require(lease > hold)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true, lease: lease), policy: policy)
+        harness.pollDelay = hold * 1_000_000_000
+        harness.startDelay = (lease - hold) * 1_000_000_000 - (atExpiry ? 0 : 1)
+        try await harness.run(store)
+        #expect(harness.started)
+        #expect(harness.launches == (atExpiry ? 0 : 1))
+        #expect(harness.outcomes == (atExpiry ? [.containmentUnknown] : [.executedContained]))
+        #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("Delayed replies spend the lease even when the server accepted the start")
+    func delayedReplies() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true, lease: 10), policy: policy)
+        // Offer at +0, received at +4. Acknowledged at +5, received at +6. Start reply at +10.5.
+        harness.pollDelay = 4_000_000_000
+        harness.serverClock = now + 5
+        harness.acknowledgementDelay = 2_000_000_000
+        harness.startDelay = 4_500_000_000
+        try await harness.run(store)
+        #expect(harness.started && harness.launchedArguments.isEmpty && harness.launches == 0)
+        #expect(harness.outcomes == [.containmentUnknown])
+        #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("Suspend during a poll or acknowledgement expires the lease before start", arguments: [false, true])
+    func suspendedInFlight(duringPoll: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true, lease: 10), policy: policy)
+        if duringPoll {
+            harness.pollDelay = 11_000_000_000
+            await #expect(throws: FormulaJob.Refusal.changed) { try await harness.run(store) }
+            #expect(harness.refusals == 0)
+        } else {
+            // Only the acknowledgement budget has elapsed. The original poll deadline is still live.
+            harness.serverClock = now + 5
+            harness.acknowledgementDelay = 6_000_000_000
+            try await harness.run(store)
+            #expect(harness.refusals == 1)
+        }
+        #expect(!harness.started && harness.launchedArguments.isEmpty && harness.launches == 0)
+        #expect(try store.recover()?.pending == nil)
+    }
+
     @Test("A delayed reply cannot renew or overflow the original boot deadline")
     func deadlineBounds() throws {
         let boot = try FormulaDeadline.now()
-        let original = try FormulaDeadline(expires: 101, serverTime: 100, receivedAt: boot)
-        let late = try FormulaDeadline(expires: 101, serverTime: 100, receivedAt: boot + 500_000_000)
+        let original = try FormulaDeadline(expires: 101, serverTime: 100, sentAt: boot)
+        let late = try FormulaDeadline(expires: 101, serverTime: 100, sentAt: boot + 500_000_000)
         #expect(original.shortened(by: late).bootNanoseconds == boot + 1_000_000_000)
-        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: 101, serverTime: 101, receivedAt: boot) }
-        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: 101, serverTime: 102, receivedAt: boot) }
-        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: UInt64.max, serverTime: 0, receivedAt: boot) }
-        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: 101, serverTime: 100, receivedAt: UInt64.max) }
+        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: 101, serverTime: 101, sentAt: boot) }
+        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: 101, serverTime: 102, sentAt: boot) }
+        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: UInt64.max, serverTime: 0, sentAt: boot) }
+        #expect(throws: FormulaJob.Refusal.invalid) { try FormulaDeadline(expires: 101, serverTime: 100, sentAt: UInt64.max) }
     }
 
     @Test("A lease that expires during a Homebrew query produces a prelaunch failure on this report")

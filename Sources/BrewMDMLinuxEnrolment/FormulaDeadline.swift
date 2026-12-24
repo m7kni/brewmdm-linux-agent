@@ -13,11 +13,13 @@ struct FormulaDeadline: Codable, Equatable {
         return UInt64(value.tv_sec) * 1_000_000_000 + UInt64(value.tv_nsec)
     }
 
-    init(expires: UInt64, serverTime: UInt64, receivedAt: UInt64) throws {
-        guard serverTime < expires, expires - serverTime <= (UInt64.max - receivedAt) / 1_000_000_000 else {
+    // Anchor the server's remaining interval before sending. Neither network
+    // delay nor suspend while waiting for a reply may extend the lease.
+    init(expires: UInt64, serverTime: UInt64, sentAt: UInt64) throws {
+        guard serverTime < expires, expires - serverTime <= (UInt64.max - sentAt) / 1_000_000_000 else {
             throw FormulaJob.Refusal.invalid
         }
-        bootNanoseconds = receivedAt + (expires - serverTime) * 1_000_000_000
+        bootNanoseconds = sentAt + (expires - serverTime) * 1_000_000_000
     }
 
     func shortened(by other: Self) -> Self {

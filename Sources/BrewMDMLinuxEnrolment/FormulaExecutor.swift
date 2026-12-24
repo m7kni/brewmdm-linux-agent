@@ -48,14 +48,15 @@ struct FormulaExecutor {
             }
         }
         guard enabled() else { return }
+        let sentAt = try bootTime()
         let bytes = try await request(.poll, Data())
         guard !bytes.isEmpty else { return }
-        let receivedAt = try bootTime()
         let offer = try decodeOperationOfferV1(bytes)
         guard offer.targetBinding == store.binding, verifyOperationOfferDigestV1(offer) else {
             throw FormulaJob.Refusal.invalid
         }
-        let deadline = try FormulaDeadline(expires: offer.leaseExpiresAt, serverTime: offer.offeredAt, receivedAt: receivedAt)
+        let deadline = try FormulaDeadline(expires: offer.leaseExpiresAt, serverTime: offer.offeredAt, sentAt: sentAt)
+        guard try bootTime() < deadline.bootNanoseconds else { throw FormulaJob.Refusal.changed }
         _ = try await verify(offer, observation: observe(), deadline: deadline)
         try store.record(offer, phase: .received, at: now())
         try checkpoint(.received)
@@ -104,21 +105,23 @@ struct FormulaExecutor {
             at: time, execution: FormulaRecord(preparedAt: time, candidate: checked.candidate))
         try checkpoint(.prepared)
 
-        guard try bootTime() < deadline.bootNanoseconds else { return try await refuse(offer) }
         let journal = try journalDigest(offer)
         let ack = OperationAcknowledgementRequestV1(
             operationId: offer.operationId, deliveryAttemptId: offer.deliveryAttemptId,
             offerDigest: offer.offerDigest, journalDigest: journal, acknowledgedAt: time)
+        let bytesToSend = try wire(ack)
         let reply: Data
-        do { reply = try await request(.acknowledge(offer.operationId), wire(ack)) } catch FormulaJob.Refusal.changed { return try await refuse(offer) }
-        let receivedAt = try bootTime()
+        let sentAt = try bootTime()
+        guard sentAt < deadline.bootNanoseconds else { return try await refuse(offer) }
+        do { reply = try await request(.acknowledge(offer.operationId), bytesToSend) } catch FormulaJob.Refusal.changed { return try await refuse(offer) }
         let receipt = try decodeOperationAcknowledgementReceiptV1(reply)
         guard receipt.journalDigest == journal else { throw FormulaJob.Refusal.invalid }
-        let remaining = try FormulaDeadline(expires: offer.leaseExpiresAt, serverTime: receipt.acceptedAt, receivedAt: receivedAt)
-        guard receivedAt < deadline.bootNanoseconds else { return try await refuse(offer) }
+        let remaining = try FormulaDeadline(expires: offer.leaseExpiresAt, serverTime: receipt.acceptedAt, sentAt: sentAt)
+        let launchDeadline = deadline.shortened(by: remaining)
+        guard try bootTime() < launchDeadline.bootNanoseconds else { return try await refuse(offer) }
         try store.record(offer, phase: .startPending(acknowledgement: reply), at: now())
         try checkpoint(.acknowledged)
-        try await start(offer, deadline: deadline.shortened(by: remaining))
+        try await start(offer, deadline: launchDeadline)
     }
 
     private func start(_ offer: OperationOfferV1, deadline: FormulaDeadline?) async throws {
