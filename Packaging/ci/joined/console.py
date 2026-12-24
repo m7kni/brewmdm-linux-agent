@@ -108,6 +108,12 @@ def token(browser):
     print(answer["authorizations"][0]["capability"])
 
 
+def milliseconds(value):
+    """Write a time as the agent and the page do. The API leaves out zeros at the end of a fraction."""
+    whole, _, fraction = value.removesuffix("Z").partition(".")
+    return f"{whole}.{fraction.ljust(3, '0')}Z"
+
+
 def devices(browser):
     found = api(browser, "GET", "/api/v1/devices")["items"]
     print("devices:", len(found))
@@ -118,8 +124,8 @@ def devices(browser):
         for name in ("id", "name", "platform"):
             print(f"{name}:", device[name])
         print("packages:", *sorted(item["token"] for item in inventory["items"]))
-        print("observed:", inventory["collectedAt"])
-        print("observations:", *(entry["collectedAt"] for entry in history))
+        print("observed:", milliseconds(inventory["collectedAt"]))
+        print("observations:", *(milliseconds(entry["collectedAt"]) for entry in history))
         browser.open(f"/devices/{device['id']}?tab=software")
         software = browser.wait(SOFTWARE)
         print("page packages:", *software["packages"])
