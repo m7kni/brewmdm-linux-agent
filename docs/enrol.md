@@ -77,6 +77,12 @@ effective policy. If trust is missing, the policy is unavailable or either input
 the preview checks, inventory and outdated facts still report without catalogue details.
 The daemon does not acknowledge application, start Homebrew or change packages.
 
+For each new observation the daemon checks the signed revision against the last
+one it accepted in `/var/lib/brewmdm`. Restarting the daemon preserves this limit.
+A repeated policy can still supply catalogue details while fresh. It cannot renew
+its own age. An older policy, different terms at the same revision or damaged
+trust state leaves those details out. The local preview never changes this state.
+
 The sender keeps one prepared report in `/var/lib/brewmdm-report`. Restarting the
 agent sends the same bytes for that collection time, even if policy has changed.
 If the stored report is damaged after an upload attempt, collect a new observation

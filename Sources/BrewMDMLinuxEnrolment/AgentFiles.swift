@@ -38,9 +38,14 @@ enum AgentFiles {
 
     static func temporaryName(_ name: String) -> String { ".\(name).new" }
 
+    enum Publication: String, Codable { case beforeRename, afterRename }
+
     /// Makes the bytes durable under a temporary name before the file gets its own. A failure can leave
     /// the temporary name behind.
-    static func publish(_ bytes: Data, as name: String, in directory: Int32, mode: mode_t, replacing: Bool) -> Bool {
+    static func publish(
+        _ bytes: Data, as name: String, in directory: Int32, mode: mode_t, replacing: Bool,
+        checkpoint: (Publication) -> Void = { _ in }
+    ) -> Bool {
         let temporary = temporaryName(name)
         if replacing { _ = unlinkat(directory, temporary, 0) }
         let descriptor = openat(directory, temporary, O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0o600)
@@ -49,11 +54,14 @@ enum AgentFiles {
         guard fchmod(descriptor, mode) == 0, SignerFiles.write(bytes, to: descriptor), fsync(descriptor) == 0 else {
             return false
         }
+        checkpoint(.beforeRename)
         let renamed =
             replacing
             ? renameat(directory, temporary, directory, name)
             : brewmdm_rename_without_replacing(directory, temporary, name)
-        return renamed == 0 && fsync(directory) == 0
+        guard renamed == 0 else { return false }
+        checkpoint(.afterRename)
+        return fsync(directory) == 0
     }
 }
 #endif
