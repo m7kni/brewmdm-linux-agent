@@ -1,5 +1,18 @@
 # Observe Homebrew on Linux
 
+Run `brewmdm formulae` as an ordinary user to see the installed versions of each
+tap-qualified formula. Use `brewmdm formulae --outdated` to show only formulae that
+Homebrew reports as outdated. A pin is listed separately from the update state.
+
+The available version comes from the outdated result when present, otherwise from the
+catalogue's stable version. A stable version can omit a formula revision, so comparing
+the two version strings by hand can give the wrong answer.
+
+The bottle column names the prebuilt package for this Linux architecture, or `all`
+for a universal bottle. `none` means the catalogue lists no matching bottle.
+`unknown` means there is no usable catalogue entry. Neither status authorises a
+source build. These commands read the same evidence as the v2 report and make no changes.
+
 `brewmdm observe` makes one local observation. On success, stdout carries a Homebrew inventory
 snapshot as one JSON line. On failure, stderr says which evidence was unavailable and the command
 exits non-zero without reporting an empty inventory. An empty snapshot means that the probes
@@ -39,6 +52,12 @@ tap. For both formats, the Linux observer reports formulae only. It reads the ta
 installed keg's receipt in the default Cellar and checks that the same tap-qualified name
 resolves through Homebrew's local catalogue with matching inventory facts. Missing receipts or
 conflicting evidence yield no snapshot.
+
+The local v2 snapshot includes catalogue details from that same lookup for installed formulae
+with a stable version and a supported policy identity. If the optional catalogue exceeds
+the report limits, the agent still reports the verified installed and outdated facts.
+The [enrolled daemon](enrol.md#report-formula-availability) limits uploaded catalogue
+details to verified policy terms. Local results alone say nothing about permission to install.
 
 A Homebrew 7 installation that uses the API needs Homebrew's signed formula metadata. The
 [native package](packages.md) keeps a copy for the observer, so that the observer can read it

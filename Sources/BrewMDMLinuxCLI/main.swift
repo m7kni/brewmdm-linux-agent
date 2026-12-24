@@ -11,14 +11,17 @@ if let command = arguments.first, ["enrol", "status", "preview"].contains(comman
     exit(EnrolmentCommand().run(arguments))
 }
 let v2 = arguments == ["observe", "--format=v2"]
-guard arguments == ["observe"] || v2 else {
+let list = arguments == ["formulae"] || arguments == ["formulae", "--outdated"]
+guard arguments == ["observe"] || v2 || list else {
     FileHandle.standardError.write(Data(EnrolmentCommand.usage.utf8))
     exit(2)
 }
 
 do {
     let line: Data
-    if v2 {
+    if list {
+        line = try LinuxHomebrewObservation.formulaList(outdatedOnly: arguments.last == "--outdated")
+    } else if v2 {
         line = try LinuxHomebrewObservation.collectSnapshotLine()
     } else {
         let snapshot = try LinuxHomebrewObservation.collect()
