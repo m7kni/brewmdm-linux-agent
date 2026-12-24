@@ -11,6 +11,10 @@ if [ -f /work/cache-required ]; then
             printf '%s\n' 'tree'
             ;;
         'info --json=v2 --installed'|'outdated --json=v2'|'info --json=v2 --formula -- '*)
+            if [ -f /work/require-trust ]; then
+                test "${XDG_CONFIG_HOME:-}" = /etc/brewmdm
+                grep -Fq '"sample/tools/tree"' "$XDG_CONFIG_HOME/homebrew/trust.json"
+            fi
             if [ -n "${HOMEBREW_NO_INSTALL_FROM_API:-}" ] || [ ! -r "${HOMEBREW_CACHE:-/nonexistent}/api/installed.fixture" ]; then
                 echo 'Homebrew API data unavailable: download lock permission denied' >&2
                 exit 1
@@ -24,6 +28,7 @@ if [ -f /work/cache-required ]; then
             case "$*" in
                 'info --json=v2 --installed') cat "$HOMEBREW_CACHE/api/installed.fixture" ;;
                 'outdated --json=v2') cat "$HOMEBREW_CACHE/api/outdated.fixture" ;;
+                'info --json=v2 --formula -- sample/tools/tree'|\
                 'info --json=v2 --formula -- homebrew/core/tree'|\
                 'info --json=v2 --formula -- homebrew/core/hello homebrew/core/tree'|\
                 'info --json=v2 --formula -- homebrew/core/tree homebrew/core/hello')
