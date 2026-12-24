@@ -42,6 +42,14 @@ confinement() { sed -n '/^\[Service\]$/,$p' "$1" | grep -Ev '^(#|ExecStart=|Stan
 
 assert_installed() {
     test -x "$cli"
+    if [[ $format = rpm ]]; then
+        # Check Fedora's default file context even in a container without SELinux.
+        # A library label leaves the agent in init_t, which cannot connect to HTTPS.
+        local daemon
+        daemon=$(sed -n 's/^ExecStart=//p' "$agent_unit")
+        test -x "$daemon"
+        matchpathcon -n "$daemon" | grep -F ':bin_t:'
+    fi
     cmp brewmdm /usr/lib/brewmdm/brewmdm
     test -f "$sysusers"
     if [[ ! -f "$unit" ]]; then
