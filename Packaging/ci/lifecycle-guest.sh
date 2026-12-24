@@ -25,7 +25,7 @@ owner() {
         HOMEBREW_CACHE="$cache" HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_AUTO_UPDATE=1 "$@")
 }
 audit_check() {
-    local marker="lifecycle-$boot-$RANDOM"
+    local fields marker="lifecycle-$boot-$RANDOM"
     if [[ $ID == fedora ]]; then
         test "$(getenforce)" = Enforcing
         systemctl is-active --quiet auditd
@@ -40,7 +40,33 @@ audit_check() {
         done
         grep -Fq "$marker" /var/log/audit/audit.log
         # Read every segment. A read error, missing log or lost audit event also fails.
-        awk '/type=(USER_)?AVC / && /denied/ {n++} END {print n+0}' /var/log/audit/audit.log* > denials
+        awk '
+            /type=(USER_)?AVC / && /denied/ {
+                n++
+                source = target = class = comm = permission = "?"
+                type = /type=USER_AVC / ? "USER_AVC" : "AVC"
+                for (i = 1; i <= NF; i++) {
+                    if ($i ~ /^scontext=[a-zA-Z0-9_:.,-]+$/) source = substr($i, 10)
+                    if ($i ~ /^tcontext=[a-zA-Z0-9_:.,-]+$/) target = substr($i, 10)
+                    if ($i ~ /^tclass=[a-z0-9_]+\047?$/) {
+                        class = substr($i, 8)
+                        sub(/\047$/, "", class)
+                    }
+                    if ($i ~ /^comm="[a-zA-Z0-9_.()+-]+"$/) comm = substr($i, 7, length($i)-7)
+                }
+                if (match($0, /denied +[{] +[a-z0-9_ ]+ +[}]/)) {
+                    permission = substr($0, RSTART, RLENGTH)
+                    sub(/^denied +[{] +/, "", permission)
+                    sub(/ +[}]$/, "", permission)
+                    gsub(/ +/, ",", permission)
+                }
+                print "avc", type, source, target, class, permission, comm > "audit-fields"
+            }
+            END {print n+0}
+        ' /var/log/audit/audit.log* > denials
+        if [[ $(cat denials) != 0 ]]; then
+            while IFS= read -r fields; do say "$fields"; done < audit-fields
+        fi
         test "$(cat denials)" = 0
     fi
 }
@@ -170,6 +196,7 @@ if [[ ! -e previous ]]; then
     systemctl start brewmdm-{inspect,formula}.service
     brewmdm status --formula-operations | grep -F 'allowed locally'
     report
+    audit_check
     say 'reader ready'
     wait_for cancel
     report
@@ -181,6 +208,7 @@ if [[ ! -e previous ]]; then
     launches 1
     test -d "$prefix/Cellar/tree/2.2.1"
     inspected install
+    audit_check
     grep -Fx 'PROOF discarded committed result reply' journal
     say 'discarded committed result reply'
     wait_for retry
@@ -192,6 +220,7 @@ if [[ ! -e previous ]]; then
     # Publish current metadata for the first time before reporting the upgrade.
     systemctl start "brewmdm-refresh@$prefix_owner.service"
     report
+    audit_check
     say 'identical retry launches=1'
     wait_for upgrade
     report 77
