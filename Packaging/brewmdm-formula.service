@@ -4,15 +4,13 @@ ConditionVirtualization=!container
 ConditionPathExists=/etc/brewmdm/policy-bootstrap.json
 ConditionPathIsSymbolicLink=!/home/linuxbrew
 ConditionPathIsSymbolicLink=!/home/linuxbrew/.linuxbrew
-ConditionFileIsExecutable=/home/linuxbrew/.linuxbrew/bin/brew
 
 [Service]
 SupplementaryGroups=brewmdm-prefix
 Type=notify
 User=brewmdm-formula
 Group=brewmdm-formula
-ExecStart=/usr/lib/brewmdm/brewmdm formula-service
-Environment=LD_LIBRARY_PATH=/usr/lib/brewmdm
+ExecStart=/usr/bin/brewmdm formula-service
 StandardInput=null
 StandardOutput=null
 StandardError=null
