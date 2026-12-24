@@ -5,10 +5,11 @@ cd /root/proof
 exec 3<>/dev/ttyS1
 stty raw -echo <&3
 say() { printf '%s\n' "$1" >&3; }
-trap 'say "failed line $LINENO"' ERR
+trap 'say "failed line $LINENO exit $?"' ERR
 wait_for() {
     local next
-    read -r -t 300 next <&3
+    # A verdict and the next action can each use 240 seconds in the browser.
+    read -r -t 510 next <&3
     test "$next" = "$1"
 }
 . /etc/os-release
@@ -43,7 +44,7 @@ audit_check() {
     fi
 }
 report() {
-    local before current
+    local before current actual result
     before=$(systemctl show brewmdm-agent -p InvocationID --value)
     systemctl start brewmdm-report
     for _ in $(seq 600); do
@@ -53,7 +54,13 @@ report() {
                 if [[ $before != "$current" ]]; then
                     journalctl --sync
                     journalctl -b -u brewmdm-agent -o cat > journal
-                    test "$(systemctl show brewmdm-agent -p ExecMainStatus --value)" = "${1:-0}"
+                    actual=$(systemctl show brewmdm-agent -p ExecMainStatus --value)
+                    result=$(systemctl show brewmdm-agent -p Result --value)
+                    if [[ $actual != "${1:-0}" ]]; then
+                        say "agent exit $actual expected ${1:-0}"
+                        return 1
+                    fi
+                    [[ $actual == 0 && $result == success || $actual != 0 && $result == exit-code ]]
                     return
                 fi ;;
         esac
@@ -120,9 +127,11 @@ if [[ ! -e previous ]]; then
     python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["formulae"][0]["versions"]["stable"] != "2.2.1")' < recipe
     brewmdm enrol --server https://mdm.example.test --name Runner < authorisation
     for _ in $(seq 120); do
-        if ! systemctl list-jobs --no-legend | grep -E 'brewmdm-(report|agent).service' >/dev/null; then break; fi
+        jobs=$(systemctl list-jobs --no-legend)
+        if [[ ! $jobs =~ brewmdm-(report|agent)\.service ]]; then break; fi
         sleep 1
     done
+    [[ ! $jobs =~ brewmdm-(report|agent)\.service ]]
     install -m644 /var/lib/brewmdm/proof-bootstrap bootstrap
     say "bootstrap $(sha256sum bootstrap | cut -c1-64)"
     wait_for trust
@@ -181,6 +190,7 @@ else
         audit_check
         say "denials=$(cat denials)"
     fi
+    systemctl is-active --quiet lifecycle-journal.service
     say 'done'
     systemctl poweroff --no-block
 fi

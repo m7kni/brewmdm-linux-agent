@@ -286,7 +286,16 @@ jobs:
 
       - name: Use the current tests with the tagged packaging script and payload
         if: github.event_name == 'workflow_dispatch' && needs.native-checks.outputs.tag != ''
-        run: cp .release-harness/Packaging/ci/{check,lifecycle}.sh Packaging/ci/
+        env:
+          TAG: ${{ needs.native-checks.outputs.tag }}
+        run: |
+          set -euo pipefail
+          cp -R .release-harness/Packaging/ci/. Packaging/ci/
+          # The first published packages predate source-commit and the formula units.
+          # Keep their own installer and lifecycle checks, including installed notices.
+          if [[ "$TAG" == v0.1.1 ]]; then
+            git archive HEAD Packaging/ci/{check,lifecycle}.sh | tar xf -
+          fi
 
       - name: Fetch the previous release for the upgrade test
         if: needs.native-checks.outputs.previous != ''
