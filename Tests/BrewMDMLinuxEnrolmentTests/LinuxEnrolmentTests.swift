@@ -11,6 +11,44 @@ import Testing
 
 @Suite("Enrolment of a Linux device")
 struct LinuxEnrolmentTests {
+    @Test("A signer lost after the initial key check is a local failure")
+    func signerDuringClaim() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let server = EnrolmentServer()
+        let file = machine.root + "/request"
+        try JSONEncoder().encode(testRequest).write(to: URL(fileURLWithPath: file))
+        let descriptor = open(file, O_RDONLY)
+        try #require(descriptor >= 0)
+        defer { close(descriptor) }
+        let checks = Mutex(0)
+        let key = LinuxSignerClient(
+            socketPath: machine.signer.path,
+            trusts: { _ in
+                checks.withLock {
+                    $0 += 1
+                    return $0 <= 2
+                }
+            })
+        let client = LinuxEnrolment(
+            inputs: AgentInputs(settingsDirectory: machine.root + "/settings", settingsOwner: geteuid(), request: descriptor),
+            store: machine.store, key: key, transport: { _ in server }, unixSeconds: { now }, pause: { _ in })
+        await #expect(throws: AgentOutcome.signerUnavailable) { try await client.run() }
+        #expect(checks.withLock { $0 } > 2)
+        #expect(machine.store.isEmpty)
+    }
+
+    @Test("Repeated server errors bound the claim attempts and leave no binding")
+    func unavailableClaim() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let server = EnrolmentServer()
+        await server.stopClaims()
+        #expect(try await machine.start(server, request: testRequest) == .unreachable)
+        #expect(await server.claims.count == 5)
+        #expect(machine.store.isEmpty)
+    }
+
     @Test("A token enrols the device once, and later starts open what was stored")
     func enrolsOnce() async throws {
         let machine = try Machine()

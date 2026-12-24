@@ -13,6 +13,7 @@ package enum SignerFailure: String, Error, Equatable {
     case volatileStorage = "the key directory is not on persistent storage"
     case keyState = "the device key state is incomplete, damaged or not its own"
     case keyStorage = "the device key could not be stored"
+    case accept = "the socket could not accept a connection"
     case socket = "the socket could not be opened"
     case readiness = "the service manager could not be told that it is ready"
 }

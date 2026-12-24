@@ -82,6 +82,10 @@ environment. Your machine may have newer versions.
 
 ## Install the verified package
 
+On Ubuntu, enable the Universe repository before installing the agent. It supplies
+`libarchive-tools`. The formula worker uses its `bsdtar` command to extract bottles
+with UTF-8 filenames, even on a host without the US English locale.
+
 Use the same directory and shell. On Ubuntu 24.04 or 26.04, run
 
 ```bash
@@ -119,8 +123,12 @@ brewmdm version
 sudo brewmdm status
 ```
 
-Upgrading starts the report timer even if you previously stopped it. A masked timer
-stays masked. The package keeps the device binding, its key, the server settings and
+Upgrading asks systemd to start the report timer even if you previously stopped it.
+A masked timer stays masked. If installation warns that systemd could not reload
+the units, restart the signer or start the timer, check the journal and repeat the
+command in the warning. Check the timer with `systemctl is-active brewmdm-report.timer`.
+
+The package keeps the device binding, its key, the server settings and
 the prepared report. If an upgrade replaces the sender during an upload, the new
 sender can retry the same observation. The server recognises a repeat.
 

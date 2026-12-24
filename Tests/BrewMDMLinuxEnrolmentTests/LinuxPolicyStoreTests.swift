@@ -59,7 +59,7 @@ struct LinuxPolicyStoreTests {
         defer { machine.remove() }
         let device = try await machine.open(EnrolmentServer(), request: testRequest)
         let authority = PreviewAuthority(device: device)
-        let store = try Host(machine, authority).accept(authority.policy())
+        var store = try Host(machine, authority).accept(authority.policy())
 
         // Model a duplicate held until exec without inheriting other tests' descriptors.
         let directory = try machine.store.openDirectory()
@@ -70,14 +70,17 @@ struct LinuxPolicyStoreTests {
         let duplicate = dup(directory)
         close(directory)
         try #require(duplicate >= 0)
-        let released = DispatchSemaphore(value: 0)
-        Thread.detachNewThread {
-            usleep(20_000)
-            close(duplicate)
-            released.signal()
+        // Release only after a real failed flock, without racing a second thread against the deadline.
+        var released = false
+        defer { if !released { close(duplicate) } }
+        store.waitForWriter = {
+            if !released {
+                released = true
+                #expect(close(duplicate) == 0)
+            }
         }
         #expect(try store.recover() != nil)
-        released.wait()
+        #expect(released)
     }
 
     @Test("The signed floor survives restart and rejects a replay, conflicting revision, downgrade or replacement root")

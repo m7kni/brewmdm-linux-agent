@@ -110,7 +110,8 @@ package enum FormulaService {
             unlink(path)
         }
         guard chmod(path, 0o660) == 0, brewmdm_notify_ready() == 0 else { throw FormulaJob.Refusal.unavailable }
-        while role.ready() {
+        while true {
+            guard role.ready() else { throw FormulaJob.Refusal.unavailable }
             let connection = brewmdm_accept(listener)
             guard connection >= 0 else { throw FormulaJob.Refusal.unavailable }
             guard let socket = try? FormulaSocket(connection, peer: .daemon) else { continue }

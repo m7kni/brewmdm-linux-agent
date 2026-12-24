@@ -2,9 +2,85 @@
 
 import contextlib
 import io
+import os
+from pathlib import Path
+import subprocess
+import tempfile
 import unittest
 
 from lifecycle import drive, check_operations
+
+
+class PackageTest(unittest.TestCase):
+    def test_private_build_feeds_each_link_trace_to_notices(self):
+        # Run the actual package script without Docker, a Swift build or a guest.
+        ci = Path(__file__).resolve().parent
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            fixture = root / "Packaging/ci"
+            fixture.mkdir(parents=True)
+            (fixture / "lifecycle_build.py").touch()
+            (fixture / "Dockerfile.deb").touch()
+            (fixture / "swift-runtime.sh").write_text("mkdir runtime; tar cf - runtime")
+            (fixture / "notices.py").write_text(f"""
+import sys
+from pathlib import Path
+sys.path.insert(0, {str(ci)!r})
+from notices import inputs_for
+inputs = inputs_for(Path(sys.argv[1]), Path(sys.argv[2]))
+assert inputs == {{"Scrt1.o", "swiftrt.o", "crtn.o", "brewmdm.o", "brewmdm-agent.o", "brewmdm-signer.o"}}
+Path("THIRD-PARTY-NOTICES").write_text("verified")
+""")
+
+            def tool(name, body):
+                path = root / name
+                path.write_text("#!/bin/bash\nset -eu\n" + body)
+                path.chmod(0o755)
+
+            tool("git", """
+case "$*" in
+    "rev-parse --verify HEAD") echo aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa ;;
+    "archive aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa") tar cf - Packaging ;;
+    *) exit 1 ;;
+esac
+""")
+            tool("ldd", "exit 0")
+            tool("swift", """
+if [[ "$*" == *--show-bin-path* ]]; then pwd; exit; fi
+exe=combined
+while (( $# )); do
+    if [[ $1 == --product ]]; then exe=$2; fi
+    shift
+done
+echo /lib/Scrt1.o >&2
+echo 'compiler output must stay out of the trace'
+echo /lib/swiftrt.o >&2
+echo "/lib/$exe.o" >&2
+echo /lib/crtn.o >&2
+""")
+            tool("docker", r"""
+if [[ $1 == build ]]; then
+    echo image > "$WORK/image"
+elif [[ "$*" == *"/work/src "* ]]; then
+    cd "$WORK/src"
+    bash -euc "${!#//\/work/$WORK}"
+elif [[ $PACKAGE == present ]]; then
+    cp "$WORK/runtime/THIRD-PARTY-NOTICES" "$WORK/payload/brewmdm_0.0.0_amd64.deb"
+fi
+""")
+            for package in ("present", "absent"):
+                work = root / package
+                work.mkdir()
+                env = dict(os.environ, PATH=tmp + os.pathsep + os.environ["PATH"],
+                           WORK=str(work), SWIFT_IMAGE="test", PACKAGE=package)
+                run = subprocess.run(["bash", ci / "lifecycle-package.sh", work, "deb"], env=env,
+                                     cwd=root, capture_output=True, text=True, timeout=15)
+                if package == "present":
+                    self.assertEqual(run.returncode, 0, run.stderr)
+                    self.assertEqual((work / "runtime/source-commit").read_bytes(), b"a" * 40 + b"\n")
+                    self.assertEqual((work / "payload/brewmdm_0.0.0_amd64.deb").read_text(), "verified")
+                else:
+                    self.assertNotEqual(run.returncode, 0)
 
 
 class LifecycleTest(unittest.TestCase):

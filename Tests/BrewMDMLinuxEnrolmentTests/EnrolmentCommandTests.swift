@@ -21,6 +21,7 @@ struct EnrolmentCommandTests {
         var reportStarts = [[String]]()
         /// Nil when the service manager does not answer.
         var serviceState: String? = "inactive"
+        var storesBinding = true
         var onStart: () -> Void = {}
 
         init(name: String = UUID().uuidString) throws {
@@ -61,6 +62,13 @@ struct EnrolmentCommandTests {
                 case "start":
                     seenRequest = try? Data(contentsOf: URL(fileURLWithPath: requestFile))
                     onStart()
+                    if status == 0 && storesBinding {
+                        let store = LinuxBindingStore(directory: root + "/state", isPersistent: { _ in true })
+                        do {
+                            try FileManager.default.createDirectory(atPath: store.directory, withIntermediateDirectories: false, attributes: [.posixPermissions: 0o700])
+                            try store.create(Data("binding".utf8))
+                        } catch { Issue.record(error) }
+                    }
                     return (status == 0 ? 0 : 1, "")
                 case "show":
                     return (0, status < 0 ? "Result=success\nExecMainStatus=0\n" : "Result=exit-code\nExecMainStatus=\(status)\n")
@@ -94,6 +102,92 @@ struct EnrolmentCommandTests {
         #expect(file.st_mode & 0o7777 == 0o600)
         // An enrolled device reports at once, and the command does not wait for that or fail with it.
         #expect(host.reportStarts == (status == 0 ? [["start", "--no-block", "brewmdm-report.service"]] : []))
+    }
+
+    @Test("A skipped start cannot report an enrolment without a binding")
+    func skippedStart() throws {
+        let host = try Host()
+        defer { host.remove() }
+        host.storesBinding = false
+        let command = try host.command(token: testToken, exit: 0)
+        #expect(command.run(["enrol"] + arguments) == 1)
+        #expect(host.reportStarts.isEmpty)
+    }
+
+    @Test("The command explains a failed first report without asking for another token")
+    func reportQueue() throws {
+        let host = try Host()
+        defer { host.remove() }
+        let text = try host.command(token: testToken, exit: 0).enrol(arguments)
+        #expect(text.contains(AgentOutcome.enrolled.explanation))
+        #expect(text.contains("brewmdm-report.timer"))
+    }
+
+    @Test("An earlier service failure must be cleared before handing over a token")
+    func failedReset() throws {
+        let host = try Host()
+        defer { host.remove() }
+        host.serviceState = "failed"
+        var command = try host.command(token: testToken, exit: 0)
+        let manage = command.manage
+        command.manage = { $0.first == "reset-failed" ? (1, "") : manage($0) }
+        #expect(command.run(["enrol"] + arguments) == 1)
+        #expect(host.seenRequest == nil)
+        #expect(access(host.settingsFile, F_OK) != 0)
+    }
+
+    @Test("A failed start ignores an unsuccessful property read or an impossible exit code", arguments: [true, false])
+    func failedShow(_ failed: Bool) throws {
+        let host = try Host()
+        defer { host.remove() }
+        var command = try host.command(token: testToken, exit: 13)
+        let manage = command.manage
+        command.manage = { args in
+            if args.contains("--property=Result") { return (failed ? 1 : 0, "Result=exit-code\nExecMainStatus=\(failed ? 11 : 0)\n") }
+            return manage(args)
+        }
+        let problem = #expect(throws: EnrolmentCommand.Problem.self) { try command.enrol(arguments) }
+        #expect(problem?.text.contains("journalctl") == true)
+    }
+
+    @Test("A failed replacement of the token file cannot silently leave the request available")
+    func failedClear() throws {
+        let host = try Host()
+        defer { host.remove() }
+        host.onStart = { #expect(mkdir(host.root + "/request/.request.json.new", 0o700) == 0) }
+        let command = try host.command(token: testToken, exit: 0)
+        let problem = #expect(throws: EnrolmentCommand.Problem.self) { try command.enrol(arguments) }
+        #expect(problem?.text.contains("request.json") == true)
+        #expect(access(host.requestFile, F_OK) != 0)
+        #expect(host.reportStarts.isEmpty)
+    }
+
+    @Test("Status identifies a failed observer even if the agent never ran")
+    func failedObserver() async throws {
+        let (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        var command = statusCommand(machine, identity)
+        command.manage = { args in
+            #expect(args.first == "show")
+            return (0, args.contains(LinuxReport.service) ? "ActiveState=failed\n" : "ActiveState=inactive\n")
+        }
+        let text = try command.status()
+        #expect(text.contains(EnrolmentCommand.enrolledStatus))
+        #expect(text.contains("journalctl -u brewmdm-report.service"))
+    }
+
+    @Test("Status separates local enrolment from a refused report")
+    func refusedStatus() async throws {
+        let (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        var command = statusCommand(machine, identity)
+        command.manage = { args in
+            #expect(args.first == "show")
+            return (0, args.contains("--property=Result") ? "Result=exit-code\nExecMainStatus=21\n" : "ActiveState=failed\n")
+        }
+        let text = try command.status()
+        #expect(text.contains(EnrolmentCommand.enrolledStatus))
+        #expect(text.contains(AgentOutcome.reportRefused.explanation))
     }
 
     @Test("Each ending of the service has its own explanation")

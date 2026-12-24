@@ -11,11 +11,22 @@ import Testing
 @Suite("One contained Linux formula")
 struct FormulaExecutorTests {
     @Test("A missing or mismatched archive tool refuses the worker and explains the missing prerequisite")
-    func archiveTool() throws {
+    func archiveTool() async throws {
         let machine = try Machine()
         defer { machine.remove() }
         let tool = machine.root + "/bsdtar"
         let mounted = machine.root + "/tar"
+        let device = try await machine.open(EnrolmentServer(), request: testRequest)
+        #expect(!FormulaRuntime.supports(device, archiveProblem: FormulaArchive.problem(tool)))
+        #expect(FormulaRuntime.supports(device, archiveProblem: nil))
+        let mounts = """
+            1 0 1:1 / / ro
+            2 0 1:2 / /tmp rw
+            3 0 1:3 / /home/linuxbrew/.linuxbrew rw
+            """
+        func ready(_ mode: String) -> Bool {
+            FormulaRole.worker.acceptsMounts(mounts + "\n4 0 1:4 / \(mounted) \(mode)", extractor: tool, archive: mounted)
+        }
         #expect(FormulaArchive.problem(tool) == "Formula operations are unavailable because /usr/bin/bsdtar is missing or cannot run.")
         try Data("fixture".utf8).write(to: URL(fileURLWithPath: tool))
         #expect(FormulaArchive.problem(tool) != nil)
@@ -24,9 +35,12 @@ struct FormulaExecutorTests {
         #expect(!FormulaArchive.matches(tool, mounted))
         try Data("fixture".utf8).write(to: URL(fileURLWithPath: mounted))
         #expect(!FormulaArchive.matches(tool, mounted))
+        #expect(!ready("ro"))
         try FileManager.default.removeItem(atPath: mounted)
         try #require(link(tool, mounted) == 0)
         #expect(FormulaArchive.matches(tool, mounted))
+        #expect(!ready("rw"))
+        #expect(ready("ro"))
     }
 
     @Test("The worker accepts one canonical core formula and no options, taps, paths or casks")
@@ -96,17 +110,24 @@ extension FormulaExecutorTests {
         var stop: FormulaExecutor.Step?
         var losesReply = false
         var rejectStart = false
+        var elapsedOnRewind: UInt64?
         var expireDuringResolution = false
         var refusals = 0
         var satisfied = false
         var missingAfterExit = false
         var retainedKeg = false
+        var previousKegs: [String] = []
+        var leaveUnlinked = false
+        let recipe: String
+        let nextVersion: String
         var leaveOlderKeg = false
         var launchedArguments: [String] = []
         var headAfterStart: Data?
         var started = false
 
-        init(root: String, offer: OperationOfferV1, policy: Data) throws {
+        init(root: String, offer: OperationOfferV1, policy: Data, nextVersion: String = "2.2.1") throws {
+            self.nextVersion = nextVersion
+            recipe = FormulaExecutorTests.metadata.replacingOccurrences(of: "2.2.1", with: nextVersion)
             self.offer = offer
             self.policy = policy
             marker = root + "/installed"
@@ -117,7 +138,7 @@ extension FormulaExecutorTests {
                 test "$(id -u)" != 0
                 test "$HOMEBREW_NO_INSTALL_CLEANUP:$HOMEBREW_NO_AUTO_UPDATE:$HOMEBREW_NO_AUTOREMOVE:$HOMEBREW_NO_INSTALLED_DEPENDENTS_CHECK" = 1:1:1:1
                 case "$*" in
-                    "info --json=v2 --formula -- homebrew/core/tree") echo '\(FormulaExecutorTests.metadata)' ;;
+                    "info --json=v2 --formula -- homebrew/core/tree") echo '\(recipe)' ;;
                     "deps --full-name --formula --include-implicit -- homebrew/core/tree") test ! -f '\(root)/implicit' || echo gdbm ;;
                     "uses --installed --recursive -- homebrew/core/tree") exit 0 ;;
                     "upgrade --formula --force-bottle -- homebrew/core/tree") echo tree >> '\(marker)' ;;
@@ -135,6 +156,21 @@ extension FormulaExecutorTests {
         var launches: Int { ((try? String(contentsOfFile: marker, encoding: .utf8)) ?? "").split(separator: "\n").count }
 
         func observe() throws -> Data {
+            if let current = previousKegs.last {
+                let versions = launches == 0 ? previousKegs : previousKegs + [nextVersion]
+                let linked = launches == 0 || leaveUnlinked ? current : nextVersion
+                let line = try LinuxReportTests().homebrew(installed: linked, at: clock)
+                var snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: line)
+                snapshot.content.installed.formulae[0].installed = versions.map { .init(version: $0, installedOnRequest: true) }
+                if launches == 0 {
+                    snapshot.content.outdated.formulae[0].installedVersions = versions
+                } else {
+                    snapshot.content.installed.formulae[0].outdated = false
+                    snapshot.content.outdated.formulae = []
+                }
+                snapshot.contentHash = try HomebrewInventoryConformance.contentHash(for: snapshot.content)
+                return try LinuxPolicyStore.encoded(snapshot) + Data("\n".utf8)
+            }
             var value = try HomebrewInventoryConformance.decodeSnapshotV2(from: LinuxReportTests().homebrew(installed: "2.2.1", at: clock))
             value.content.outdated.formulae = []
             value.content.catalogueMetadata = []
@@ -212,16 +248,19 @@ extension FormulaExecutorTests {
         func run(_ state: LinuxPolicyStore) async throws {
             var store = state
             store.formulaReader = true
+            var postStartChecks = 0
             let driver = FormulaExecutor(
                 store: store, now: { self.clock }, wait: { self.clock += 2 },
                 policy: { self.started ? self.headAfterStart ?? self.policy : self.policy }, observe: observe,
                 resolve: { job in
                     if self.expireDuringResolution { self.bootNanoseconds += 1_000_000_000 }
                     if geteuid() == 0 && job.operation == .uninstall { return nil }
-                    if geteuid() == 0 { return try job.candidate(Data(FormulaExecutorTests.metadata.utf8), dependencies: Data()) }
+                    if geteuid() == 0 { return try job.candidate(Data(self.recipe.utf8), dependencies: Data()) }
                     return try self.brew.resolve(job)
                 },
                 launch: { job, candidate, deadline in
+                    let decoded = try JSONDecoder().decode(FormulaDeadline.self, from: JSONEncoder().encode(deadline))
+                    #expect(decoded == deadline)
                     self.launchedArguments = job.arguments
                     #expect(try store.recover()?.pending?.events.count == 4)
                     var worker = self.brew
@@ -234,9 +273,24 @@ extension FormulaExecutorTests {
                     } else {
                         try worker.execute(job, approved: candidate, deadline: deadline)
                     }
-                }, request: reply, enabled: { self.enabled },
-                bootTime: { self.bootNanoseconds },
+                }, request: reply,
+                currentDate: {
+                    let date = Date(timeIntervalSince1970: TimeInterval(self.clock))
+                    if self.started, let elapsed = self.elapsedOnRewind {
+                        postStartChecks += 1
+                        // Move the clocks after sampling the final policy time, just before handoff.
+                        if postStartChecks == 2 {
+                            self.clock = self.offer.offeredAt - 1
+                            self.bootNanoseconds += elapsed
+                        }
+                    }
+                    return date
+                }, enabled: { self.enabled }, bootTime: { self.bootNanoseconds },
                 checkpoint: { step in
+                    if self.elapsedOnRewind != nil && step == .launched {
+                        #expect(self.clock < self.offer.offeredAt)
+                        self.clock = now
+                    }
                     if step == self.suspendAt { self.bootNanoseconds += 1_000_000_000 }
                     if step == .acknowledged && self.disableAfterAck { self.enabled = false }
                     if step == self.stop { throw Crash() }
@@ -260,6 +314,58 @@ extension FormulaExecutorTests {
         #expect(harness.launches == (satisfied ? 0 : 1))
         #expect(harness.outcomes == [.executedContained])
         #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("Two upgrades keep the old kegs and must link the new one", arguments: [false, true])
+    func consecutiveUpgrades(_ leaveUnlinked: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        var kegs = ["2.2.0"]
+        for version in ["2.2.1", "2.2.2"] {
+            let root = machine.root + "/" + version
+            try #require(mkdir(root, 0o700) == 0)
+            let harness = try Harness(root: root, offer: host.offer(.upgrade, formulaReader: true), policy: policy, nextVersion: version)
+            harness.previousKegs = kegs
+            harness.leaveUnlinked = leaveUnlinked && kegs.count > 1
+            try await harness.run(store)
+            #expect(harness.launches == 1)
+            #expect(harness.outcomes == [harness.leaveUnlinked ? .executionFailedContained : .executedContained])
+            #expect(try store.recover()?.pending == nil)
+            let post = try HomebrewInventoryConformance.decodeSnapshotV2(from: harness.observe())
+            kegs = try #require(post.content.installed.formulae.first).installed.map(\.version)
+            #expect(kegs.last == version)
+        }
+    }
+
+    @Test("Required or pinned formulae never reach the removal resolver", arguments: [false, true])
+    func removalGuards(_ pin: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        authority.requiresTree = !pin
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let offer = try host.offer(.uninstall, formulaReader: true)
+        let line = try LinuxReportTests().homebrew(installed: "2.2.1", at: now)
+        var snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: line)
+        snapshot.content.installed.formulae[0].pinned = pin
+        snapshot.content.installed.formulae[0].outdated = false
+        snapshot.content.outdated.formulae = []
+        snapshot.contentHash = try HomebrewInventoryConformance.contentHash(for: snapshot.content)
+        let terms = try store.catalogueTerms(policy, inventory: snapshot, at: Date(timeIntervalSince1970: Double(now)))
+        #expect(throws: FormulaJob.Refusal.invalid) {
+            try FormulaPlan(offer: offer, terms: terms, inventory: snapshot) { _ in
+                Issue.record("Attempted to resolve a protected removal")
+                return nil
+            }
+        }
     }
 
     @Test("Removing a formula includes retained versions and fails if any keg remains", arguments: [false, true])
@@ -296,6 +402,24 @@ extension FormulaExecutorTests {
         try await harness.run(store)
         #expect(harness.launches == (changed ? 0 : 1))
         #expect(harness.outcomes == [changed ? .containmentUnknown : .executionFailedContained])
+    }
+
+    @Test("Rolling back the wall clock after start cannot change the boot deadline", arguments: [false, true])
+    func clockReset(expired: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2, issued: now - 60)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true), policy: policy)
+        harness.elapsedOnRewind = expired ? 1_000_000_000 : 0
+        try await harness.run(store)
+        #expect(harness.started)
+        #expect(harness.launches == (expired ? 0 : 1))
+        #expect(harness.outcomes == [expired ? .containmentUnknown : .executedContained])
+        #expect(try store.recover()?.pending == nil)
     }
 
     @Test("A fresh offer survives an independent device clock", arguments: [-300, -1, 1, 300])

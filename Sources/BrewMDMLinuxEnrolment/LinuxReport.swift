@@ -32,7 +32,7 @@ struct LinuxReport {
     var owner: uid_t = 0
     var settings = AgentSettings.directory
     var state = LinuxBindingStore()
-    let key: any DeviceIdentitySigningKey
+    let key: LinuxSignerClient
     let transport: any LinuxReportTransport
     var facts = LinuxDeviceFacts()
     var now: @Sendable () -> Date = { Date() }
@@ -42,7 +42,15 @@ struct LinuxReport {
 
     /// Returns only when the server has the observation and the facts.
     func send(for device: DeviceEnrollmentBindingV5) async throws(AgentOutcome) {
-        let runtime = try? FormulaRuntime(report: self, device: device)
+        let runtime: FormulaRuntime?
+        do {
+            runtime = try FormulaRuntime(report: self, device: device)
+        } catch is FormulaRuntime.Unreleased {
+            runtime = nil
+        } catch {
+            FileHandle.standardError.write(Data("Formula operations unavailable. Check the local policy, journal and services. Inventory can still report.\n".utf8))
+            runtime = nil
+        }
         let session = KeptSession(
             client: DeviceSessionClient(
                 instanceId: device.instanceId, deviceId: device.deviceId, keyId: device.keyId,
@@ -55,27 +63,40 @@ struct LinuxReport {
         do {
             _ = try await client.report()
         } catch {
+            if await key.unavailable { throw .signerUnavailable }
             throw Self.outcome(of: error)
         }
         // A machine that the record cannot describe still reports its packages.
-        if let body = facts.encoded(at: now()) { try await sendFacts(body, session: session) }
+        let body = facts.encoded(at: now())
+        if let body { try await sendFacts(body, session: session) }
         if let runtime {
-            do { try await runtime.run(session: session) } catch { throw .reportNotSent }
+            do { try await runtime.run(session: session) } catch {
+                FileHandle.standardError.write(Data("Inventory was accepted. The formula operation could not finish. Check the journal before retrying.\n".utf8))
+                throw .reportNotSent
+            }
         }
+        guard body != nil else { throw .factsUnavailable }
     }
 
     private func prepare(device: DeviceEnrollmentBindingV5, session: KeptSession) async throws(AgentOutcome) -> PreparedInventory {
+        let folder: Int32
+        do { folder = try reports.openDirectory() } catch { throw .reportStorage }
+        defer { close(folder) }
+        guard flock(folder, LOCK_EX | LOCK_NB) == 0 else { throw .reportStorage }
+        let observation = try Self.readSnapshot(directory: directory, owner: owner)
+        let key = PreparedInventory.Key(device: device, observation: observation)
         do {
-            let folder = try reports.openDirectory()
-            defer { close(folder) }
-            guard flock(folder, LOCK_EX | LOCK_NB) == 0 else { throw AgentFiles.Unusable() }
-            let observation = try Self.readSnapshot(directory: directory, owner: owner)
-            let key = PreparedInventory.Key(device: device, observation: observation)
             if let saved = try PreparedInventory.read(for: key, in: folder, owner: reports.owner, transport: transport) { return saved }
-            let snapshot = try await scoped(observation, device: device, session: session)
+        } catch is PreparedInventory.ConflictingObservation {
+            throw .unusableObservation
+        } catch {
+            throw .reportStorage
+        }
+        let snapshot = try await scoped(observation, device: device, session: session)
+        do {
             return try PreparedInventory.save(snapshot, for: key, in: folder, transport: transport)
         } catch {
-            throw .unusableObservation
+            throw .reportStorage
         }
     }
 
@@ -111,7 +132,6 @@ struct LinuxReport {
     }
 
     private func sendFacts(_ body: Data, session: KeptSession) async throws(AgentOutcome) {
-        var outcome = AgentOutcome.reportNotSent
         for attempt in 1...Self.factsAttempts {
             var retryAfter: String?
             do {
@@ -121,19 +141,18 @@ struct LinuxReport {
                 case 200: return
                 case 401:
                     await session.invalidateSession(rejectedCredential: credential)
-                    outcome = .reportRefused
                     continue
-                case 429, 502, 503, 504: retryAfter = response.retryAfter
-                default: throw AgentOutcome.reportRefused
+                case 408, 429, 502, 503, 504: retryAfter = response.retryAfter
+                default: throw AgentOutcome.factsNotConfirmed
                 }
             } catch AgentHTTPTransportError.transportFailed {
                 // The server may have the facts. It keeps the same bytes once.
             } catch DeviceSessionAcquisitionError.retryable(let wait) {
                 retryAfter = wait.map { String($0.delaySeconds) }
             } catch {
-                throw .reportRefused
+                if await key.unavailable { throw .signerUnavailable }
+                throw .factsNotConfirmed
             }
-            outcome = .reportNotSent
             guard attempt < Self.factsAttempts else { break }
             do {
                 try await pause(ReportingRetryPolicy().delay(forRetryOrdinal: attempt, retryAfter: retryAfter))
@@ -141,7 +160,7 @@ struct LinuxReport {
                 break
             }
         }
-        throw outcome
+        throw .factsNotConfirmed
     }
 
     static func readSnapshot(directory: String, owner: uid_t) throws(AgentOutcome) -> HomebrewInventorySnapshotV2 {

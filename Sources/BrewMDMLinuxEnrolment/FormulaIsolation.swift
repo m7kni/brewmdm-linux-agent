@@ -6,6 +6,7 @@ import Glibc
 
 enum FormulaArchive {
     static let executable = "/usr/bin/bsdtar"
+    static let extractor = "/usr/lib/brewmdm/brewmdm-tar"
     static let mount = "/usr/bin/tar"
 
     static func problem(_ path: String = executable) -> String? {
@@ -16,7 +17,7 @@ enum FormulaArchive {
         return nil
     }
 
-    static func matches(_ source: String = executable, _ destination: String = mount) -> Bool {
+    static func matches(_ source: String = extractor, _ destination: String = mount) -> Bool {
         var original = stat()
         var bound = stat()
         return stat(source, &original) == 0 && stat(destination, &bound) == 0
@@ -60,12 +61,17 @@ enum FormulaRole: String {
             ["/run/brewmdm-identity", "/var/lib/brewmdm-identity", "/var/lib/brewmdm", "/var/lib/brewmdm-report"].allSatisfy({ (path: String) in access(path, X_OK) != 0 }),
             let mounts = SignerFiles.text("/proc/self/mountinfo")
         else { return false }
+        return acceptsMounts(mounts)
+    }
+
+    func acceptsMounts(_ mounts: String, extractor: String = FormulaArchive.extractor, archive: String = FormulaArchive.mount) -> Bool {
+        let prefix = "/home/linuxbrew/.linuxbrew"
         let paths = mounts.split(separator: "\n").map { $0.split(separator: " ") }.filter { $0.count > 5 }
         func mounted(_ path: String, as mode: String) -> Bool {
             paths.last { $0[4] == path }?[5].split(separator: ",").contains(Substring(mode)) == true
         }
         if self == .worker {
-            guard mounted(FormulaArchive.mount, as: "ro"), FormulaArchive.matches() else { return false }
+            guard mounted(archive, as: "ro"), FormulaArchive.matches(extractor, archive) else { return false }
         }
         return mounted("/", as: "ro") && mounted("/tmp", as: "rw") && mounted(prefix, as: self == .worker ? "rw" : "ro")
     }

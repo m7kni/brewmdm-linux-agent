@@ -24,18 +24,20 @@ mkdir -p "%{buildroot}"
 cp -a "%{agent_payload}/." "%{buildroot}/"
 
 %post
+set -eu
 systemd-sysusers brewmdm.conf
 systemd-tmpfiles --create brewmdm.conf
 if [ -d /run/systemd/system ]; then
-    systemctl daemon-reload
+    systemctl daemon-reload || echo 'brewmdm: systemctl daemon-reload failed. Check the journal and retry this command.' >&2
     # A signer that cannot become ready says why in the journal, and must not stop the installation.
-    systemctl try-restart brewmdm-signer.service || :
-    systemctl start brewmdm-report.timer || :
+    systemctl try-restart brewmdm-signer.service || echo 'brewmdm: systemctl try-restart brewmdm-signer.service failed. Check the journal and retry this command.' >&2
+    systemctl start brewmdm-report.timer || echo 'brewmdm: systemctl start brewmdm-report.timer failed. Check the journal and retry this command.' >&2
 fi
 # First installation only, so that an upgrade keeps an administrator's choice.
 if [ "$1" -eq 1 ]; then /usr/lib/brewmdm/brewmdm-refresh-timer enable; fi
 
 %preun
+set -eu
 if [ "$1" -eq 0 ]; then
     /usr/lib/brewmdm/brewmdm-refresh-timer disable
     # The device key stays in /var/lib/brewmdm-identity.
