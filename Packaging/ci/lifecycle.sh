@@ -103,6 +103,8 @@ assert_installed
 test "$(id -u brewmdm)" = "$uid"
 test "$(id -g brewmdm)" = "$gid"
 cmp local.conf.fixture "$settings"
+setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs \
+    timeout --kill-after=5s 180s /usr/bin/python3 -IB /work/updates-test.py
 
 # No service manager runs inside this container. Use the installed unit's command
 # and account, with the container already network-isolated by the caller.

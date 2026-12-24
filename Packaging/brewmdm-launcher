@@ -1,3 +1,9 @@
 #!/bin/sh
+# APT belongs to the system Python. Keep user configuration and the private Swift libraries out.
+if [ "${1:-}" = updates ]; then
+    shift
+    exec /usr/bin/env -i PATH=/usr/bin:/bin LC_ALL=C.UTF-8 /usr/bin/python3 -IB /usr/lib/brewmdm/updates.py "$@"
+fi
+
 # Use the packaged Swift runtime without rewriting the release executable.
 LD_LIBRARY_PATH=/usr/lib/brewmdm exec /usr/lib/brewmdm/brewmdm "$@"
