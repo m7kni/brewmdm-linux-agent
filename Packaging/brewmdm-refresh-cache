@@ -17,10 +17,18 @@ work=$(mktemp -d "$cache/work.XXXXXX")
 trap 'rm -rf "$work"' EXIT
 cd /
 # An empty cache makes Homebrew fetch current metadata. Nothing in the prefix is updated.
-for query in info outdated; do
+for query in info outdated names; do
     case $query in
         info) set -- info --json=v2 --installed ;;
         outdated) set -- outdated --json=v2 ;;
+        names)
+            # With no core formulae installed, both queries can succeed without
+            # building the indexes Homebrew needs after the first install. Run
+            # a local name search now, while the owner can still write the cache.
+            if [ -s "$work/api/formula_names.txt" ] && [ -s "$work/api/internal/executables.txt" ]; then
+                continue
+            fi
+            set -- search --formula '/./' ;;
     esac
     HOMEBREW_CACHE=$work HOMEBREW_NO_ANALYTICS=1 HOMEBREW_NO_ASK=1 HOMEBREW_NO_AUTO_UPDATE=1 \
         HOMEBREW_NO_BOOTSNAP=1 "$prefix/bin/brew" "$@" >/dev/null
