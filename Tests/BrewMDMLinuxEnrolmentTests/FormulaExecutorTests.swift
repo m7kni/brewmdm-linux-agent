@@ -87,6 +87,7 @@ extension FormulaExecutorTests {
         var stop: FormulaExecutor.Step?
         var losesReply = false
         var rejectStart = false
+        var expireDuringResolution = false
         var refusals = 0
         var satisfied = false
         var missingAfterExit = false
@@ -198,6 +199,7 @@ extension FormulaExecutorTests {
                 store: store, now: { self.clock }, wait: { self.clock += 2 },
                 policy: { self.started ? self.headAfterStart ?? self.policy : self.policy }, observe: observe,
                 resolve: { job in
+                    if self.expireDuringResolution { self.clock = self.offer.leaseExpiresAt }
                     if geteuid() == 0 && job.operation == .uninstall { return nil }
                     if geteuid() == 0 { return try job.candidate(Data(FormulaExecutorTests.metadata.utf8), dependencies: Data()) }
                     return try self.brew.resolve(job)
@@ -271,6 +273,39 @@ extension FormulaExecutorTests {
         try await harness.run(store)
         #expect(harness.launches == (changed ? 0 : 1))
         #expect(harness.outcomes == [changed ? .containmentUnknown : .executionFailedContained])
+    }
+
+    @Test("A lease that expires during a Homebrew query produces a prelaunch failure on this report")
+    func slowResolution() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true), policy: policy)
+        harness.expireDuringResolution = true
+        try await harness.run(store)
+        #expect(harness.refusals == 1)
+        #expect(!harness.started && harness.launches == 0)
+        #expect(try store.recover()?.pending == nil)
+    }
+
+    @Test("Removal of retained versions refuses dependencies, changed identity and new pins")
+    func removalChecks() throws {
+        let job = try FormulaJob(operation: .uninstall, target: .init(kind: .formula, identity: "homebrew/core/tree"), removeAllVersions: true)
+        for (users, metadata) in [
+            ("other", Self.metadata),
+            ("", Self.metadata.replacingOccurrences(of: "tree", with: "other")),
+            ("", Self.metadata.replacingOccurrences(of: #""pinned":false"#, with: #""pinned":true"#)),
+        ] {
+            #expect(throws: FormulaJob.Refusal.self) {
+                try FormulaBrew.resolve(job) { arguments in
+                    Data((arguments.first == "uses" ? users : metadata).utf8)
+                }
+            }
+        }
     }
 
     @Test("A refused server start never releases the worker or polls past an unfinished refusal")
