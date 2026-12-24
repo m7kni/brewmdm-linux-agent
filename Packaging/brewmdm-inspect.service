@@ -7,6 +7,7 @@ ConditionPathIsSymbolicLink=!/home/linuxbrew/.linuxbrew
 ConditionFileIsExecutable=/home/linuxbrew/.linuxbrew/bin/brew
 
 [Service]
+SupplementaryGroups=brewmdm-prefix
 Type=notify
 User=brewmdm-inspect
 Group=brewmdm-inspect

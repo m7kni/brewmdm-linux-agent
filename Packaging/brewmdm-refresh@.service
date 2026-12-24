@@ -4,6 +4,7 @@ Wants=network-online.target
 After=network-online.target
 
 [Service]
+SupplementaryGroups=brewmdm-prefix
 Type=oneshot
 # The instance name is the account that owns the Homebrew prefix. The script refuses any other.
 User=%i
@@ -16,9 +17,10 @@ CapabilityBoundingSet=
 PrivateDevices=yes
 PrivateTmp=yes
 ProtectSystem=strict
-ProtectHome=read-only
+ProtectHome=tmpfs
+BindReadOnlyPaths=-/home/linuxbrew/.linuxbrew
 # Homebrew takes its download locks here.
-ReadWritePaths=-/home/linuxbrew/.linuxbrew/var
+BindPaths=-/home/linuxbrew/.linuxbrew/var
 ProtectKernelTunables=yes
 ProtectKernelModules=yes
 ProtectControlGroups=yes

@@ -2,10 +2,21 @@
 import BrewMDMDeviceReporting
 import BrewMDMProtocol
 import Foundation
+import Glibc
 
 /// Construct this before selecting the session reader. A missing service, unreadable store,
 /// personal prefix or missing independent bootstrap leaves ordinary inventory available.
 struct FormulaRuntime {
+    // Enable only after the packaged services have passed the release qualification.
+    static let released = false
+
+    static func enabled(in settings: String) -> Bool {
+        let directory = AgentFiles.openDirectory(settings)
+        guard directory >= 0 else { return false }
+        defer { close(directory) }
+        return AgentFiles.isAbsent("disable-formula-operations", in: directory)
+    }
+
     let channel: FormulaChannel
     let store: LinuxPolicyStore
     let transport: any FormulaTransport
@@ -14,14 +25,15 @@ struct FormulaRuntime {
     let bootstrap: Data
 
     init(report: LinuxReport, device: DeviceEnrollmentBindingV5) throws {
-        guard device.platform == "linux", device.deviceIdentityCustody == "root-key-file-root-signer/v1",
+        guard Self.released, device.platform == "linux", device.deviceIdentityCustody == "root-key-file-root-signer/v1",
             device.homebrewPrefix == "/home/linuxbrew/.linuxbrew", let transport = report.transport as? any FormulaTransport,
             let binding = try report.state.read()
         else { throw FormulaJob.Refusal.unavailable }
         bootstrap = try PreviewFiles.bootstrap(in: report.settings)
         var store = try LinuxPolicyStore(files: report.state, device: device, bootstrap: bootstrap)
         store.formulaReader = true
-        _ = try store.recover()
+        let pending = try store.recover()?.pending
+        guard pending != nil || Self.enabled(in: report.settings) else { throw FormulaJob.Refusal.unavailable }
         channel = try FormulaChannel()
         self.store = store
         self.transport = transport
@@ -44,6 +56,7 @@ struct FormulaRuntime {
             }, observe: channel.observe, resolve: channel.resolve,
             launch: { job, candidate, expires in
                 try currentBinding()
+                guard Self.enabled(in: report.settings) else { throw FormulaJob.Refusal.changed }
                 try channel.launch(job, candidate, expires)
             },
             request: { route, body in
@@ -52,7 +65,7 @@ struct FormulaRuntime {
                 if answer.statusCode == 409 { throw FormulaJob.Refusal.changed }
                 guard answer.statusCode == 200, !answer.body.isEmpty else { throw FormulaJob.Refusal.unavailable }
                 return answer.body
-            }, currentDate: report.now)
+            }, currentDate: report.now, enabled: { Self.enabled(in: report.settings) })
         try await driver.run()
     }
 }

@@ -1,4 +1,5 @@
 #if os(Linux)
+import BrewMDMLinuxSigner
 import BrewMDMProtocol
 import CBrewMDMLinuxSystem
 import Foundation
@@ -160,10 +161,17 @@ package enum FormulaService {
     }
 
     package static func withObservationLock<Result>(_ body: () throws -> Result) throws -> Result {
-        // An unpackaged CLI can still observe an unmanaged prefix.
-        var info = stat()
-        if lstat(FormulaLock.file, &info) != 0 && errno == ENOENT { return try body() }
-        let lock = try FormulaLock(exclusive: false)
+        // Only the report service publishes this observation. Personal observations
+        // can still run on an unmanaged prefix or without the service's private group.
+        let report = SignerFiles.text("/proc/self/cgroup") == "0::/system.slice/brewmdm-report.service\n"
+        if !report && access(FormulaLock.file, R_OK) != 0 {
+            // An unpackaged observer has no managed lock.
+            if errno != ENOENT {
+                FileHandle.standardError.write(Data("The prefix lock is unavailable. This observation can overlap a package change.\n".utf8))
+            }
+            return try body()
+        }
+        let lock = try FormulaLock(exclusive: false, wait: report ? .seconds(30) : .zero)
         return try withExtendedLifetime(lock, body)
     }
 }

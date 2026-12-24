@@ -26,6 +26,7 @@ struct FormulaExecutor {
     let launch: (FormulaJob, FormulaJob.Candidate?, UInt64) throws -> Void
     let request: (FormulaRoute, Data) async throws -> Data
     var currentDate: (() -> Date)?
+    let enabled: () -> Bool
     var checkpoint: (Step) throws -> Void = { _ in }
 
     func run() async throws {
@@ -39,6 +40,7 @@ struct FormulaExecutor {
             default: return try await prepare(pending)
             }
         }
+        guard enabled() else { return }
         let bytes = try await request(.poll, Data())
         guard !bytes.isEmpty else { return }
         let offer = try decodeOperationOfferV1(bytes)
@@ -78,6 +80,9 @@ struct FormulaExecutor {
 
     private func prepare(_ pending: OperationEvidence) async throws {
         let offer = pending.offer
+        // A reserved request might already have reached the server. Reconcile its
+        // receipt, even when the operator has since stopped new work.
+        if !enabled(), try store.execution()?.startRequest == nil { return try await refuse(offer) }
         if case .received = pending.phase {
             let bytes: Data
             let checked: FormulaPlan
@@ -91,6 +96,10 @@ struct FormulaExecutor {
                 at: time, execution: FormulaRecord(preparedAt: time, candidate: checked.candidate))
             try checkpoint(.prepared)
         }
+        try await start(offer)
+    }
+
+    private func start(_ offer: OperationOfferV1) async throws {
         var value = try entry()
         guard let record = try store.execution(), value.events.count >= 2,
             case .preflightAccepted(let plan, let pre) = value.events[1]
@@ -129,6 +138,7 @@ struct FormulaExecutor {
                 else { throw FormulaJob.Refusal.changed }
                 before = fresh
             } catch { return try await refuse(offer) }
+            guard enabled() else { return try await refuse(offer) }
             try store.reserveStart(offer, bytes: startBytes, at: now())
             try checkpoint(.startRequested)
         }
@@ -139,6 +149,7 @@ struct FormulaExecutor {
         var live: FormulaPlan?
         var exited = false
         do {
+            guard enabled() else { throw FormulaJob.Refusal.changed }
             let fresh = try await inspect(offer, observe())
             guard try LinuxPolicyStore.encoded(fresh.plan) == plan, fresh.preState == state, fresh.candidate == record.candidate,
                 now() < offer.leaseExpiresAt

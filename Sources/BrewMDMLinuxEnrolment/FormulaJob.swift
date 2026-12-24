@@ -56,7 +56,7 @@ struct FormulaJob: Codable, Equatable {
             let info = entries.first, let name = info["name"] as? String, "homebrew/core/" + name == target.identity,
             info["tap"] as? String == "homebrew/core", info["pinned"] as? Bool == false,
             info["disabled"] as? Bool == false,
-            ["dependencies", "recommended_dependencies", "requirements"].allSatisfy({ (info[$0] as? [Any])?.isEmpty == true }),
+            ["dependencies", "recommended_dependencies", "uses_from_macos", "requirements"].allSatisfy({ (info[$0] as? [Any])?.isEmpty == true }),
             let versions = info["versions"] as? [String: Any], versions["bottle"] as? Bool == true,
             let version = versions["stable"] as? String, !version.isEmpty, let revision = info["revision"] as? Int, revision >= 0,
             let bottles = info["bottle"] as? [String: Any], let stable = bottles["stable"] as? [String: Any],
@@ -77,6 +77,10 @@ struct FormulaBrew {
         if job.operation == .uninstall {
             guard try run(["uses", "--installed", "--recursive", "--", job.target.identity], capture: true).isEmpty else { throw FormulaJob.Refusal.invalid }
             return nil
+        }
+        // Ask Homebrew for the Linux resolution too. Metadata can omit implicit dependencies.
+        guard try run(["deps", "--full-name", "--formula", "--include-implicit", "--", job.target.identity], capture: true).isEmpty else {
+            throw FormulaJob.Refusal.invalid
         }
         return try job.candidate(run(["info", "--json=v2", "--formula", "--", job.target.identity], capture: true))
     }

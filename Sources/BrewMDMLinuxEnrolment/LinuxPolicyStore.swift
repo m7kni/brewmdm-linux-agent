@@ -187,8 +187,13 @@ struct LinuxPolicyStore {
     private func withLockedState<Result>(_ body: (Int32, State?, Floor?, Data?) throws -> Result) throws -> Result {
         let directory = try files.openDirectory()
         defer { close(directory) }
-        guard flock(directory, LOCK_EX | LOCK_NB) == 0 else { throw Refusal.busy }
-        // A concurrent fork can hold a duplicate of this descriptor until exec.
+        // A killed writer cannot unlock explicitly. A concurrent fork can keep its
+        // duplicate until exec, even with O_CLOEXEC. Bound the wait for a live writer.
+        let deadline = ContinuousClock.now + .milliseconds(100)
+        while flock(directory, LOCK_EX | LOCK_NB) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else { throw Refusal.busy }
+            usleep(2_000)
+        }
         defer { _ = flock(directory, LOCK_UN) }
         let marker = try AgentFiles.read(Self.anchor, in: directory, owner: files.owner, forbidden: 0o7177, limit: 512)
         let bytes = try AgentFiles.read(Self.name, in: directory, owner: files.owner, forbidden: 0o7177, limit: Self.limit)

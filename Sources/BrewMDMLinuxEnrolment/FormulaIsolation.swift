@@ -54,15 +54,22 @@ final class FormulaLock {
     static let file = "/run/brewmdm-prefix.lock"
     let descriptor: Int32
 
-    init(path: String = file, owner: uid_t = 0, exclusive: Bool) throws {
+    init(path: String = file, owner: uid_t = 0, exclusive: Bool, wait: Duration = .zero) throws {
         let file = open(path, O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK)
         var info = stat()
         guard file >= 0, fstat(file, &info) == 0, info.st_uid == owner, info.st_nlink == 1,
-            info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), info.st_mode & 0o7777 == 0o444,
-            flock(file, LOCK_NB | (exclusive ? LOCK_EX : LOCK_SH)) == 0
+            info.st_mode & mode_t(S_IFMT) == mode_t(S_IFREG), info.st_mode & 0o7777 == 0o440
         else {
             if file >= 0 { close(file) }
             throw FormulaJob.Refusal.unavailable
+        }
+        let deadline = ContinuousClock.now + wait
+        while flock(file, LOCK_NB | (exclusive ? LOCK_EX : LOCK_SH)) != 0 {
+            guard errno == EWOULDBLOCK || errno == EINTR, ContinuousClock.now < deadline else {
+                close(file)
+                throw FormulaJob.Refusal.unavailable
+            }
+            usleep(50_000)
         }
         descriptor = file
     }
