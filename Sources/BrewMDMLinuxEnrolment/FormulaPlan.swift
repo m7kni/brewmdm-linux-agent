@@ -37,17 +37,23 @@ struct FormulaPlan {
         preState = try Self.state(inventory)
         switch offer.operation {
         case .tapAdd: throw FormulaJob.Refusal.invalid
-        case .install: satisfied = installed != nil
+        case .install:
+            satisfied = installed != nil
+            candidate = satisfied ? nil : try resolve(job)
         case .upgrade:
-            guard let installed, !installed.pinned, Self.activeVersion(installed) != nil,
-                terms.upgradeSafety == nil
+            guard let installed, !installed.pinned, let linked = installed.linkedVersion,
+                installed.installed.contains(where: { $0.version == linked }), terms.upgradeSafety == nil,
+                let wanted = try resolve(job)
             else { throw FormulaJob.Refusal.invalid }
-            satisfied = !installed.outdated
+            // The current keg may be retained while an older one is linked.
+            satisfied = !installed.outdated && linked == wanted.version
+            guard satisfied || installed.outdated else { throw FormulaJob.Refusal.invalid }
+            candidate = wanted
         case .uninstall:
             guard !terms.formulae.required.contains(target), installed?.pinned != true else { throw FormulaJob.Refusal.invalid }
             satisfied = installed == nil
+            candidate = nil
         }
-        candidate = satisfied ? nil : try resolve(job)
         if !satisfied && offer.operation != .uninstall {
             guard let candidate, !policy.requiresCandidateLicenceEvidence,
                 !terms.versionCeilings.contains(where: { $0.package.identity == target }),
@@ -87,7 +93,7 @@ struct FormulaPlan {
         if job.operation == .uninstall && Self.formula(post, job.target.identity) != nil { return .failed }
         if let candidate {
             guard let installed = Self.formula(post, job.target.identity),
-                Self.activeVersion(installed) == candidate.version, !installed.outdated
+                (job.operation == .upgrade ? installed.linkedVersion : Self.activeVersion(installed)) == candidate.version, !installed.outdated
             else { return .failed }
         }
         return .succeeded
