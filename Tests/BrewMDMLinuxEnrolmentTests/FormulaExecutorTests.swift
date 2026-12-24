@@ -79,6 +79,7 @@ extension FormulaExecutorTests {
         let marker: String
         let brew: FormulaBrew
         var clock = now
+        var serverClock: UInt64?
         var enabled = true
         var disableAfterAck = false
         var polls = 0
@@ -152,7 +153,7 @@ extension FormulaExecutorTests {
                 object["operationId"] = offer.operationId
                 object["deliveryAttemptId"] = offer.deliveryAttemptId
                 object["offerDigest"] = offer.offerDigest
-                object["acceptedAt"] = clock
+                object["acceptedAt"] = serverClock ?? clock
                 return try JSONSerialization.data(withJSONObject: object) + Data("\n".utf8)
             }
             switch route {
@@ -275,6 +276,24 @@ extension FormulaExecutorTests {
         #expect(harness.outcomes == [changed ? .containmentUnknown : .executionFailedContained])
     }
 
+    @Test("A fresh offer survives an independent device clock", arguments: [-300, -1, 1, 300])
+    func independentClock(_ offset: Int) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        authority.allowsTree = true
+        let host = try LinuxPolicyStoreTests.Host(machine, authority)
+        let policy = try authority.policy(version: 2, issued: now - 600)
+        let store = try host.accept(policy)
+        let harness = try Harness(root: machine.root, offer: host.offer(formulaReader: true), policy: policy)
+        harness.clock = UInt64(Int(now) + offset)
+        harness.serverClock = now
+        try await harness.run(store)
+        #expect(harness.started && harness.launches == 1 && harness.refusals == 0)
+        #expect(harness.outcomes == [.executedContained])
+        #expect(try host.open().recover()?.pending == nil)
+    }
+
     @Test("A lease that expires during a Homebrew query produces a prelaunch failure on this report")
     func slowResolution() async throws {
         let machine = try Machine()
@@ -391,10 +410,19 @@ extension FormulaExecutorTests {
         harness.stop = nil
         try await harness.run(host.open())
         #expect(harness.polls == 1)
-        #expect(harness.launches == (step == .startAccepted ? 0 : 1))
         #expect(try host.open().recover()?.pending == nil)
-        let uncertain = [.startAccepted, .launched, .awaitingInventory, .observed].contains(step)
-        #expect(harness.outcomes.last == (uncertain ? .containmentUnknown : .executedContained))
+        switch step {
+        case .received, .prepared, .acknowledged:
+            #expect(harness.launches == 0 && !harness.started && harness.refusals == 1)
+            #expect(harness.outcomes.isEmpty)
+        case .startRequested, .startAccepted:
+            #expect(harness.started && harness.launches == 0)
+            #expect(harness.outcomes == [.containmentUnknown])
+        case .launched, .awaitingInventory, .observed:
+            #expect(harness.launches == 1 && harness.outcomes == [.containmentUnknown])
+        case .resultPending:
+            #expect(harness.launches == 1 && harness.outcomes == [.executedContained])
+        }
     }
 
     @Test("A lost result receipt retries exactly the same bytes without another install")
