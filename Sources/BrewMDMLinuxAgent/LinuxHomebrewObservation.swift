@@ -17,14 +17,14 @@ public enum LinuxHomebrewObservation {
 
     /// Returns a verified snapshot, or throws when the local facts are unavailable.
     public static func collect() throws -> HomebrewInventorySnapshotV1 {
-        try collect(onTimings: nil)
+        try collect(onTimings: { _ in })
     }
 
     package static func collectTimed(onTimings: (ObservationTimings) -> Void) throws -> HomebrewInventorySnapshotV1 {
         try collect(onTimings: onTimings)
     }
 
-    private static func collect(onTimings: ((ObservationTimings) -> Void)?) throws -> HomebrewInventorySnapshotV1 {
+    private static func collect(onTimings: (ObservationTimings) -> Void) throws -> HomebrewInventorySnapshotV1 {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
         try requireInstallation(at: Date())
         let environment = probeEnvironment()
@@ -33,7 +33,7 @@ public enum LinuxHomebrewObservation {
 
     /// Returns validated v2 wire bytes without a trailing newline. Does not send or store them.
     public static func collectSnapshot() throws -> Data {
-        try collectSnapshot(onTimings: nil)
+        try collectSnapshot(onTimings: { _ in })
     }
 
     package static func collectSnapshotLine() throws -> Data {
@@ -44,7 +44,7 @@ public enum LinuxHomebrewObservation {
         try snapshotLine(from: try collectSnapshot(onTimings: onTimings))
     }
 
-    private static func collectSnapshot(onTimings: ((ObservationTimings) -> Void)?) throws -> Data {
+    private static func collectSnapshot(onTimings: (ObservationTimings) -> Void) throws -> Data {
         guard geteuid() != 0 else { throw Unavailable.rootAccount }
         try requireInstallation(at: Date())
         let environment = probeEnvironment()
@@ -141,17 +141,15 @@ public enum LinuxHomebrewObservation {
     static func collect(
         at date: Date,
         receiptTap: ReceiptTap,
-        onTimings: ((ObservationTimings) -> Void)? = nil,
+        onTimings: (ObservationTimings) -> Void = { _ in },
         run: @Sendable (Probe) throws -> Data
     ) throws -> HomebrewInventorySnapshotV1 {
         let clock = ContinuousClock()
         let started = clock.now
         var probeTimings: [ProbeTiming] = []
         defer {
-            if let onTimings {
-                let total = milliseconds(started.duration(to: clock.now))
-                onTimings(ObservationTimings(format: "v1", mode: "parallel", totalMilliseconds: total, probes: probeTimings))
-            }
+            let total = milliseconds(started.duration(to: clock.now))
+            onTimings(ObservationTimings(format: "v1", mode: "parallel", totalMilliseconds: total, probes: probeTimings))
         }
 
         let wave1 = runWave([.version, .installed, .formulaNames, .cellar], wave: 1, run: run)
@@ -184,17 +182,15 @@ public enum LinuxHomebrewObservation {
     static func collectSnapshot(
         at date: Date,
         receiptTap: ReceiptTap,
-        onTimings: ((ObservationTimings) -> Void)? = nil,
+        onTimings: (ObservationTimings) -> Void = { _ in },
         run: @Sendable (Probe) throws -> Data
     ) throws -> Data {
         let clock = ContinuousClock()
         let started = clock.now
         var probeTimings: [ProbeTiming] = []
         defer {
-            if let onTimings {
-                let total = milliseconds(started.duration(to: clock.now))
-                onTimings(ObservationTimings(format: "v2", mode: "parallel", totalMilliseconds: total, probes: probeTimings))
-            }
+            let total = milliseconds(started.duration(to: clock.now))
+            onTimings(ObservationTimings(format: "v2", mode: "parallel", totalMilliseconds: total, probes: probeTimings))
         }
 
         let wave1 = runWave([.version, .installed, .outdated, .formulaNames, .cellar], wave: 1, run: run)
