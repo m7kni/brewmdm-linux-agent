@@ -212,14 +212,16 @@ public enum LinuxHomebrewObservation {
             )
             // Reuse the pinned encoder's installed projection for the Linux completeness checks.
             var snapshot = try JSONDecoder().decode(HomebrewInventorySnapshotV2.self, from: body)
-            guard let catalogue = try verifiedCatalogue(
-                snapshot.content.installed,
-                formulaNamesResult: wave1.results[3],
-                cellarResult: wave1.results[4],
-                receiptTap: receiptTap,
-                timings: &probeTimings,
-                run: run
-            ) else { return body }
+            guard
+                let catalogue = try verifiedCatalogue(
+                    snapshot.content.installed,
+                    formulaNamesResult: wave1.results[3],
+                    cellarResult: wave1.results[4],
+                    receiptTap: receiptTap,
+                    timings: &probeTimings,
+                    run: run
+                )
+            else { return body }
             // The lookup used the receipt's tap. A bare token or the installed keg's recipe alone
             // cannot establish the version and bottle that this host's catalogue offers.
             let details = try LinuxAgentCore.InventorySource.decodeCatalogueMetadata(catalogue)
