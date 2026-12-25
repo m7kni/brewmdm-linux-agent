@@ -319,9 +319,9 @@ func emptyInventoryParityAcrossV1AndV2() throws {
     let catalogueCalled = Mutex(false)
     let stub: @Sendable (LinuxHomebrewObservation.Probe) throws -> Data = { probe in
         switch probe {
-        case .version: Data("Homebrew 4.6.0\n".utf8)
-        case .installed, .outdated: emptyJSON
-        case .formulaNames: Data()
+        case .version: return Data("Homebrew 4.6.0\n".utf8)
+        case .installed, .outdated: return emptyJSON
+        case .formulaNames: return Data()
         case .cellar: throw LinuxHomebrewObservation.Unavailable.inventory
         case .catalogue:
             catalogueCalled.withLock { $0 = true }
@@ -344,11 +344,11 @@ func receiptChecksAndOutputParity() throws {
     let catalogueCalled = Mutex(false)
     let stub: @Sendable (LinuxHomebrewObservation.Probe) throws -> Data = { probe in
         switch probe {
-        case .version: Data("Homebrew 4.6.0\n".utf8)
-        case .installed: fixtureInstalled
-        case .outdated: fixtureOutdated
-        case .formulaNames: Data("tree\n".utf8)
-        case .cellar: Data("/home/linuxbrew/.linuxbrew/Cellar\n".utf8)
+        case .version: return Data("Homebrew 4.6.0\n".utf8)
+        case .installed: return fixtureInstalled
+        case .outdated: return fixtureOutdated
+        case .formulaNames: return Data("tree\n".utf8)
+        case .cellar: return Data("/home/linuxbrew/.linuxbrew/Cellar\n".utf8)
         case .catalogue:
             catalogueCalled.withLock { $0 = true }
             return fixtureInstalled
