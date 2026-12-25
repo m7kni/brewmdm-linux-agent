@@ -142,7 +142,7 @@ public enum LinuxHomebrewObservation {
         at date: Date,
         receiptTap: ReceiptTap,
         onTimings: (ObservationTimings) -> Void = { _ in },
-        run: @Sendable (Probe) throws -> Data
+        run: @escaping @Sendable (Probe) throws -> Data
     ) throws -> HomebrewInventorySnapshotV1 {
         let clock = ContinuousClock()
         let started = clock.now
@@ -183,7 +183,7 @@ public enum LinuxHomebrewObservation {
         at date: Date,
         receiptTap: ReceiptTap,
         onTimings: (ObservationTimings) -> Void = { _ in },
-        run: @Sendable (Probe) throws -> Data
+        run: @escaping @Sendable (Probe) throws -> Data
     ) throws -> Data {
         let clock = ContinuousClock()
         let started = clock.now
@@ -255,7 +255,7 @@ public enum LinuxHomebrewObservation {
     private static func runWave(
         _ probes: [Probe],
         wave: Int,
-        run: @Sendable (Probe) throws -> Data
+        run: @escaping @Sendable (Probe) throws -> Data
     ) -> (results: [Result<Data, Error>], timings: [ProbeTiming]) {
         guard !probes.isEmpty else { return ([], []) }
         if probes.count == 1 {
@@ -314,7 +314,7 @@ public enum LinuxHomebrewObservation {
         probes: (formulaNames: Result<Data, Error>, cellar: Result<Data, Error>),
         receiptTap: ReceiptTap,
         timings: inout [ProbeTiming],
-        run: @Sendable (Probe) throws -> Data
+        run: @escaping @Sendable (Probe) throws -> Data
     ) throws -> Data? {
         // `info --installed` can omit a rack. `list` can enumerate racks without metadata.
         guard content.casks.isEmpty,

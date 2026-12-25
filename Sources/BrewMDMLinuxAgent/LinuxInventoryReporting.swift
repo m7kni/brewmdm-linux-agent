@@ -15,7 +15,7 @@ struct LinuxInventoryReporting: Sendable {
     }
 
     /// Collect through the same validated path using caller-supplied probe captures.
-    func report(at date: Date, receiptTap: @Sendable (String, String, String) throws -> String, run: @Sendable (LinuxHomebrewObservation.Probe) throws -> Data) async throws
+    func report(at date: Date, receiptTap: @Sendable (String, String, String) throws -> String, run: @escaping @Sendable (LinuxHomebrewObservation.Probe) throws -> Data) async throws
         -> LinuxAgentCore.InventoryReporter.Delivery
     {
         try Task.checkCancellation()
