@@ -162,8 +162,7 @@ public enum LinuxHomebrewObservation {
             let content = try LinuxAgentCore.InventorySource.decodeAndProject(try wave1.results[1].get())
             _ = try verifiedCatalogue(
                 content,
-                formulaNamesResult: wave1.results[2],
-                cellarResult: wave1.results[3],
+                probes: (formulaNames: wave1.results[2], cellar: wave1.results[3]),
                 receiptTap: receiptTap,
                 timings: &probeTimings,
                 run: run
@@ -215,8 +214,7 @@ public enum LinuxHomebrewObservation {
             guard
                 let catalogue = try verifiedCatalogue(
                     snapshot.content.installed,
-                    formulaNamesResult: wave1.results[3],
-                    cellarResult: wave1.results[4],
+                    probes: (formulaNames: wave1.results[3], cellar: wave1.results[4]),
                     receiptTap: receiptTap,
                     timings: &probeTimings,
                     run: run
@@ -317,22 +315,21 @@ public enum LinuxHomebrewObservation {
 
     private static func verifiedCatalogue(
         _ content: HomebrewInventoryContentV1,
-        formulaNamesResult: Result<Data, Error>,
-        cellarResult: Result<Data, Error>,
+        probes: (formulaNames: Result<Data, Error>, cellar: Result<Data, Error>),
         receiptTap: ReceiptTap,
         timings: inout [ProbeTiming],
         run: @Sendable (Probe) throws -> Data
     ) throws -> Data? {
         // `info --installed` can omit a rack. `list` can enumerate racks without metadata.
         guard content.casks.isEmpty,
-            let names = String(data: try formulaNamesResult.get(), encoding: .utf8),
+            let names = String(data: try probes.formulaNames.get(), encoding: .utf8),
             names.split(separator: "\n").map(String.init).sorted() == content.formulae.map(\.identity.token).sorted()
         else { throw Unavailable.inventory }
         guard !content.formulae.isEmpty else { return nil }
 
         // Use Homebrew's default Cellar locations only. A namesake from another tap can match
         // the rack and outdated probes, so confirm each keg's original tap before querying.
-        let location = try cellarResult.get()
+        let location = try probes.cellar.get()
         let defaultCellars = ["\(prefix)/Cellar", "\(prefix)/Homebrew/Cellar"]
         guard let cellar = defaultCellars.first(where: { Data("\($0)\n".utf8) == location }) else { throw Unavailable.inventory }
         let qualifiedNames = try content.formulae.map { formula in
