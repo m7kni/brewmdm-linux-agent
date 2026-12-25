@@ -157,11 +157,33 @@ echo '== An unprivileged account observes the installed formula'
 for format in v1 v2; do
     args=()
     [[ $format == v1 ]] || args=(--format=v2)
-    observe "${args[@]}" >"$work/out"
+    observe "${args[@]}" >"$work/out" 2>"$work/err"
+    test ! -s "$work/err"
     test "$(wc -l <"$work/out")" -eq 1
     grep -Fq '"token":"hello"' "$work/out"
     echo "$format: $(wc -c <"$work/out") bytes, includes hello"
+    observe "${args[@]}" --timings >"$work/timed-$format.out" 2>"$work/timed-$format.err"
+    test "$(wc -l <"$work/timed-$format.out")" -eq 1
+    grep -Fq '"token":"hello"' "$work/timed-$format.out"
+    echo "timings ($format): $(cat "$work/timed-$format.err")"
 done
+/usr/bin/python3 -I - "$work/timed-v1.err" "$work/timed-v2.err" <<'PY'
+import json
+import sys
+
+expected = {
+    "v1": ["version", "installed", "formulaNames", "cellar", "catalogue"],
+    "v2": ["version", "installed", "outdated", "formulaNames", "cellar", "catalogue"],
+}
+for path, fmt in zip(sys.argv[1:], ("v1", "v2")):
+    with open(path, encoding="utf-8") as handle:
+        doc = json.load(handle)
+    assert doc["format"] == fmt, doc
+    assert doc["totalMilliseconds"] >= 0, doc
+    probes = doc["probes"]
+    assert [p["probe"] for p in probes] == expected[fmt], doc
+    assert all(p["succeeded"] and p["durationMilliseconds"] >= 0 for p in probes), doc
+PY
 
 echo '== Red: with AF_UNIX only, the unit runs into its start timeout'
 printf '[Service]\nRestrictAddressFamilies=\nRestrictAddressFamilies=AF_UNIX\nTimeoutStartSec=30s\n' >"$dropin/red.conf"

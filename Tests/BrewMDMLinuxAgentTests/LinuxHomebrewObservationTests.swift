@@ -75,4 +75,83 @@ func refusesMalformedFacts() {
 private func missingReceipt(_: String, _: String, _: String) throws -> String {
     throw LinuxHomebrewObservation.Unavailable.inventory
 }
+
+@Test("structured timing records every probe for both v1 and v2 paths, including failures")
+func recordsStructuredTimings() throws {
+    let installed = Data(
+        """
+        {"formulae":[{"name":"tree","tap":"homebrew/core",
+          "installed":[{"version":"2.2.1","installed_on_request":true}],
+          "linked_keg":"2.2.1","keg_only":false,"pinned":false,"outdated":true,
+          "license":"GPL-2.0-only"}],"casks":[]}
+        """.utf8)
+    let outdated = Data(
+        """
+        {"formulae":[{"name":"tree","installed_versions":["2.2.1"],"current_version":"2.2.4",
+          "pinned":false,"pinned_version":null}],"casks":[]}
+        """.utf8)
+    let stub: @Sendable (LinuxHomebrewObservation.Probe) throws -> Data = { probe in
+        switch probe {
+        case .version: Data("Homebrew 4.6.0\n".utf8)
+        case .formulaNames: Data("tree\n".utf8)
+        case .cellar: Data("/home/linuxbrew/.linuxbrew/Cellar\n".utf8)
+        case .installed, .catalogue: installed
+        case .outdated: outdated
+        }
+    }
+
+    var v1Timings: LinuxHomebrewObservation.ObservationTimings?
+    _ = try LinuxHomebrewObservation.collect(
+        at: Date(timeIntervalSince1970: 0),
+        receiptTap: { _, _, _ in "homebrew/core" },
+        onTimings: { v1Timings = $0 },
+        run: stub
+    )
+    let recordedV1 = try #require(v1Timings)
+    #expect(recordedV1.format == "v1")
+    #expect(recordedV1.mode == "serial")
+    #expect(recordedV1.totalMilliseconds >= 0)
+    #expect(recordedV1.probes.map(\.probe) == ["version", "installed", "formulaNames", "cellar", "catalogue"])
+    #expect(recordedV1.probes.map(\.wave) == [1, 1, 1, 1, 2])
+    #expect(recordedV1.probes.allSatisfy { $0.succeeded && $0.outputBytes != nil && $0.durationMilliseconds >= 0 })
+
+    var v2Timings: LinuxHomebrewObservation.ObservationTimings?
+    _ = try LinuxHomebrewObservation.collectSnapshot(
+        at: Date(timeIntervalSince1970: 0),
+        receiptTap: { _, _, _ in "homebrew/core" },
+        onTimings: { v2Timings = $0 },
+        run: stub
+    )
+    let recordedV2 = try #require(v2Timings)
+    #expect(recordedV2.format == "v2")
+    #expect(recordedV2.mode == "serial")
+    #expect(recordedV2.totalMilliseconds >= 0)
+    #expect(recordedV2.probes.map(\.probe) == ["version", "installed", "outdated", "formulaNames", "cellar", "catalogue"])
+    #expect(recordedV2.probes.map(\.wave) == [1, 1, 1, 1, 1, 2])
+    #expect(recordedV2.probes.allSatisfy { $0.succeeded && $0.outputBytes != nil && $0.durationMilliseconds >= 0 })
+
+    var failedTimings: LinuxHomebrewObservation.ObservationTimings?
+    #expect(throws: LinuxHomebrewObservation.Unavailable.version) {
+        try LinuxHomebrewObservation.collectSnapshot(
+            at: Date(timeIntervalSince1970: 0),
+            receiptTap: missingReceipt,
+            onTimings: { failedTimings = $0 },
+            run: { _ in throw LinuxHomebrewObservation.Unavailable.version }
+        )
+    }
+    let recordedFailure = try #require(failedTimings)
+    #expect(recordedFailure.probes.contains { $0.probe == "version" && !$0.succeeded && $0.outputBytes == nil })
+}
+
+@Test("probe environment preserves read-only sandbox and disables bootsnap")
+func preservesReadOnlyEnvironment() {
+    let environment = LinuxHomebrewObservation.probeEnvironment()
+    #expect(environment["HOME"] == "/nonexistent")
+    #expect(environment["PATH"] == "/usr/bin:/bin")
+    #expect(environment["LC_ALL"] == "C.UTF-8")
+    #expect(environment["HOMEBREW_NO_ANALYTICS"] == "1")
+    #expect(environment["HOMEBREW_NO_ASK"] == "1")
+    #expect(environment["HOMEBREW_NO_AUTO_UPDATE"] == "1")
+    #expect(environment["HOMEBREW_NO_BOOTSNAP"] == "1")
+}
 #endif
