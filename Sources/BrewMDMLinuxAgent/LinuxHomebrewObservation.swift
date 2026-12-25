@@ -3,6 +3,7 @@ import BrewMDMBuild
 import BrewMDMProtocol
 import Foundation
 import Glibc
+import Synchronization
 
 /// Reads the default Linux Homebrew installation without enrolling or uploading.
 public enum LinuxHomebrewObservation {
@@ -149,17 +150,24 @@ public enum LinuxHomebrewObservation {
         defer {
             if let onTimings {
                 let total = milliseconds(started.duration(to: clock.now))
-                onTimings(ObservationTimings(format: "v1", mode: "serial", totalMilliseconds: total, probes: probeTimings))
+                onTimings(ObservationTimings(format: "v1", mode: "parallel", totalMilliseconds: total, probes: probeTimings))
             }
         }
 
-        let versionResult = timedRun(.version, wave: 1, timings: &probeTimings, run: run)
-        let versions = try validatedVersion(versionResult).versions
+        let wave1 = runWave([.version, .installed, .formulaNames, .cellar], wave: 1, run: run)
+        probeTimings.append(contentsOf: wave1.timings)
+        let versions = try validatedVersion(wave1.results[0]).versions
 
         do {
-            let installed = try timedRun(.installed, wave: 1, timings: &probeTimings, run: run).get()
-            let content = try LinuxAgentCore.InventorySource.decodeAndProject(installed)
-            _ = try verifiedCatalogue(content, receiptTap: receiptTap, timings: &probeTimings, run: run)
+            let content = try LinuxAgentCore.InventorySource.decodeAndProject(try wave1.results[1].get())
+            _ = try verifiedCatalogue(
+                content,
+                formulaNamesResult: wave1.results[2],
+                cellarResult: wave1.results[3],
+                receiptTap: receiptTap,
+                timings: &probeTimings,
+                run: run
+            )
             let snapshot = HomebrewInventorySnapshotV1(
                 collectedAt: collectionTime(date),
                 agentVersion: agentVersion,
@@ -186,18 +194,17 @@ public enum LinuxHomebrewObservation {
         defer {
             if let onTimings {
                 let total = milliseconds(started.duration(to: clock.now))
-                onTimings(ObservationTimings(format: "v2", mode: "serial", totalMilliseconds: total, probes: probeTimings))
+                onTimings(ObservationTimings(format: "v2", mode: "parallel", totalMilliseconds: total, probes: probeTimings))
             }
         }
 
-        let versionResult = timedRun(.version, wave: 1, timings: &probeTimings, run: run)
-        let versionOutput = try validatedVersion(versionResult).output
+        let wave1 = runWave([.version, .installed, .outdated, .formulaNames, .cellar], wave: 1, run: run)
+        probeTimings.append(contentsOf: wave1.timings)
+        let versionOutput = try validatedVersion(wave1.results[0]).output
         do {
-            let installed = try timedRun(.installed, wave: 1, timings: &probeTimings, run: run).get()
-            let outdated = try timedRun(.outdated, wave: 1, timings: &probeTimings, run: run).get()
             let body = try LinuxAgentCore.InventorySource.encodeSnapshot(
-                installedJSON: installed,
-                outdatedJSON: outdated,
+                installedJSON: try wave1.results[1].get(),
+                outdatedJSON: try wave1.results[2].get(),
                 versionOutput: versionOutput,
                 collectedAt: collectionTime(date),
                 agentVersion: agentVersion,
@@ -205,9 +212,14 @@ public enum LinuxHomebrewObservation {
             )
             // Reuse the pinned encoder's installed projection for the Linux completeness checks.
             var snapshot = try JSONDecoder().decode(HomebrewInventorySnapshotV2.self, from: body)
-            guard let catalogue = try verifiedCatalogue(snapshot.content.installed, receiptTap: receiptTap, timings: &probeTimings, run: run) else {
-                return body
-            }
+            guard let catalogue = try verifiedCatalogue(
+                snapshot.content.installed,
+                formulaNamesResult: wave1.results[3],
+                cellarResult: wave1.results[4],
+                receiptTap: receiptTap,
+                timings: &probeTimings,
+                run: run
+            ) else { return body }
             // The lookup used the receipt's tap. A bare token or the installed keg's recipe alone
             // cannot establish the version and bottle that this host's catalogue offers.
             let details = try LinuxAgentCore.InventorySource.decodeCatalogueMetadata(catalogue)
@@ -231,9 +243,7 @@ public enum LinuxHomebrewObservation {
         }
     }
 
-    private static func validatedVersion(
-        _ result: Result<Data, Error>
-    ) throws -> (output: Data, versions: HomebrewInventorySourceVersionsV1) {
+    private static func validatedVersion(_ result: Result<Data, Error>) throws -> (output: Data, versions: HomebrewInventorySourceVersionsV1) {
         do {
             let output = try result.get()
             // Keep the version diagnostic ahead of inventory probes, as for v1.
@@ -246,23 +256,55 @@ public enum LinuxHomebrewObservation {
         }
     }
 
-    private static func timedRun(
+    private static func runWave(
+        _ probes: [Probe],
+        wave: Int,
+        run: @Sendable (Probe) throws -> Data
+    ) -> (results: [Result<Data, Error>], timings: [ProbeTiming]) {
+        guard !probes.isEmpty else { return ([], []) }
+        if probes.count == 1 {
+            let outcome = timedOutcome(probes[0], wave: wave, run: run)
+            return ([outcome.result], [outcome.timing])
+        }
+        let slots = Mutex<[(result: Result<Data, Error>, timing: ProbeTiming)?]>(Array(repeating: nil, count: probes.count))
+        let done = DispatchSemaphore(value: 0)
+        for index in 1..<probes.count {
+            let probe = probes[index]
+            Thread.detachNewThread {
+                let outcome = timedOutcome(probe, wave: wave, run: run)
+                slots.withLock { $0[index] = outcome }
+                done.signal()
+            }
+        }
+        let firstOutcome = timedOutcome(probes[0], wave: wave, run: run)
+        slots.withLock { $0[0] = firstOutcome }
+        for _ in 1..<probes.count {
+            done.wait()
+        }
+        let completed = slots.withLock { $0.compactMap { $0 } }
+        return (completed.map(\.result), completed.map(\.timing))
+    }
+
+    private static func timedOutcome(
         _ probe: Probe,
         wave: Int,
-        timings: inout [ProbeTiming],
         run: @Sendable (Probe) throws -> Data
-    ) -> Result<Data, Error> {
+    ) -> (result: Result<Data, Error>, timing: ProbeTiming) {
         let clock = ContinuousClock()
         let started = clock.now
         do {
             let data = try run(probe)
             let elapsed = milliseconds(started.duration(to: clock.now))
-            timings.append(ProbeTiming(probe: probe.name, wave: wave, durationMilliseconds: elapsed, outputBytes: data.count, succeeded: true))
-            return .success(data)
+            return (
+                .success(data),
+                ProbeTiming(probe: probe.name, wave: wave, durationMilliseconds: elapsed, outputBytes: data.count, succeeded: true)
+            )
         } catch {
             let elapsed = milliseconds(started.duration(to: clock.now))
-            timings.append(ProbeTiming(probe: probe.name, wave: wave, durationMilliseconds: elapsed, outputBytes: nil, succeeded: false))
-            return .failure(error)
+            return (
+                .failure(error),
+                ProbeTiming(probe: probe.name, wave: wave, durationMilliseconds: elapsed, outputBytes: nil, succeeded: false)
+            )
         }
     }
 
@@ -273,26 +315,30 @@ public enum LinuxHomebrewObservation {
 
     private static func verifiedCatalogue(
         _ content: HomebrewInventoryContentV1,
+        formulaNamesResult: Result<Data, Error>,
+        cellarResult: Result<Data, Error>,
         receiptTap: ReceiptTap,
         timings: inout [ProbeTiming],
         run: @Sendable (Probe) throws -> Data
     ) throws -> Data? {
         // `info --installed` can omit a rack. `list` can enumerate racks without metadata.
         guard content.casks.isEmpty,
-            let names = String(data: try timedRun(.formulaNames, wave: 1, timings: &timings, run: run).get(), encoding: .utf8),
+            let names = String(data: try formulaNamesResult.get(), encoding: .utf8),
             names.split(separator: "\n").map(String.init).sorted() == content.formulae.map(\.identity.token).sorted()
         else { throw Unavailable.inventory }
         guard !content.formulae.isEmpty else { return nil }
 
         // Use Homebrew's default Cellar locations only. A namesake from another tap can match
         // the rack and outdated probes, so confirm each keg's original tap before querying.
-        let location = try timedRun(.cellar, wave: 1, timings: &timings, run: run).get()
+        let location = try cellarResult.get()
         let defaultCellars = ["\(prefix)/Cellar", "\(prefix)/Homebrew/Cellar"]
         guard let cellar = defaultCellars.first(where: { Data("\($0)\n".utf8) == location }) else { throw Unavailable.inventory }
         let qualifiedNames = try content.formulae.map { formula in
             try catalogueName(for: formula, cellar: cellar, receiptTap: receiptTap)
         }
-        let catalogue = try timedRun(.catalogue(qualifiedNames), wave: 2, timings: &timings, run: run).get()
+        let wave2 = runWave([.catalogue(qualifiedNames)], wave: 2, run: run)
+        timings.append(contentsOf: wave2.timings)
+        let catalogue = try wave2.results[0].get()
         guard try LinuxAgentCore.InventorySource.decodeAndProject(catalogue) == content else { throw Unavailable.inventory }
         return catalogue
     }
