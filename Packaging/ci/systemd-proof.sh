@@ -210,7 +210,7 @@ for format in v1 v2; do
     args=()
     [[ $format == v1 ]] || args=(--format=v2)
     observe "${args[@]}" >"$work/out" 2>"$work/err"
-    test ! -s "$work/err"
+    test -z "$(grep -Fxv 'The prefix lock is unavailable. This observation can overlap a package change.' "$work/err" || true)"
     test "$(wc -l <"$work/out")" -eq 1
     grep -Fq '"token":"hello"' "$work/out"
     echo "$format: $(wc -c <"$work/out") bytes, includes hello"
@@ -230,7 +230,12 @@ expected = {
 }
 for path, fmt in zip(sys.argv[2:], ("v1", "v2")):
     with open(path, encoding="utf-8") as handle:
-        after = json.load(handle)
+        lines = [line.rstrip("\n") for line in handle]
+    timings_lines = [line for line in lines if line.startswith("{")]
+    other_lines = [line for line in lines if not line.startswith("{") and line != "The prefix lock is unavailable. This observation can overlap a package change."]
+    assert not other_lines, other_lines
+    assert len(timings_lines) == 1, lines
+    after = json.loads(timings_lines[0])
     assert after["format"] == fmt, after
     assert after["mode"] == "parallel", after
     assert after["totalMilliseconds"] >= 0, after
