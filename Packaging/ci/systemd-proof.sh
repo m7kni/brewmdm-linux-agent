@@ -154,14 +154,100 @@ rm "$dropin/probe.conf"
 systemctl daemon-reload
 
 echo '== An unprivileged account observes the installed formula'
+unshare --net runuser -u brewmdm -- /usr/bin/python3 -I - "$brew" "$cache" >"$work/serial-baseline.json" <<'PY'
+import json
+import subprocess
+import sys
+import time
+
+brew, cache = sys.argv[1], sys.argv[2]
+env = {
+    "HOME": "/nonexistent",
+    "PATH": "/usr/bin:/bin",
+    "LC_ALL": "C.UTF-8",
+    "HOMEBREW_NO_ANALYTICS": "1",
+    "HOMEBREW_NO_ASK": "1",
+    "HOMEBREW_NO_AUTO_UPDATE": "1",
+    "HOMEBREW_NO_BOOTSNAP": "1",
+    "HOMEBREW_CACHE": cache,
+}
+
+def timed(name, args):
+    started = time.monotonic()
+    res = subprocess.run([brew, *args], cwd="/", env=env, stdin=subprocess.DEVNULL, capture_output=True, check=True)
+    ms = round((time.monotonic() - started) * 1000.0, 3)
+    return {"probe": name, "durationMilliseconds": ms, "outputBytes": len(res.stdout), "succeeded": True}, res.stdout
+
+probes = []
+p_ver, _ = timed("version", ["--version"])
+probes.append(p_ver)
+p_inst, inst_out = timed("installed", ["info", "--json=v2", "--installed"])
+probes.append(p_inst)
+p_out, _ = timed("outdated", ["outdated", "--json=v2"])
+probes.append(p_out)
+p_names, _ = timed("formulaNames", ["list", "--formula", "-1"])
+probes.append(p_names)
+p_cellar, _ = timed("cellar", ["--cellar"])
+probes.append(p_cellar)
+
+installed_doc = json.loads(inst_out)
+qualified = [f"{item['tap']}/{item['name']}" for item in installed_doc["formulae"]]
+assert qualified, installed_doc
+p_cat, _ = timed("catalogue", ["info", "--json=v2", "--formula", "--", *qualified])
+probes.append(p_cat)
+
+by_name = {p["probe"]: p for p in probes}
+v1_names = ["version", "installed", "formulaNames", "cellar", "catalogue"]
+v2_names = ["version", "installed", "outdated", "formulaNames", "cellar", "catalogue"]
+summary = {
+    "v1": {"format": "v1", "mode": "serial", "totalMilliseconds": round(sum(by_name[n]["durationMilliseconds"] for n in v1_names), 3), "probes": [by_name[n] for n in v1_names]},
+    "v2": {"format": "v2", "mode": "serial", "totalMilliseconds": round(sum(by_name[n]["durationMilliseconds"] for n in v2_names), 3), "probes": [by_name[n] for n in v2_names]},
+}
+print(json.dumps(summary, sort_keys=True))
+PY
+
 for format in v1 v2; do
     args=()
     [[ $format == v1 ]] || args=(--format=v2)
-    observe "${args[@]}" >"$work/out"
+    observe "${args[@]}" >"$work/out" 2>"$work/err"
+    test -z "$(grep -Fxv 'The prefix lock is unavailable. This observation can overlap a package change.' "$work/err" || true)"
     test "$(wc -l <"$work/out")" -eq 1
     grep -Fq '"token":"hello"' "$work/out"
     echo "$format: $(wc -c <"$work/out") bytes, includes hello"
+    observe "${args[@]}" --timings >"$work/timed-$format.out" 2>"$work/timed-$format.err"
+    test "$(wc -l <"$work/timed-$format.out")" -eq 1
+    grep -Fq '"token":"hello"' "$work/timed-$format.out"
 done
+/usr/bin/python3 -I - "$work/serial-baseline.json" "$work/timed-v1.err" "$work/timed-v2.err" <<'PY'
+import json
+import sys
+
+with open(sys.argv[1], encoding="utf-8") as handle:
+    baseline = json.load(handle)
+expected = {
+    "v1": ["version", "installed", "formulaNames", "cellar", "catalogue"],
+    "v2": ["version", "installed", "outdated", "formulaNames", "cellar", "catalogue"],
+}
+for path, fmt in zip(sys.argv[2:], ("v1", "v2")):
+    with open(path, encoding="utf-8") as handle:
+        lines = [line.rstrip("\n") for line in handle]
+    timings_lines = [line for line in lines if line.startswith("{")]
+    other_lines = [line for line in lines if not line.startswith("{") and line != "The prefix lock is unavailable. This observation can overlap a package change."]
+    assert not other_lines, other_lines
+    assert len(timings_lines) == 1, lines
+    after = json.loads(timings_lines[0])
+    assert after["format"] == fmt, after
+    assert after["mode"] == "parallel", after
+    assert after["totalMilliseconds"] >= 0, after
+    probes = after["probes"]
+    assert [p["probe"] for p in probes] == expected[fmt], after
+    assert all(p["succeeded"] and p["durationMilliseconds"] >= 0 for p in probes), after
+    before = baseline[fmt]
+    print(f"before ({fmt} serial): {json.dumps(before, sort_keys=True)}")
+    print(f"after ({fmt} parallel): {json.dumps(after, sort_keys=True)}")
+    delta_ms = round(before["totalMilliseconds"] - after["totalMilliseconds"], 3)
+    print(f"comparison ({fmt}): before={before['totalMilliseconds']:.1f}ms after={after['totalMilliseconds']:.1f}ms saved={delta_ms:.1f}ms")
+PY
 
 echo '== Red: with AF_UNIX only, the unit runs into its start timeout'
 printf '[Service]\nRestrictAddressFamilies=\nRestrictAddressFamilies=AF_UNIX\nTimeoutStartSec=30s\n' >"$dropin/red.conf"
