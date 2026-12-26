@@ -155,6 +155,61 @@ struct LinuxReportTests {
         #expect(try HomebrewInventoryConformance.decodeSnapshotV2(from: last).content.catalogueMetadata.isEmpty)
     }
 
+    enum InventoryCancellation: CaseIterable, Sendable {
+        case beforeSend, afterAcknowledgement, afterLostReply, beforeRetry
+    }
+
+    @Test("Cancelling inventory respects an acknowledged reply and preserves the bytes for another start", arguments: InventoryCancellation.allCases)
+    func cancelsInventory(_ timing: InventoryCancellation) async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        let line = try homebrew(installed: "2.2.1", at: now)
+        let observation = try HomebrewInventoryConformance.decodeSnapshotV2(from: line)
+        switch timing {
+        case .beforeSend: break
+        case .afterAcknowledgement: await server.cancelNextInventoryReply(acknowledged: true)
+        case .afterLostReply: await server.cancelNextInventoryReply(acknowledged: false)
+        case .beforeRetry: await server.loseNextAnswer()
+        }
+
+        let report = Task {
+            if timing == .beforeSend { withUnsafeCurrentTask { $0?.cancel() } }
+            let outcome = try await machine.report(
+                bytes: line, to: server,
+                pause: { _ in
+                    #expect(timing == .beforeRetry)
+                    withUnsafeCurrentTask { $0?.cancel() }
+                    try Task.checkCancellation()
+                })
+            #expect(Task.isCancelled)
+            return outcome
+        }
+        let outcome = try await report.value
+        let uploads = await server.uploads
+        let expected = [observation.collectedAt: observation]
+        if timing == .beforeSend {
+            #expect(await server.readers.isEmpty)
+            #expect(uploads.isEmpty)
+            #expect(await server.stored.isEmpty)
+        } else {
+            #expect(uploads.count == 1)
+            #expect(await server.stored == expected)
+        }
+
+        if timing == .afterAcknowledgement {
+            #expect(outcome == .enrolled)
+            #expect(await server.facts.count == 1)
+        } else {
+            #expect(outcome == .reportNotSent)
+            #expect(await server.facts.isEmpty)
+            #expect(try await machine.report(bytes: nil, to: server) == .enrolled)
+            let replayed = await server.uploads
+            let original = try #require(replayed.first)
+            #expect(replayed == (timing == .beforeSend ? [original] : [original, original]))
+            #expect(await server.stored == expected)
+        }
+    }
+
     @Test("Damage after an attempted upload blocks reprojection until the observer supplies a new snapshot")
     func damagedInventory() async throws {
         let (machine, server) = try await enrolledMachine()
@@ -197,6 +252,17 @@ struct LinuxReportTests {
             let sent = try #require(await server.stored[local.collectedAt])
             #expect(sent.content.installed == local.content.installed)
             #expect(sent.content.outdated == local.content.outdated)
+            if let detail = sent.content.catalogueMetadata.first {
+                #expect(detail.availableVersion == "2.2.4")
+                #expect(detail.description == "List a directory")
+                #expect(detail.availability.platform == "linux")
+                #expect(detail.availability.status == "bottle")
+                #if arch(arm64)
+                #expect(detail.availability.bottleTag == "arm64_linux")
+                #else
+                #expect(detail.availability.bottleTag == "x86_64_linux")
+                #endif
+            }
             return sent.content.catalogueMetadata.map(\.identity)
         }
         #expect(try await report(9, policy: allowed).isEmpty)
@@ -302,9 +368,11 @@ struct LinuxReportTests {
         let sent = await server.uploads.count
         let latest = try observation(minute: 120, homebrew: "7.0.2")
         #expect(try await machine.report(latest, to: server) == .enrolled)
-        let uploads = await server.uploads.dropFirst(sent)
-        #expect(uploads.count == 2)
-        #expect(Set(uploads).count == 1)
+        let uploads = await server.uploads
+        let retries = uploads.dropFirst(sent)
+        #expect(retries.count == 2)
+        #expect(Set(retries).count == 1)
+        #expect(uploads.allSatisfy { $0.last != 0x0A })
         #expect(await server.stored == [first.collectedAt: first, latest.collectedAt: latest])
     }
 
@@ -317,11 +385,15 @@ struct LinuxReportTests {
         let hash = try observation(minute: 0, homebrew: "7.0.0").contentHash
         let changed = Data(text.replacingOccurrences(of: hash, with: String(hash.reversed())).utf8)
 
+        #expect(throws: LinuxHomebrewObservation.Unavailable.inventory) {
+            try homebrew(installed: "2.2.1", at: now, formulaNames: "tree\nmissing\n")
+        }
         #expect(try await machine.report(bytes: nil, to: server) == .unusableObservation)
         #expect(try await machine.report(bytes: Data(), to: server) == .unusableObservation)
         #expect(try await machine.report(bytes: changed, to: server) == .unusableObservation)
         #expect(try await machine.report(bytes: bytes, mode: 0o660, to: server) == .unusableObservation)
         #expect(await server.readers.isEmpty)
+        #expect(await server.uploads.isEmpty)
         #expect(try await machine.report(bytes: bytes, to: server) == .enrolled)
     }
 
@@ -384,14 +456,21 @@ struct LinuxReportTests {
         #expect(LinuxDeviceFacts().encoded(at: Date()) != nil)
     }
 
-    @Test("A device that the server no longer knows says so and keeps its enrolment")
-    func reportsARefusal() async throws {
+    @Test("An authentication or inventory refusal is terminal for that report but keeps enrolment", arguments: [false, true])
+    func reportsARefusal(atUpload: Bool) async throws {
         let (machine, server) = try await enrolledMachine()
         defer { machine.remove() }
-        await server.retire()
+        if atUpload { await server.refuseNextInventory() } else { await server.retire() }
         #expect(try await machine.report(observation(minute: 0, homebrew: "7.0.0"), to: server) == .reportRefused)
-        #expect(await server.uploads.isEmpty)
+        #expect(await server.uploads.count == (atUpload ? 1 : 0))
+        #expect(await server.stored.isEmpty)
         #expect(try await machine.start(EnrolmentServer()) == .enrolled)
+        if atUpload {
+            let next = try observation(minute: 1, homebrew: "7.0.1")
+            #expect(try await machine.report(next, to: server) == .enrolled)
+            #expect(await server.uploads.count == 2)
+            #expect(await server.stored == [next.collectedAt: next])
+        }
     }
 
     @Test("A report carries the kernel's active security settings, or unknown without a host view")
@@ -476,7 +555,7 @@ struct LinuxReportTests {
     }
 
     /// The line that `brewmdm observe --format=v2` prints for one formula.
-    func homebrew(installed version: String, at seconds: UInt64, catalogue: Bool = false) throws -> Data {
+    func homebrew(installed version: String, at seconds: UInt64, catalogue: Bool = false, formulaNames: String = "tree\n") throws -> Data {
         let formula = #"""
             {"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"version":"\#(version)","installed_on_request":true}],
               "linked_keg":"\#(version)","keg_only":false,"pinned":false,"outdated":true,"license":"GPL-2.0-only"}],"casks":[]}
@@ -485,6 +564,10 @@ struct LinuxReportTests {
             {"formulae":[{"name":"tree","installed_versions":["\#(version)"],"current_version":"2.2.4","pinned":false,
               "pinned_version":null}],"casks":[]}
             """#
+        let catalogueFields = #"""
+            "name":"tree","desc":"List a directory","versions":{"stable":"2.2.4","bottle":true},
+            "bottle":{"stable":{"files":{"arm64_linux":{},"x86_64_linux":{},"all":{}}}}
+            """#
         let snapshot = try LinuxHomebrewObservation.collectSnapshot(
             at: Date(timeIntervalSince1970: TimeInterval(seconds)), receiptTap: { _, _, _ in "homebrew/core" },
             run: { probe in
@@ -492,12 +575,8 @@ struct LinuxReportTests {
                 case .version: Data("Homebrew 7.0.0\n".utf8)
                 case .cellar: Data("/home/linuxbrew/.linuxbrew/Cellar\n".utf8)
                 case .installed: Data(formula.utf8)
-                case .catalogue:
-                    Data(
-                        (catalogue
-                            ? formula.replacingOccurrences(of: #""name":"tree""#, with: #""name":"tree","versions":{"stable":"2.2.4","bottle":false}"#)
-                            : formula).utf8)
-                case .formulaNames: Data("tree\n".utf8)
+                case .catalogue: Data((catalogue ? formula.replacingOccurrences(of: #""name":"tree""#, with: catalogueFields) : formula).utf8)
+                case .formulaNames: Data(formulaNames.utf8)
                 case .outdated: Data(outdated.utf8)
                 }
             })
@@ -539,7 +618,7 @@ extension Machine {
     /// What the daemon does after the report service has started it.
     fileprivate func report(
         bytes: Data?, mode: mode_t = 0o640, to server: ReportServer, capacity: LinuxCapacity? = nil, architecture: String = "x86_64", trustsSigner: Bool = true,
-        volume: statvfs? = nil
+        volume: statvfs? = nil, pause: @escaping @Sendable (TimeInterval) async throws -> Void = { _ in }
     ) async throws -> AgentOutcome {
         let directory = root + "/report"
         let reports = LinuxBindingStore(directory: root + "/prepared", isPersistent: { _ in true })
@@ -561,7 +640,7 @@ extension Machine {
         do {
             var sender = LinuxReport(
                 directory: directory, reports: reports, owner: geteuid(), settings: root + "/settings", state: store, key: key, transport: server, facts: facts,
-                now: { Date(timeIntervalSince1970: TimeInterval(now)) }, pause: { _ in }
+                now: { Date(timeIntervalSince1970: TimeInterval(now)) }, pause: pause
             )
             if let volume {
                 sender.readSpace = { _, space in
@@ -591,6 +670,8 @@ private actor ReportServer: LinuxReportTransport {
     private var isOffline = false
     private var isRetired = false
     private var losesAnswer = false
+    private var refusesNextInventory = false
+    private var acknowledgedOnCancellation: Bool?
     private var inventoryUnavailable = false
     private var factsUnavailable = false
     func failFacts() { factsUnavailable = true }
@@ -618,6 +699,8 @@ private actor ReportServer: LinuxReportTransport {
     func set(offline: Bool) { isOffline = offline }
     func retire() { isRetired = true }
     func loseNextAnswer() { losesAnswer = true }
+    func refuseNextInventory() { refusesNextInventory = true }
+    func cancelNextInventoryReply(acknowledged: Bool) { acknowledgedOnCancellation = acknowledged }
     func loseNextFactsAnswer() { losesFactsAnswer = true }
 
     func challenge(body: Data) async throws -> DeviceHTTPResponse {
@@ -693,15 +776,21 @@ private actor ReportServer: LinuxReportTransport {
 
     func inventory(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
         guard isCurrent(credential) else { return try answer(401, [:]) }
-        if inventoryUnavailable {
-            uploads.append(body)
-            return try answer(500, [:])
-        }
         uploads.append(body)
+        if inventoryUnavailable { return try answer(500, [:]) }
+        if refusesNextInventory {
+            refusesNextInventory = false
+            return try answer(403, [:])
+        }
         let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: body)
         let known = stored[snapshot.collectedAt]
         guard known == nil || known == snapshot else { return try answer(409, ["error": "conflict"]) }
         stored[snapshot.collectedAt] = snapshot
+        if let acknowledged = acknowledgedOnCancellation {
+            acknowledgedOnCancellation = nil
+            withUnsafeCurrentTask { $0?.cancel() }
+            if !acknowledged { try Task.checkCancellation() }
+        }
         if losesAnswer {
             losesAnswer = false
             throw AgentHTTPTransportError.transportFailed
