@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.3](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.2...v0.1.3) (2026-12-25)
+
+
+### Performance Improvements
+
+* **observe:** measure and parallelise independent Linux Homebrew probes ([#310](https://github.com/m7kni/brewmdm-linux-agent/issues/310)) ([72b12ce](https://github.com/m7kni/brewmdm-linux-agent/commit/72b12ce2e39ebc013d7f7e54ff187af9c57d7f04))
+
 ## [0.1.2](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.1...v0.1.2) (2026-12-24)
 
 
