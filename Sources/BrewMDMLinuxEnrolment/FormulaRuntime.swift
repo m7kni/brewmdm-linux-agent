@@ -38,18 +38,21 @@ struct FormulaRuntime {
     }
 
     init(report: LinuxReport, device: DeviceEnrollmentBindingV5) throws {
+        guard Self.released else { throw Unreleased.build }
+        // Reporting-only devices do not need the worker tools. An existing journal
+        // can still need reconciliation after a local stop.
+        let enabled = Self.enabled(in: report.settings)
+        if !enabled {
+            guard Self.supports(device, archiveProblem: nil) else { throw Unreleased.unsupported }
+            let directory = try report.state.openDirectory()
+            defer { close(directory) }
+            guard !AgentFiles.isAbsent(LinuxPolicyStore.name, in: directory) else { throw Unreleased.reportingOnly }
+        }
         let archiveProblem = FormulaArchive.problem()
         if let problem = archiveProblem {
             FileHandle.standardError.write(Data((problem + "\n").utf8))
         }
         guard Self.supports(device, archiveProblem: archiveProblem) else { throw Unreleased.unsupported }
-        guard Self.released else { throw Unreleased.build }
-        if !Self.enabled(in: report.settings) {
-            // Only an existing journal can need reconciliation after the local stop.
-            let directory = try report.state.openDirectory()
-            defer { close(directory) }
-            guard !AgentFiles.isAbsent(LinuxPolicyStore.name, in: directory) else { throw Unreleased.reportingOnly }
-        }
         guard let transport = report.transport as? any FormulaTransport,
             let binding = try report.state.read()
         else { throw FormulaJob.Refusal.unavailable }
