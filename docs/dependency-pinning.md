@@ -12,11 +12,11 @@ The lockstep is three deep:
 brewmdm-protocol -> brewmdm-agent-core -> both agent products
 ```
 
-The selected immutable agent-core release coordinate is `v0.1.45`. It resolves
-to commit `ebce65a28466a393c2c3b3b0d12643154f27eb35`. That core release embeds
-protocol revision `6db5c3cda055ebb513e7e8233df8672ff34fd1dc`, which is also the
-Linux product's direct protocol pin. The equality is intentional and is
-checked against the immutable sources in policy roots mode.
+The selected immutable agent-core release coordinate is `v0.1.46`. It resolves
+to commit `77df8dd21080371d5c0e7cef915a409ab9fef585`. That core release embeds
+protocol `v4.2.1` at revision `1693dec1411d049a48e69c55e6d5fc418cb6fba3`, which
+is also the Linux product's direct protocol pin. The equality is intentional
+and is checked against the immutable sources in policy roots mode.
 
 `Package.swift` selects the core release coordinate and retains a direct,
 full-revision protocol dependency for imports that are not supplied by the
