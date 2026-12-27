@@ -38,7 +38,7 @@ services:
 
   control-plane:
     # Both joined proofs use this public release's multi-platform index by default.
-    image: ${BREWMDM_PROOF_SERVER_IMAGE:-ghcr.io/m7kni/brewmdm-control-plane:main-fd92657@sha256:20cfc751c4cf83ae2989e35da16a6499b36af23a47431eab4574696423583dae}
+    image: ${BREWMDM_PROOF_SERVER_IMAGE:-ghcr.io/m7kni/brewmdm-control-plane:v0.1.11@sha256:ef78889e95901a0c2e71778db8de2b17ef30bc01cec7c237a772c7eeec4ea960}
     depends_on:
       postgres: {condition: service_healthy}
       provider: {condition: service_started}
