@@ -21,7 +21,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: rknightion/.github/.github/actions/setup-just@2a7445a6d28b0e02e7cc315ec42d1e670746f35e # v1.68.0
+      - uses: rknightion/.github/.github/actions/setup-just@3d77032df47706a708540206e0ed9b9fabe2661a # v1.68.1
       - name: Require native virtualisation
         run: |
           set -euo pipefail
