@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.4](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.3...v0.1.4) (2026-12-27)
+
+
+### Bug Fixes
+
+* **deps:** pin core 0.1.46 and protocol 4.2.1 ([#331](https://github.com/m7kni/brewmdm-linux-agent/issues/331)) ([01104fd](https://github.com/m7kni/brewmdm-linux-agent/commit/01104fda093297ea24a1a1f8b13cc459733fb471))
+* **inventory:** scope catalogue details with read-only policy ([#330](https://github.com/m7kni/brewmdm-linux-agent/issues/330)) ([6ee6f03](https://github.com/m7kni/brewmdm-linux-agent/commit/6ee6f0319cb4b0f85a6afe769ff77fc98618e0a7))
+* **packaging:** align snapshot versions with the binary ([#327](https://github.com/m7kni/brewmdm-linux-agent/issues/327)) ([3f37034](https://github.com/m7kni/brewmdm-linux-agent/commit/3f3703471a41595eb6d0e985385503cbeffcfa21))
+
 ## [0.1.3](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.2...v0.1.3) (2026-12-25)
 
 
