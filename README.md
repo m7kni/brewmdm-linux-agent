@@ -5,13 +5,10 @@
 [![Linux amd64 | arm64](https://img.shields.io/badge/Linux-amd64%20%7C%20arm64-003f40?style=flat)](docs/packages.md)
 [![BrewMDM](https://img.shields.io/badge/BrewMDM-brewmdm.app-003f40?style=flat)](https://brewmdm.app)
 
-Pre-v1 native Swift Linux agent for [BrewMDM](https://brewmdm.app), the open-source, self-hosted device
-management server. It provides `brewmdm observe`,
-a headless, read-only CLI and hardened on-demand systemd service that emits a local Homebrew
-formula inventory snapshot as one JSON line. The [Swift package manifest](Package.swift) builds it
-over the locked dependency graph. It can also
-[enrol the machine](docs/enrol.md) with a BrewMDM server and report the snapshot to it. Policy
-enforcement is not yet implemented.
+The BrewMDM Linux agent collects Homebrew formula inventory on Linux. Run the read-only
+`brewmdm observe` command locally or [enrol the machine](docs/enrol.md) to send inventory
+reports to a self-hosted [BrewMDM control plane](https://github.com/m7kni/brewmdm-control-plane).
+Pre-v1 Debian and RPM packages are available for amd64 and arm64.
 
 ![brewmdm observe data flow. brewmdm observe is an unprivileged Swift command. It runs fixed, read-only probes against the Linux Homebrew installation, which can use an optional staged API cache for offline metadata. The command uses the shared parser in brewmdm-agent-core and the v1 and v2 snapshot schemas in brewmdm-protocol, and the shared parser uses the same protocol package. It writes the inventory snapshot to standard output as one JSON line.](docs/assets/diagrams/observe-flow.svg)
 
@@ -24,12 +21,15 @@ enforcement is not yet implemented.
 | Enrolment | Implemented | `brewmdm enrol` with an enrolment token; see [Enrol a Linux machine](docs/enrol.md) |
 | Authenticated reporting | Implemented | An enrolled machine reports its inventory every hour; see [Reports](docs/enrol.md#reports) |
 | Ubuntu security updates | Local preview | Run [`brewmdm updates`](docs/packages.md#check-for-ubuntu-security-updates) as an ordinary user on Ubuntu 24.04 with the native package installed. |
-| Policy enforcement | Planned | Tracked in [#6](https://github.com/m7kni/brewmdm-linux-agent/issues/6); depends on a proven observation path |
+| Formula policy preview | Local preview | [Compare signed policy with recent inventory](docs/enrol.md#preview-a-signed-formula-policy) without changing packages. |
+| Formula operations | Disabled in releases | Follow [the enforcement issue](https://github.com/m7kni/brewmdm-linux-agent/issues/6) for qualification work. |
 
 ## Usage
 
-Follow the [package guide](docs/packages.md#download-and-verify-a-package) to verify a release
-download, install the agent, check the service and enrol. Run the observation commands below as an ordinary user.
+Download a Debian or RPM package from [GitHub releases](https://github.com/m7kni/brewmdm-linux-agent/releases).
+Follow the [package guide](docs/packages.md#download-and-verify-a-package) to verify the download,
+install the agent and check the service. You can run the observation commands below as an ordinary user
+before setting up enrolment.
 
 ```sh
 # List formulae, installed versions and Linux bottle availability from the local catalogue
@@ -83,9 +83,6 @@ Native CI proves offline observation on amd64 and arm64 with synthetic Homebrew.
 
 - **Distribution support:** the [package checks](docs/packages.md) cover specific test environments.
   There is no distribution support policy yet.
-- **Enforcement:** [policy enforcement](https://github.com/m7kni/brewmdm-linux-agent/issues/6)
-  is separate and depends on a proven observation path. Local inventory, native
-  packaging, and authenticated reporting do not imply that policy can change a host.
 
 ## About BrewMDM
 
