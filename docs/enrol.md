@@ -100,16 +100,19 @@ shows catalogue entries as policy terms, so the daemon sends only installed form
 listed as allowed or required and outside the prohibited list.
 
 To enable that comparison, provision the bootstrap described below so the service
-account can read it. The daemon uses its existing device session to request the
-effective policy. If trust is missing, the policy is unavailable or either input fails
-the preview checks, inventory and outdated facts still report without catalogue details.
+account can read it. Without formula operations the daemon requests effective policy
+in a reporting session that advertises no script or package capabilities. If trust
+is missing, policy is unavailable or verification fails, inventory and outdated
+facts still report without catalogue details.
 The daemon does not acknowledge application, start Homebrew or change packages.
 
 For each new observation the daemon checks the signed revision against the last
 one it accepted in `/var/lib/brewmdm`. Restarting the daemon preserves this limit.
-A repeated policy can still supply catalogue details while fresh. It cannot renew
-its own age. An older policy, different terms at the same revision or damaged
-trust state leaves those details out. The local preview never changes this state.
+A signed policy can supply catalogue details even if it has not changed for months.
+The inventory must still be at most two hours old. A future issue date, a lower
+revision, different terms at the same revision or damaged trust state leaves those
+details out. Offline preview and package operations still require a policy no more
+than two hours old. The local preview never changes the stored revision.
 
 The sender keeps one prepared report in `/var/lib/brewmdm-report`. Restarting the
 agent sends the same bytes for that collection time, even if policy has changed.
