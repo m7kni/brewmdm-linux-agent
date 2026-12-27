@@ -38,6 +38,8 @@ EOF
 
 # Render the default used by both joined proofs, without pulling or starting anything.
 # A release tag keeps the index when main moves and the edge tag ages out.
+# Compose checks the env_file path even when it does not resolve its contents.
+: >"$work/server.env"
 image=$(BREWMDM_PROOF_SERVER_IMAGE='' BREWMDM_PROOF_WORK="$work" DATABASE_PASSWORD=fixture \
     docker compose --env-file /dev/null -f "$source/ci/joined/compose.yaml" \
         config --no-env-resolution --format json | \
