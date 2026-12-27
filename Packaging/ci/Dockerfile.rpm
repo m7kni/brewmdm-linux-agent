@@ -1,4 +1,4 @@
-FROM registry.fedoraproject.org/fedora:44@sha256:7e55f997219c0827b1574a779b1a80b7bbb782fb02b82aa41f9fbdaf9e8a5324
+FROM registry.fedoraproject.org/fedora:44@sha256:edabade172976c6dae229b300a1f88edea804bc94e9836edb7304059eb3aa2a5
 # Match the RPM's libcurl requirement without replacing the base image's provider.
 # A mirror can change between fetching metadata and fetching the packages.
 RUN set -eu; \
