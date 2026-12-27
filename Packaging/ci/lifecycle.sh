@@ -332,21 +332,38 @@ printf '%s\n' '{"formulae":[{"name":"tree","tap":"homebrew/core","installed":[{"
 chmod 0444 "$cache/installed.fixture"
 install -m 0444 "$cache/installed.fixture" "$cache/catalogue.fixture"
 echo 'Observe a non-empty inventory using the staged read-only Homebrew cache'
-observe >out 2>err || { printf 'Prepared Homebrew cache did not yield inventory\n' >&2; exit 1; }
+observe >snapshot-v1.json 2>err || { printf 'Prepared Homebrew cache did not yield inventory\n' >&2; exit 1; }
 test ! -s err
-test "$(wc -l <out)" -eq 1
-grep -Fq '"token":"tree"' out
-grep -Fq '"version":"2.2.1"' out
+test "$(wc -l <snapshot-v1.json)" -eq 1
+grep -Fq '"token":"tree"' snapshot-v1.json
+grep -Fq '"version":"2.2.1"' snapshot-v1.json
 
 require_unavailable --format=v2
 printf '%s\n' '{"formulae":[{"name":"tree","installed_versions":["2.2.1"],"current_version":"2.2.2","pinned":false,"pinned_version":null}],"casks":[]}' >"$cache/outdated.fixture"
 chmod 0444 "$cache/outdated.fixture"
-observe --format=v2 >out 2>err
+observe --format=v2 >snapshot-v2.json 2>err
 test ! -s err
-test "$(wc -l <out)" -eq 1
-grep -Fq '"token":"tree"' out
-grep -Fq '"currentVersion":"2.2.2"' out
+test "$(wc -l <snapshot-v2.json)" -eq 1
+grep -Fq '"token":"tree"' snapshot-v2.json
+grep -Fq '"currentVersion":"2.2.2"' snapshot-v2.json
+
+cli_version=$("$cli" version | awk 'NR == 1 {print $2}')
+python3 - "$cli_version" <<'PY'
+import json
+import sys
+
+expected = sys.argv[1]
+mismatch = False
+for snapshot_format in ("v1", "v2"):
+    with open(f"snapshot-{snapshot_format}.json", encoding="utf-8") as snapshot:
+        actual = json.load(snapshot)["agentVersion"]
+    if actual != expected:
+        print(f"Snapshot version mismatch ({snapshot_format}): expected {expected} from brewmdm version, got {actual}", file=sys.stderr)
+        mismatch = True
+sys.exit(mismatch)
+PY
 printf 'Read-only Homebrew cache: missing metadata refused, inventory and outdated evidence observed\n'
+printf 'Both installed snapshot formats reported BrewMDM %s\n' "$cli_version"
 
 # Metadata past its age limit is refused. A fresh download time is accepted again.
 metadata=$cache/internal/packages.fixture.jws.json
