@@ -7,7 +7,17 @@ import Synchronization
 
 /// Reads the default Linux Homebrew installation without enrolling or uploading.
 public enum LinuxHomebrewObservation {
-    private static let agentVersion = "0.0.0-dev"
+    private static let agentVersion: String = {
+        // Read the version installed alongside the private runtime, not a caller-provided setting.
+        let path = "/usr/lib/brewmdm/version"
+        let release = #"\A(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\z"#
+        guard let version = (try? String(contentsOfFile: path, encoding: .utf8))?.trimmingCharacters(in: .newlines),
+            version.utf8.count <= HomebrewInventoryLimits.maximumStringUTF8Bytes,
+            version.range(of: release, options: .regularExpression) != nil
+        else { return "0.0.0-dev" }
+        return version
+    }()
+
     private static let prefix = "/home/linuxbrew/.linuxbrew"
     private static let stagedCache = "/var/cache/brewmdm/homebrew"
     // Homebrew's own default age limit for its API metadata.

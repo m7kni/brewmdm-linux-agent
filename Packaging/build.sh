@@ -42,6 +42,8 @@ if [[ ! $commit =~ ^[0-9a-f]{40}$ ]]; then
 fi
 sed -e "s/@VERSION@/$version/g" -e "s/@COMMIT@/$commit/g" "$source/brewmdm-launcher" > "$work/launcher"
 install -D -m 0755 "$work/launcher" "$tree/usr/bin/brewmdm"
+printf '%s\n' "$version" > "$work/version"
+install -m 0644 "$work/version" "$tree/usr/lib/brewmdm/version"
 install -m 0644 "$source/updates.py" "$tree/usr/lib/brewmdm/"
 install -D -m 0644 "$source/brewmdm.service" "$tree/usr/lib/systemd/system/brewmdm.service"
 for unit in brewmdm-formula.service brewmdm-inspect.service brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer \
