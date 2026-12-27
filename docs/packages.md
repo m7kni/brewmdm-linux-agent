@@ -143,13 +143,52 @@ unable to read newer state. Restore the newer release if that happens.
 
 ## Check or stop formula operations
 
-Run `sudo brewmdm status --formula-operations` to see whether the build and the local
-settings allow new requests. This build keeps formula operations disabled. Reports and
-metadata refreshes continue.
+An upgrade leaves inventory reporting in place. Enable operations only after
+the control plane supports the Linux formula reader. The agent needs a
+verified enrolment, a [policy trust bootstrap](enrol.md#preview-a-signed-formula-policy)
+and a working Homebrew installation at `/home/linuxbrew/.linuxbrew` owned
+by `brewmdm-formula`. Use a dedicated prefix. Keep personal installations
+in reporting mode. Only root or the worker may own parent directories.
+The prefix and its parents must have no group or other write access.
 
-On a build with the feature enabled, create a stop file as root to prevent new work.
-Leave reporting and both formula services available so the agent can check the result of
-a change that already started.
+For a new enrolment, create an empty marker as root before enrolling.
+Only root may write the marker or the settings directory. The service account
+must be able to read both the marker and the bootstrap.
+
+```sh
+sudo install -d -m 0755 /etc/brewmdm
+sudo install -m 0644 /dev/null /etc/brewmdm/enable-formula-operations
+```
+
+[Enrol the machine](enrol.md). Only the original enrolment session can request
+the candidate at `/var/lib/brewmdm/policy-bootstrap.candidate`. The daemon
+cannot install this file as trusted. Obtain the expected SHA-256 of the issued
+bootstrap over an independent, authenticated channel from the server operator.
+Check a private, root-owned copy against that digest and install that same copy
+as `/etc/brewmdm/policy-bootstrap.json` with mode `0644` only if it matches.
+Never trust a digest supplied by the device alongside the candidate.
+
+If a candidate is missing, inventory reporting continues. For an existing
+enrolment with an independently provisioned bootstrap, creating the marker
+is enough. Otherwise keep reporting until the original bootstrap is available
+or the operator arranges a new enrolment.
+
+```sh
+sudo brewmdm status --formula-operations
+sudo systemctl start brewmdm-report.service
+```
+
+Status shows local permission. Each report checks the enrolment, journal and
+isolated services before advertising the reader. The server can then offer
+an install, upgrade or removal of one core formula. The agent checks the
+signed policy, the lease and fresh independent inventory before handing work
+to the unprivileged worker. Installation and upgrade require a matching Linux
+bottle and no additional dependencies. Casks, assigned version locks and
+unsupported plans are refused. An operation never applies an advisory lock.
+
+To stop new work, create the stop file as root. It takes precedence over
+the enable marker. Leave reporting and both formula services available so
+the agent can check the result of a change that already started.
 
 ```sh
 sudo touch /etc/brewmdm/disable-formula-operations

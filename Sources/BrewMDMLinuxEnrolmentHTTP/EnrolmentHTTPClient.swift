@@ -110,6 +110,18 @@ package struct EnrolmentHTTPClient: EnrollmentHTTPTransport {
     }
 }
 
+extension EnrolmentHTTPClient: LinuxBootstrapTransport {
+    package func policyBootstrap(_ credential: DeviceSessionCredential) async throws -> Data {
+        guard let url = URL(string: base.absoluteString + "/agent/v1/policy/trust-bootstrap") else { throw AgentHTTPTransportError.invalidOrigin }
+        var request = URLRequest(url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: patienceSeconds)
+        request.httpMethod = "POST"
+        request.allHTTPHeaderFields = Self.authority(credential)
+        let answer = try await exchange(request, responseLimit: EffectivePolicyV2Generated.outerIngressBytes)
+        guard answer.statusCode == 200 else { throw AgentHTTPTransportError.invalidRequest }
+        return answer.body
+    }
+}
+
 extension EnrolmentHTTPClient: FormulaTransport {
     private static let sessionLimit = DeviceAuthenticationV2Limits.authenticationIngressBytes
 

@@ -17,20 +17,21 @@ def replace(file, before, after):
     file.write_text(text.replace(before, after))
 
 
-# Obtain the entitlement once with the enrolment session. The host checks this against
-# the server database before the guest administrator installs the root-owned copy.
-enrol = source / "LinuxEnrolment.swift"
-replace(enrol, "struct LinuxEnrolment {", """package protocol BootstrapProbe {
+# Keep the reporting-only witness separate. The full lifecycle must use the
+# packaged enrolment path and its normal opt-in, with no bootstrap injection.
+if sys.argv[2:] == ["bootstrap"]:
+    enrol = source / "LinuxEnrolment.swift"
+    replace(enrol, "struct LinuxEnrolment {", """package protocol BootstrapProbe {
     func bootstrap(_ credential: DeviceSessionCredential) async throws
 }
 struct LinuxEnrolment {""")
-replace(enrol, "        guard let binding = result.localBinding,", """        if let session = result.sessionCredential,
+    replace(enrol, "        guard let binding = result.localBinding,", """        if let session = result.sessionCredential,
            let probe = transport(origin) as? any BootstrapProbe {
             try? await probe.bootstrap(session)
         }
         guard let binding = result.localBinding,""")
-http = source.parent / "BrewMDMLinuxEnrolmentHTTP/EnrolmentHTTPClient.swift"
-replace(http, "extension EnrolmentHTTPClient: FormulaTransport {", """extension EnrolmentHTTPClient: FormulaTransport, BootstrapProbe {
+    http = source.parent / "BrewMDMLinuxEnrolmentHTTP/EnrolmentHTTPClient.swift"
+    replace(http, "extension EnrolmentHTTPClient: FormulaTransport {", """extension EnrolmentHTTPClient: FormulaTransport, BootstrapProbe {
     package func bootstrap(_ credential: DeviceSessionCredential) async throws {
         var request = URLRequest(url: URL(string: base.absoluteString + "/agent/v1/policy/trust-bootstrap")!)
         request.httpMethod = "POST"
@@ -41,8 +42,6 @@ replace(http, "extension EnrolmentHTTPClient: FormulaTransport {", """extension 
     }
 """)
 
-# The systemd witness needs just the enrolment probe, never the qualified executor.
-if sys.argv[2:] == ["bootstrap"]:
     sys.exit(0)
 
 runtime = source / "FormulaRuntime.swift"

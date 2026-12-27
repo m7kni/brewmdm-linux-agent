@@ -110,14 +110,14 @@ struct LinuxReportTests {
         #expect(await server.stored.count == 1)
     }
 
-    @Test("A build without formula operations refuses the runtime before opening a channel")
-    func unreleasedReader() async throws {
+    @Test("A reporting-only installation stays on the inventory reader before opening a channel")
+    func reportingOnlyReader() async throws {
         let (machine, server) = try await enrolledMachine()
         defer { machine.remove() }
         let device = try await machine.open(EnrolmentServer())
         let key = LinuxSignerClient(socketPath: machine.signer.path, trusts: { _ in true })
-        let report = LinuxReport(state: machine.store, key: key, transport: server)
-        #expect(throws: FormulaRuntime.Unreleased.self) { try FormulaRuntime(report: report, device: device) }
+        let report = LinuxReport(settings: machine.root, state: machine.store, key: key, transport: server)
+        #expect(throws: FormulaRuntime.Unreleased.reportingOnly) { try FormulaRuntime(report: report, device: device) }
         let fields: [String: Any] = [
             "protocolVersion": device.protocolVersion, "origin": device.origin, "instanceId": device.instanceId,
             "claimId": device.claimId, "deviceId": device.deviceId, "keyId": device.keyId,

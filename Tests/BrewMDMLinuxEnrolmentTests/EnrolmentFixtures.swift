@@ -110,7 +110,14 @@ struct Machine {
 }
 
 /// Answers as the server does for one token, and keeps what it was sent.
-actor EnrolmentServer: EnrollmentHTTPTransport {
+actor EnrolmentServer: EnrollmentHTTPTransport, LinuxBootstrapTransport {
+    private(set) var bootstrapRequests = 0
+
+    func policyBootstrap(_ credential: DeviceSessionCredential) async throws -> Data {
+        bootstrapRequests += 1
+        return Data("invalid bootstrap".utf8)
+    }
+
     enum Step: CaseIterable { case claim, proof, challenge, completion }
 
     private(set) var claims = [Data]()

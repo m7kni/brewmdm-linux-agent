@@ -772,12 +772,21 @@ extension FormulaExecutorTests {
 
     @Test("The packaged reader is gated and the local stop still allows reconciliation")
     func stopped() async throws {
-        #expect(!FormulaRuntime.released)
+        #expect(FormulaRuntime.released)
         let machine = try Machine()
         defer { machine.remove() }
-        #expect(FormulaRuntime.enabled(in: machine.root))
+        let marker = machine.root + "/enable-formula-operations"
+        func allowed() -> Bool { FormulaRuntime.enabled(in: machine.root, owner: geteuid()) }
+        #expect(!allowed())
+        try Data().write(to: URL(fileURLWithPath: marker))
+        try #require(chmod(marker, 0o644) == 0)
+        #expect(allowed())
+        #expect(!FormulaRuntime.enabled(in: machine.root, owner: uid_t.max))
+        try #require(chmod(marker, 0o666) == 0)
+        #expect(!allowed())
+        try #require(chmod(marker, 0o644) == 0)
         try Data().write(to: URL(fileURLWithPath: machine.root + "/disable-formula-operations"))
-        #expect(!FormulaRuntime.enabled(in: machine.root))
+        #expect(!allowed())
         var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
         authority.allowsTree = true
         let host = try LinuxPolicyStoreTests.Host(machine, authority)
