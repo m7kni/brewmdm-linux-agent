@@ -24,8 +24,8 @@ if test "$#" -eq 2; then
 fi
 
 protocol_revision='6db5c3cda055ebb513e7e8233df8672ff34fd1dc'
-agent_core_coordinate='v0.1.44'
-agent_core_revision='560cd1b3a2796a99c6873e8e93cc6937fff2c9bb'
+agent_core_coordinate='v0.1.45'
+agent_core_revision='ebce65a28466a393c2c3b3b0d12643154f27eb35'
 protocol_url='https://github.com/m7kni/brewmdm-protocol.git'
 agent_core_url='https://github.com/m7kni/brewmdm-agent-core.git'
 

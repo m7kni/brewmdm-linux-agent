@@ -56,7 +56,7 @@ struct LinuxReport {
             client: DeviceSessionClient(
                 instanceId: device.instanceId, deviceId: device.deviceId, keyId: device.keyId,
                 proofBuilder: DeviceIdentityProofBuilder(signingKey: key), transport: transport,
-                reader: runtime == nil ? .automatic : .linuxFormulaOperations,
+                reader: runtime == nil ? .inventoryReporting : .linuxFormulaOperations,
                 idempotencyKey: { UUID().uuidString.lowercased() }))
         let prepared = try await prepare(device: device, session: session)
         let client = HomebrewInventoryReportClient(
@@ -106,7 +106,7 @@ struct LinuxReport {
     }
 
     /// The console presents catalogue rows as policy terms. An installed package is not necessarily
-    /// in scope. Without fresh, independently verified terms, report only installed and outdated facts.
+    /// in scope. Without independently verified terms, report only installed and outdated facts.
     private func scoped(
         _ observation: HomebrewInventorySnapshotV2, device: DeviceEnrollmentBindingV5, session: KeptSession
     ) async throws(AgentOutcome) -> HomebrewInventorySnapshotV2 {

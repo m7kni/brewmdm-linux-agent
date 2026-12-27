@@ -120,6 +120,32 @@ struct LinuxPolicyStoreTests {
         #expect(try host.open().recover()?.floor.identity?.effectiveRevision == 6)
     }
 
+    @Test("Only reporting can reuse old terms, and a smaller envelope cannot lower the signed floor")
+    func reportingFloor() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        var authority = try await PreviewAuthority(device: machine.open(EnrolmentServer(), request: testRequest))
+        let host = try Host(machine, authority)
+        let line = try LinuxReportTests().homebrew(installed: "2.2.1", at: now)
+        let inventory = try HomebrewInventoryConformance.decodeSnapshotV2(from: line)
+        let clock = Date(timeIntervalSince1970: Double(now))
+        authority.baseline = 2
+        let store = try host.accept(authority.policy(version: 3))
+        authority.revision = 4
+        authority.baseline = 1
+        let rollback = try authority.policy(version: 2)
+        #expect(throws: Refusal.rollback) { try store.catalogueTerms(rollback, inventory: inventory, at: clock) }
+        authority.baseline = 2
+        let old = try authority.policy(version: 2, issued: now - 7201)
+        var executor = try host.open()
+        executor.formulaReader = true
+        #expect(throws: (any Error).self) { try executor.catalogueTerms(old, inventory: inventory, at: clock) }
+        #expect(try store.catalogueTerms(old, inventory: inventory, at: clock).revision == 4)
+        #expect(try host.open().recover()?.floor.identity == nil)
+        #expect(throws: (any Error).self) { try executor.catalogueTerms(old, inventory: inventory, at: clock) }
+        #expect(throws: Refusal.replay) { try host.accept(old) }
+    }
+
     @Test("Unreadable, truncated or lost state cannot reset a previously established floor")
     func damagedStore() async throws {
         let machine = try Machine()

@@ -11,11 +11,22 @@ from console import api, signed_in
 
 def act(browser):
     action = sys.argv[1]
-    if action == "Policy":
+    if action in ("Policy", "Catalogue"):
         section = {"admission": "open", "allowed": [], "required": [], "prohibited": []}
+        formulae = section
+        if action == "Catalogue":
+            formulae = dict(section, admission="allowlist", allowed=["homebrew/core/tree"])
         key = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
         api(browser, "POST", "/api/v1/policy/activate",
-            {"expectedRevision": 0, "formulae": section, "casks": section}, {"Idempotency-Key": key})
+            {"expectedRevision": 0, "formulae": formulae, "casks": section}, {"Idempotency-Key": key})
+        return
+
+    if action == "Reporting":
+        devices = api(browser, "GET", "/api/v1/devices")["items"]
+        reporter, = [row for row in devices if row["name"] == "Catalogue host"]
+        detail = api(browser, "GET", f"/api/v1/devices/{reporter['id']}")
+        if detail["linuxFormulaExecutor"] is not False or api(browser, "GET", "/api/v1/operations")["items"]:
+            sys.exit("Reporting must not enable formula operations")
         return
 
     summary, = api(browser, "GET", "/api/v1/devices")["items"]

@@ -220,13 +220,13 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.reply(403, refusal)
 
     def reader(self, body):
-        """A device that no administrator paired gets a session with the older reader only."""
+        """Inventory uses only the enrolment binding, without a capability set."""
         candidate = json.loads(body)
-        version = candidate["schemaId"].rpartition(":v")[2]
+        version = candidate.get("schemaId", ":v1").rpartition(":v")[2]
         self.note(step=f"reader-{version}")
         if (candidate["deviceId"], candidate["keyId"]) != (identifier(4), identifier(5)):
             self.reply(401)
-        elif version != "9":
+        elif set(candidate) != {"deviceId", "keyId"}:
             self.reply(409, {"error": "reader-pair-required", "retryable": False})
         else:
             issued = reader_challenge(body)

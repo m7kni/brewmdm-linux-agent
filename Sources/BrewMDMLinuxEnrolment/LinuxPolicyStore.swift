@@ -101,21 +101,23 @@ struct LinuxPolicyStore {
         try update(policy, inventory: inventory, at: now, displayCurrent: false)
     }
 
-    /// Repeated GETs may display the same still-fresh stored terms. They never renew or replace them.
+    /// Repeated GETs may display the same signed terms. The executor still requires fresh policy.
     func catalogueTerms(_ policy: Data, inventory: HomebrewInventorySnapshotV2, at now: Date) throws -> SignedPolicyPreview {
         try update(policy, inventory: inventory, at: now, displayCurrent: true)
     }
 
     private func update(_ policy: Data, inventory: HomebrewInventorySnapshotV2, at now: Date, displayCurrent: Bool) throws -> SignedPolicyPreview {
         try locked { directory, state, previous, digest in
-            if let state, state.policy == policy {
-                guard displayCurrent else { throw Refusal.replay }
-                return try FormulaPreview.verifiedTerms(state.policy, bootstrap: bootstrap, device: device, inventory: inventory, at: now)
-            }
-            let terms = try FormulaPreview.verifiedTerms(policy, bootstrap: bootstrap, device: device, inventory: inventory, at: now)
+            let repeated = state?.policy == policy
+            guard !repeated || displayCurrent else { throw Refusal.replay }
+            let terms = try FormulaPreview.verifiedTerms(
+                policy, bootstrap: bootstrap, device: device, inventory: inventory, at: now, reportingOnly: displayCurrent && !formulaReader)
+            if repeated { return terms }
             let next = try floor(policy)
             if let previous {
-                guard next.version >= previous.version || (formulaReader && previous.version <= 4), next.baseline >= previous.baseline, next.revision >= previous.revision else {
+                // The ordinary envelope shrinks when optional terms such as a device lock disappear.
+                let ordinaryProjection = (displayCurrent || formulaReader) && previous.version <= 4
+                guard next.version >= previous.version || ordinaryProjection, next.baseline >= previous.baseline, next.revision >= previous.revision else {
                     throw Refusal.rollback
                 }
                 guard next.revision > previous.revision else { throw Refusal.conflict }

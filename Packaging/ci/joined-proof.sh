@@ -150,6 +150,39 @@ second=$(collected)
 [[ $second != "$first" && $second != "$lost" ]]
 shows tree "$second" "$first"
 
+echo '== Only the allowed formula reaches the catalogue, without an executor'
+# Enrol a second fixture with the same multi-use authorisation. Only the enrolment
+# process can request a bootstrap. Use the private probe for this step alone.
+systemctl stop brewmdm-report.service "$daemon" "$signer"
+rm -r /var/lib/brewmdm /var/lib/brewmdm-identity
+control exec -T browser python3 -I /proof/actions.py Catalogue
+brew install hello
+program=/usr/libexec/brewmdm-agent
+tar -xOf "$1" bootstrap-probe >"$work/probe"
+mv "$program" "$work/packaged"
+install -m711 "$work/probe" "$program"
+printf %s "$token" | brewmdm enrol --server "https://$host" --name 'Catalogue host' >"$work/out"
+before=$(invocation)
+sent "$before" 0
+systemctl stop "$daemon" "$signer"
+mv -f "$work/packaged" "$program"
+# The host administrator verifies the bootstrap against the server before provisioning it.
+query() { control exec -T postgres psql -U brewmdm_migration -d brewmdm -Atc "$1"; }
+expected=$(query "SELECT encode(sha256(bootstrap_transport),'hex') FROM policy_bootstrap_entitlements WHERE issued_at IS NOT NULL")
+[[ $expected =~ ^[a-f0-9]{64}$ && $(sha256sum /var/lib/brewmdm/proof-bootstrap | cut -c1-64) == "$expected" ]]
+install -m644 /var/lib/brewmdm/proof-bootstrap /etc/brewmdm/policy-bootstrap.json
+before=$(invocation)
+systemctl start brewmdm-report.service
+sent "$before" 0
+same "$(python3 -c 'import json, sys; print(*sorted(row["identity"] for row in json.load(open(sys.argv[1]))["content"]["catalogueMetadata"]))' "$observation")" \
+    'homebrew/core/hello homebrew/core/tree'
+same "$(query "SELECT jsonb_array_length(catalogue_metadata), catalogue_metadata->0->>'identity',
+    length(catalogue_metadata->0->>'availableVersion') > 0 FROM device_homebrew_inventory_heads
+    JOIN policy_bootstrap_entitlements USING (device_id) WHERE issued_at IS NOT NULL")" '1|homebrew/core/tree|t'
+same "$(query 'SELECT bool_and(cardinality(reader_capabilities) = 0) FROM device_sessions')" t
+same "$(control exec -T proxy cat /tmp/report-routes)" 'policy 200'
+control exec -T browser python3 -I /proof/actions.py Reporting
+rm /etc/brewmdm/policy-bootstrap.json
 control down --volumes
 systemctl stop "$daemon" "$signer"
 rm -r /var/lib/brewmdm /var/lib/brewmdm-identity

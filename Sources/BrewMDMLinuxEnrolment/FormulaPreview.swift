@@ -61,15 +61,20 @@ enum FormulaPreview {
     private static let maximumAge: TimeInterval = 2 * 60 * 60
 
     static func verifiedTerms(
-        _ policy: Data, bootstrap: Data, device: DeviceEnrollmentBindingV5, inventory: HomebrewInventorySnapshotV2, at now: Date
+        _ policy: Data, bootstrap: Data, device: DeviceEnrollmentBindingV5, inventory: HomebrewInventorySnapshotV2, at now: Date, reportingOnly: Bool = false
     ) throws -> SignedPolicyPreview {
         guard inventory.content.installed.casks.isEmpty, inventory.content.outdated.casks.isEmpty,
             !inventory.content.catalogueMetadata.contains(where: { $0.kind == .cask })
         else { throw Refusal(text: "Linux inventory cannot include casks.") }
         let terms: SignedPolicyPreview
         do {
-            terms = try SignedPolicyPreview(
-                policy: policy, bootstrap: bootstrap, device: device, inventory: inventory, at: now, maximumAge: maximumAge)
+            if reportingOnly {
+                terms = try SignedPolicyPreview(
+                    reportingPolicy: policy, bootstrap: bootstrap, device: device, inventory: inventory, at: now, maximumInventoryAge: maximumAge)
+            } else {
+                terms = try SignedPolicyPreview(
+                    policy: policy, bootstrap: bootstrap, device: device, inventory: inventory, at: now, maximumAge: maximumAge)
+            }
         } catch {
             throw Refusal(text: reason(error))
         }
