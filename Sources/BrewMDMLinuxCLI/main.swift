@@ -7,7 +7,7 @@ import Glibc
 
 // No command or operand from argv can reach the Homebrew subprocess.
 let arguments = Array(CommandLine.arguments.dropFirst())
-if let command = arguments.first, ["enrol", "status", "preview"].contains(command) {
+if let command = arguments.first, ["enrol", "status", "preview", "locks"].contains(command) {
     exit(EnrolmentCommand().run(arguments))
 }
 if arguments == ["formula-service"] || arguments == ["inspection-service"] {

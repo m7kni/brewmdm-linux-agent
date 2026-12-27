@@ -23,7 +23,16 @@ struct PreviewFiles {
         guard let snapshot = try? LinuxReport.readSnapshot(directory: report, owner: 0) else {
             throw Refusal(text: "The local report snapshot is missing, unsafe or invalid.")
         }
-        return try FormulaPreview.compare(policy, bootstrap: trust, device: device, inventory: snapshot, at: clock())
+        return try FormulaPreview.compare(policy, bootstrap: trust, device: device, inventory: snapshot, at: clock()) {
+            let directory = AgentFiles.openDirectory(settings)
+            guard directory >= 0 else { throw Refusal(text: "Cannot open the lock directory.") }
+            defer { close(directory) }
+            guard
+                let bytes = try? AgentFiles.read(
+                    "version-lock.json", in: directory, owner: 0, forbidden: 0o7022, limit: Int(VersionLockVisibilityLimitsV1.manifestIngressBytes))
+            else { throw Refusal(text: "The assigned lock requires a readable, root-owned version-lock.json in the settings directory.") }
+            return bytes
+        }
     }
 
     static func bootstrap(in settings: String) throws -> Data {
@@ -87,7 +96,8 @@ enum FormulaPreview {
     }
 
     static func compare(
-        _ policy: Data, bootstrap: Data, device: DeviceEnrollmentBindingV5, inventory: HomebrewInventorySnapshotV2, at now: Date
+        _ policy: Data, bootstrap: Data, device: DeviceEnrollmentBindingV5, inventory: HomebrewInventorySnapshotV2, at now: Date,
+        manifest: () throws -> Data = { throw Refusal(text: "The assigned lock manifest is missing.") }
     ) throws -> String {
         let terms = try verifiedTerms(policy, bootstrap: bootstrap, device: device, inventory: inventory, at: now)
         let rules = terms.formulae
@@ -105,7 +115,10 @@ enum FormulaPreview {
         for limit in terms.versionCeilings { lines.append("Maximum version for \(limit.package.identity) is \(limit.maximumVersion)") }
         if let taps = terms.allowedTaps { lines.append("Allowed taps [\(taps.joined(separator: ", "))]") }
         for licence in terms.forbiddenLicences { lines.append("Forbidden licence \(licence)") }
-        lines.append("Presence only. This does not check installability, upgrades, version locks, scripts or compliance.")
+        if let assignment = terms.versionLockAssignment {
+            lines.append(try LinuxLockPreview.render(manifest(), assignment: assignment))
+        }
+        lines.append("Presence only. This does not check installability, upgrades, scripts or compliance.")
         return lines.joined(separator: "\n")
     }
 

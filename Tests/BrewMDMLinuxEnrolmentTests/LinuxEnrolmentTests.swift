@@ -11,6 +11,21 @@ import Testing
 
 @Suite("Enrolment of a Linux device")
 struct LinuxEnrolmentTests {
+    @Test("Only an opted-in enrolment requests a bootstrap and an invalid answer grants no trust", arguments: [false, true])
+    func bootstrapCandidate(optedIn: Bool) async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let server = EnrolmentServer()
+        if optedIn {
+            try Data().write(to: URL(fileURLWithPath: machine.root + "/settings/enable-formula-operations"))
+        }
+        let device = try await machine.open(server, request: testRequest)
+        #expect(try await machine.open(server) == device)
+        #expect(await server.bootstrapRequests == (optedIn ? 1 : 0))
+        #expect(!FileManager.default.fileExists(atPath: machine.state + "/policy-bootstrap.candidate"))
+        #expect(!FileManager.default.fileExists(atPath: machine.root + "/settings/policy-bootstrap.json"))
+    }
+
     @Test("A signer lost after the initial key check is a local failure")
     func signerDuringClaim() async throws {
         let machine = try Machine()

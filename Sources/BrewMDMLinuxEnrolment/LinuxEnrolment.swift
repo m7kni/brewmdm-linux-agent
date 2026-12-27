@@ -3,6 +3,12 @@ import BrewMDMDeviceProof
 import BrewMDMEnrollmentCore
 import BrewMDMProtocol
 import Foundation
+import Glibc
+
+/// Only the original enrolment session can request a candidate. Never use it as a trust root.
+package protocol LinuxBootstrapTransport {
+    func policyBootstrap(_ credential: DeviceSessionCredential) async throws -> Data
+}
 
 /// Opens the enrolment this device has, or makes the one that an administrator asked for.
 ///
@@ -42,11 +48,26 @@ struct LinuxEnrolment {
         guard let settings, let request = try inputs.readRequest() else { throw .notEnrolled }
         let origin = try settings.origin()
         guard store.machine() != nil else { throw .machineChanged }
-        let binding = try await enrol(request, origin: origin)
+        let (binding, credential) = try await enrol(request, origin: origin)
         try store.create(binding)
         // Report only what a later start will find.
         guard let stored = try store.read() else { throw .enrolmentNotStored }
-        return Enrolled(device: try Self.open(stored, publicPoint: try await publicPoint(), origin: origin), origin: origin, isNew: true)
+        let device = try Self.open(stored, publicPoint: await publicPoint(), origin: origin)
+        if FormulaRuntime.enabled(in: inputs.settingsDirectory, owner: inputs.settingsOwner) {
+            do {
+                guard let credential, let client = transport(origin) as? any LinuxBootstrapTransport else { throw AgentFiles.Unusable() }
+                let candidate = try await client.policyBootstrap(credential)
+                // Check the signed binding before staging. Only an independent administrator
+                // can authorise these bytes by installing a verified copy in the settings directory.
+                _ = try LinuxPolicyStore(files: store, device: device, bootstrap: candidate)
+                let directory = try store.openDirectory()
+                defer { close(directory) }
+                guard AgentFiles.publish(candidate, as: "policy-bootstrap.candidate", in: directory, mode: 0o600, replacing: false) else { throw AgentFiles.Unusable() }
+            } catch {
+                FileHandle.standardError.write(Data("Enrolled without a policy bootstrap candidate. Check the original enrolment session and service state.\n".utf8))
+            }
+        }
+        return Enrolled(device: device, origin: origin, isNew: true)
     }
 
     /// Opens a stored record, which must belong to this device key and this server.
@@ -63,7 +84,7 @@ struct LinuxEnrolment {
     }
 
     /// Returns the signed binding. The shared client gives one only after the receipt matched the claim.
-    private func enrol(_ request: EnrolmentRequest, origin: EnrollmentOrigin) async throws(AgentOutcome) -> Data {
+    private func enrol(_ request: EnrolmentRequest, origin: EnrollmentOrigin) async throws(AgentOutcome) -> (Data, DeviceSessionCredential?) {
         guard let token = EnrolmentRequest.tokenBytes(request.token) else { throw .tokenRefused }
         // The shared client reports a missing signer like a refusal, so ask here first.
         _ = try await publicPoint()
@@ -85,7 +106,7 @@ struct LinuxEnrolment {
         guard let binding = result.localBinding,
             let record = try? await DeviceIdentityProofBuilder(signingKey: key).makeBindingRecord(binding)
         else { throw .enrolmentNotStored }
-        return record
+        return (record, result.sessionCredential)
     }
 
     private func publicPoint() async throws(AgentOutcome) -> Data {

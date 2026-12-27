@@ -8,14 +8,21 @@ import Glibc
 /// personal prefix or missing independent bootstrap leaves ordinary inventory available.
 struct FormulaRuntime {
     // Enable only after the packaged services have passed the release qualification.
-    static let released = false
-    enum Unreleased: Error { case build, unsupported }
+    static let released = true
+    enum Unreleased: Error { case build, unsupported, reportingOnly }
 
-    static func enabled(in settings: String) -> Bool {
+    // A bootstrap can also belong to a reporting-only installation. Upgrading the package
+    // must not advertise the operation reader on its behalf.
+    static func enabled(in settings: String, owner: uid_t = 0) -> Bool {
         let directory = AgentFiles.openDirectory(settings)
         guard directory >= 0 else { return false }
         defer { close(directory) }
-        return AgentFiles.isAbsent("disable-formula-operations", in: directory)
+        var info = stat()
+        guard fstat(directory, &info) == 0, info.st_uid == owner, info.st_mode & 0o022 == 0,
+            AgentFiles.isAbsent("disable-formula-operations", in: directory),
+            let marker = try? AgentFiles.read("enable-formula-operations", in: directory, owner: owner, forbidden: 0o7022, limit: 0)
+        else { return false }
+        return marker.isEmpty
     }
 
     let channel: FormulaChannel
@@ -31,12 +38,21 @@ struct FormulaRuntime {
     }
 
     init(report: LinuxReport, device: DeviceEnrollmentBindingV5) throws {
+        guard Self.released else { throw Unreleased.build }
+        // Reporting-only devices do not need the worker tools. An existing journal
+        // can still need reconciliation after a local stop.
+        let enabled = Self.enabled(in: report.settings)
+        if !enabled {
+            guard Self.supports(device, archiveProblem: nil) else { throw Unreleased.unsupported }
+            let directory = try report.state.openDirectory()
+            defer { close(directory) }
+            guard !AgentFiles.isAbsent(LinuxPolicyStore.name, in: directory) else { throw Unreleased.reportingOnly }
+        }
         let archiveProblem = FormulaArchive.problem()
         if let problem = archiveProblem {
             FileHandle.standardError.write(Data((problem + "\n").utf8))
         }
         guard Self.supports(device, archiveProblem: archiveProblem) else { throw Unreleased.unsupported }
-        guard Self.released else { throw Unreleased.build }
         guard let transport = report.transport as? any FormulaTransport,
             let binding = try report.state.read()
         else { throw FormulaJob.Refusal.unavailable }
@@ -44,7 +60,7 @@ struct FormulaRuntime {
         var store = try LinuxPolicyStore(files: report.state, device: device, bootstrap: bootstrap)
         store.formulaReader = true
         let pending = try store.recover()?.pending
-        guard pending != nil || Self.enabled(in: report.settings) else { throw FormulaJob.Refusal.unavailable }
+        guard pending != nil || Self.enabled(in: report.settings) else { throw Unreleased.reportingOnly }
         channel = try FormulaChannel()
         self.store = store
         self.transport = transport

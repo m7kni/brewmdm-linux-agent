@@ -113,7 +113,20 @@ assert_installed() {
         exit 1
     fi
     systemd-analyze verify "$unit" "$signer_unit" "$agent_unit" "$report_unit" "$report_timer" "$worker_unit" "$inspect_unit"
-    test "$("$cli" status --formula-operations)" = 'Formula operations are disabled in this build.'
+    # A manual retry pairs the current tests with a historical installer.
+    if [[ $1 == 0.1.[234] ]]; then
+        test "$("$cli" status --formula-operations)" = 'Formula operations are disabled in this build.'
+    else
+        local settings=/etc/brewmdm
+        install -d -m755 "$settings"
+        local stopped='New formula operations are disabled locally. Pending results can still be reported.'
+        test "$("$cli" status --formula-operations)" = "$stopped"
+        install -m644 /dev/null "$settings/enable-formula-operations"
+        test "$("$cli" status --formula-operations)" = 'New formula operations are allowed locally. Each report checks the policy and services.'
+        touch "$settings/disable-formula-operations"
+        test "$("$cli" status --formula-operations)" = "$stopped"
+        rm "$settings/enable-formula-operations" "$settings/disable-formula-operations"
+    fi
     local wrapper=/usr/lib/brewmdm/brewmdm-tar
     local unavailable="Formula operations are unavailable because $wrapper is missing or cannot run."
     test "$(stat -c '%a' "$wrapper")" = 755

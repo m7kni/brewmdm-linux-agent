@@ -177,16 +177,15 @@ against the pinned public server.
   server outcomes agreed. Fedora stayed enforcing at the checks on both boots
   and recorded zero SELinux denials or lost audit events.
 
-The job builds a disposable source copy with the formula reader enabled. It
+The job builds a disposable source copy and opts the guest into formula operations. It
 injects the two interruptions and checks the enrolment bootstrap against the
 server before installing it. No test package enters release assembly. The proof
 covers these two amd64 guests and this bootstrap setup. It leaves arm64 and
 operator provisioning unverified.
 
-Use `just test-lifecycle` to check the verdict logic offline. After both hosted
-jobs pass, enabling the reader still needs a separate reviewed change to
-`FormulaRuntime.released` in `Sources/BrewMDMLinuxEnrolment/FormulaRuntime.swift`.
-The local isolation and policy checks still apply.
+Use `just test-lifecycle` to check the verdict logic offline. The packaged reader requires the
+[local opt-in](docs/packages.md#check-or-stop-formula-operations) and the same
+isolation and signed policy checks as the disposable build.
 
 ## Reporting a security problem
 

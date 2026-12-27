@@ -189,6 +189,7 @@ if [[ ! -e previous ]]; then
     owner "$prefix/bin/brew" fetch --formula --force-bottle homebrew/core/tree
     owner "$prefix/bin/brew" info --json=v2 --formula -- homebrew/core/tree > recipe
     python3 -c 'import json, sys; sys.exit(json.load(sys.stdin)["formulae"][0]["versions"]["stable"] != "2.2.1")' < recipe
+    install -m644 /dev/null /etc/brewmdm/enable-formula-operations
     brewmdm enrol --server https://mdm.example.test --name Runner < authorisation
     for _ in $(seq 120); do
         jobs=$(systemctl list-jobs --no-legend)
@@ -196,7 +197,7 @@ if [[ ! -e previous ]]; then
         sleep 1
     done
     [[ ! $jobs =~ brewmdm-(report|agent)\.service ]]
-    install -m644 /var/lib/brewmdm/proof-bootstrap bootstrap
+    install -m644 /var/lib/brewmdm/policy-bootstrap.candidate bootstrap
     say "bootstrap $(sha256sum bootstrap | cut -c1-64)"
     wait_for trust
     install -m644 bootstrap /etc/brewmdm/policy-bootstrap.json

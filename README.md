@@ -21,8 +21,9 @@ Pre-v1 Debian and RPM packages are available for amd64 and arm64.
 | Enrolment | Implemented | `brewmdm enrol` with an enrolment token; see [Enrol a Linux machine](docs/enrol.md) |
 | Authenticated reporting | Implemented | An enrolled machine reports its inventory every hour; see [Reports](docs/enrol.md#reports) |
 | Ubuntu security updates | Local preview | Run [`brewmdm updates`](docs/packages.md#check-for-ubuntu-security-updates) as an ordinary user on Ubuntu 24.04 with the native package installed. |
+| Formula version locks | Local preview | [Read the Linux dependencies and bottle availability](docs/enrol.md#read-a-formula-version-lock) with `brewmdm locks`. |
 | Formula policy preview | Local preview | [Compare signed policy with recent inventory](docs/enrol.md#preview-a-signed-formula-policy) without changing packages. |
-| Formula operations | Disabled in releases | Follow [the enforcement issue](https://github.com/m7kni/brewmdm-linux-agent/issues/6) for qualification work. |
+| Formula operations | Opt in | [Install, upgrade or remove a core formula](docs/packages.md#check-or-stop-formula-operations) through the isolated service account. |
 
 ## Usage
 

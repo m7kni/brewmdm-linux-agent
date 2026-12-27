@@ -1,13 +1,13 @@
 {
-  "originHash" : "125855f37e04cf73635c311ad261ce7803e122426ec087144d1a9e16d9f96ed1",
+  "originHash" : "ce362d2714399c69b5d19829ff2ebbdbf6d9a0e810648f6930f1577a1ac7c4ca",
   "pins" : [
     {
       "identity" : "brewmdm-agent-core",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/m7kni/brewmdm-agent-core.git",
       "state" : {
-        "branch" : "v0.1.46",
-        "revision" : "77df8dd21080371d5c0e7cef915a409ab9fef585"
+        "branch" : "v0.1.47",
+        "revision" : "b47d8e6bde995caabca2b9fc5d0b476876650706"
       }
     },
     {
@@ -15,7 +15,7 @@
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/m7kni/brewmdm-protocol.git",
       "state" : {
-        "revision" : "1693dec1411d049a48e69c55e6d5fc418cb6fba3"
+        "revision" : "e859b8c0dbb0f004729634142920c3667a4463ed"
       }
     },
     {
