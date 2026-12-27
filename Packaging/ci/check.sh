@@ -24,7 +24,7 @@ EOF
     export PATH="$work/bin:$PATH" GITHUB_ACTIONS=false
     image=registry.example.test/control-plane:fixture
     pinned="$image@sha256:$(printf '%064d' 1)"
-    test "$(BREWMDM_PROOF_SERVER_IMAGE= just _ci-systemd test.deb)" = default
+    test "$(BREWMDM_PROOF_SERVER_IMAGE='' just _ci-systemd test.deb)" = default
     if [[ $(BREWMDM_PROOF_SERVER_IMAGE="$pinned" just _ci-systemd test.deb) != "$pinned" ]]; then
         echo 'Joined proof lost the requested control plane digest' >&2
         exit 1
@@ -35,6 +35,18 @@ EOF
     fi
     grep -Fq 'expected a control plane image pinned by digest' "$work/invalid"
 )
+
+# Render the default used by both joined proofs, without pulling or starting anything.
+# A release tag keeps the index when main moves and the edge tag ages out.
+image=$(BREWMDM_PROOF_SERVER_IMAGE='' BREWMDM_PROOF_WORK="$work" DATABASE_PASSWORD=fixture \
+    docker compose --env-file /dev/null -f "$source/ci/joined/compose.yaml" \
+        config --no-env-resolution --format json | \
+    python3 -c 'import json, sys; print(json.load(sys.stdin)["services"]["control-plane"]["image"])')
+release_pin='^ghcr\.io/m7kni/brewmdm-control-plane:v?[0-9]+\.[0-9]+\.[0-9]+@sha256:[0-9a-f]{64}$'
+if [[ ! $image =~ $release_pin ]]; then
+    echo 'Joined proof default must pin a released control plane image by digest' >&2
+    exit 1
+fi
 
 mkdir "$work/input"
 # The native observation gate emits this archive. Send only its release programs
