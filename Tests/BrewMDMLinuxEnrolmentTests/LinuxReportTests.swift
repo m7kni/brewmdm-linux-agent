@@ -239,9 +239,9 @@ struct LinuxReportTests {
         var authority = PreviewAuthority(device: device)
         var prohibiting = authority
         prohibiting.revision = 5
-        let prohibited = try prohibiting.policy()
+        let prohibited = try prohibiting.policy(version: 2)
         authority.allowsTree = true
-        let allowed = try authority.policy()
+        let allowed = try authority.policy(version: 3)
         let trust = URL(fileURLWithPath: machine.root + "/settings/policy-bootstrap.json")
         func report(_ secondsAgo: UInt64, policy: Data?) async throws -> [String] {
             await server.setPolicy(policy)
@@ -274,7 +274,7 @@ struct LinuxReportTests {
         #expect(await Set(server.uploads.suffix(2)).count == 1)
         #expect(try await report(12, policy: allowed) == ["homebrew/core/tree"])
         authority.revision = 4
-        await server.setPolicy(try authority.policy())
+        await server.setPolicy(try authority.policy(version: 2))
         #expect(try await machine.report(bytes: homebrew(installed: "2.2.1", at: now - 11), to: server) == .enrolled)
         let store = try LinuxPolicyStore(files: machine.store, device: device, bootstrap: Data(contentsOf: trust))
         #expect(try store.recover()?.floor.revision == 4)
@@ -282,7 +282,18 @@ struct LinuxReportTests {
         #expect(try await report(7, policy: prohibited).isEmpty)
         #expect(try store.recover()?.floor.revision == 5)
         authority.revision = 6
-        #expect(try await report(6, policy: authority.policy(issued: now - 7201)).isEmpty)
+        let unchanged = try authority.policy(version: 2, issued: now - 7201)
+        #expect(try await report(6, policy: unchanged) == ["homebrew/core/tree"])
+        #expect(try await report(13, policy: unchanged) == ["homebrew/core/tree"])
+        #expect(try await report(14, policy: authority.policy(version: 2)).isEmpty)
+        authority.revision = 7
+        var other = PreviewAuthority(device: device)
+        other.allowsTree = true
+        other.revision = 7
+        #expect(try await report(15, policy: other.policy(version: 2)).isEmpty)
+        #expect(try await report(16, policy: authority.policy(version: 2, issued: now + 1)).isEmpty)
+        #expect(try await report(7201, policy: unchanged).isEmpty)
+        #expect(try store.recover()?.floor.revision == 6)
         #expect(try await report(5, policy: authority.policy(cask: true)).isEmpty)
         #expect(try await report(4, policy: authority.policy(target: device.keyId)).isEmpty)
         #expect(try await report(3, policy: Data("invalid".utf8)).isEmpty)
@@ -302,8 +313,7 @@ struct LinuxReportTests {
         #expect(try await machine.report(first, to: server) == .enrolled)
 
         #expect(await server.stored == [first.collectedAt: first])
-        // A device that no administrator paired gets a session with the older reader.
-        #expect(await server.readers == ["10", "9"])
+        #expect(await server.readers == ["1"], "expected a single capability-free reporting session")
 
         let body = try #require(await server.facts.first)
         guard case .linux(let facts) = try DeviceFactsProtocolV3.decode(body) else {
@@ -419,7 +429,10 @@ struct LinuxReportTests {
         #expect(try await machine.report(bytes: homebrew(installed: "2.2.2", at: now + 4 * 3600), to: server, capacity: missing) == .enrolled)
 
         let candidates = try await server.candidates.map { try text(object($0)) }
-        #expect(try candidates == shared(["readerV10", "readerV9", "readerV10", "readerV9"]))
+        // The shared fixture still includes the legacy reader negotiation. Only its binding applies here.
+        let legacy = try #require(messages["readerV9"] as? [String: Any])
+        let reporting = try text(legacy.filter { ["deviceId", "keyId"].contains($0.key) })
+        #expect(candidates == [reporting, reporting])
         let uploads = try await server.uploads.map { try text(object($0)) }
         #expect(try uploads == shared(["inventory", "inventoryAfterGap"]))
         // One session carried everything in a run. The lost answer to the first facts repeats the same bytes.
@@ -687,6 +700,8 @@ private actor ReportServer: LinuxReportTransport {
     func effectivePolicy(credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
         guard isCurrent(credential) else { return try answer(401, [:]) }
         policyReads += 1
+        // A script reader cannot satisfy the control plane's Linux issuance checks.
+        guard readers.last == "1" else { return try answer(503, [:]) }
         guard let policy else { return try answer(404, [:]) }
         return DeviceHTTPResponse(statusCode: 200, retryAfter: nil, body: policy)
     }
@@ -707,13 +722,14 @@ private actor ReportServer: LinuxReportTransport {
         guard !isOffline else { throw AgentHTTPTransportError.transportFailed }
         candidates.append(body)
         let candidate = try object(body)
-        let schema = try #require(candidate["schemaId"] as? String)
-        let reader = try #require(schema.components(separatedBy: ":v").last)
+        let schema = candidate["schemaId"] as? String
+        let reader = schema?.components(separatedBy: ":v").last ?? "1"
         readers.append(reader)
         guard !isRetired, candidate["deviceId"] as? String == device.deviceId, candidate["keyId"] as? String == device.keyId else {
             return try answer(401, [:])
         }
-        guard reader == "9" else { return try answer(409, ["error": "reader-pair-required", "retryable": false]) }
+        if reader == "10" { return try answer(409, ["error": "reader-pair-required", "retryable": false]) }
+        if reader != "9" && candidate.count != 2 { return try answer(400, [:]) }
         let envelope = DeviceAuthenticationSignedEnvelopeV2(
             instanceId: device.instanceId, proofKind: .deviceSession, challenge: encoded(UInt8(readers.count)),
             challengeId: UUID().uuidString.lowercased(), deviceId: device.deviceId, keyId: device.keyId, method: "POST",

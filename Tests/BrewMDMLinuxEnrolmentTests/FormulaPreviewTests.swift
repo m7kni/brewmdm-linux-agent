@@ -60,6 +60,14 @@ struct PreviewAuthority {
         fields["payload"] = payload
         fields["schemaId"] = "urn:brewmdm:protocol:effective-policy:v\(version)"
         fields["protocolVersion"] = version
+        if version == 3 {
+            var value = try JSONDecoder().decode(EffectivePolicyEnvelopeV3.self, from: JSONSerialization.data(withJSONObject: fields))
+            let bytes = try VersionLockProtocolV1.canonicalEffectivePolicyPayloadV3(value.payload)
+            value.canonicalPayloadLength = UInt64(bytes.count)
+            value.canonicalPayloadSha256 = EffectivePolicyProtocolV2.encodeCanonicalBase64URL(Data(SHA256.hash(data: bytes)))
+            value.signatures[0].signature = try sign(VersionLockProtocolV1.buildEffectivePolicySignedBytesV3(value, capabilities: []))
+            return try JSONEncoder().encode(value)
+        }
         fields["signatures"] = []
         let raw = try JSONSerialization.data(withJSONObject: fields)
         if version == 11 {

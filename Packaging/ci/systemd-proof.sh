@@ -281,7 +281,7 @@ grep -q '"name": *"hello"' "$work/out"
 
 bash "$source/signer-proof.sh" "$package"
 bash "$source/enrol-proof.sh" "$package"
-bash "$source/joined-proof.sh"
+bash "$source/joined-proof.sh" "$(dirname "$package")/../linux-observe.tar"
 
 echo '== Removing the package stops the refresh, even one that runs without being enabled'
 systemctl disable "$refresh.timer"

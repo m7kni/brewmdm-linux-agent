@@ -65,7 +65,16 @@ swift_gate := '''
         swiftpm build -c release --product ObserveProofVerifier
         cmp Package.resolved "$work/Package.resolved"
         install -m 0555 "$bin/ObserveProofVerifier" "$work/proof/verify"
-        tar -cf - -C "$work/proof" brewmdm brewmdm-agent brewmdm-signer source-commit THIRD-PARTY-NOTICES verify -C "$PWD/.github/linux-observe" proof.sh >&3
+        # In this disposable image only, build an enrolment probe after saving the package inputs.
+        mkdir "$work/probe"
+        cp -R Sources "$work/probe/"
+        python3 -I Packaging/ci/lifecycle_build.py "$work/probe" bootstrap
+        cp "$work/probe/Sources/BrewMDMLinuxEnrolment/LinuxEnrolment.swift" Sources/BrewMDMLinuxEnrolment/
+        cp "$work/probe/Sources/BrewMDMLinuxEnrolmentHTTP/EnrolmentHTTPClient.swift" Sources/BrewMDMLinuxEnrolmentHTTP/
+        swiftpm build -c release --product brewmdm-agent
+        cmp Package.resolved "$work/Package.resolved"
+        install -m 0555 "$bin/brewmdm-agent" "$work/proof/bootstrap-probe"
+        tar -cf - -C "$work/proof" brewmdm brewmdm-agent brewmdm-signer source-commit THIRD-PARTY-NOTICES verify bootstrap-probe -C "$PWD/.github/linux-observe" proof.sh >&3
     else
         swiftpm build -c release
     fi

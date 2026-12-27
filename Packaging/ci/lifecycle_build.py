@@ -17,10 +17,6 @@ def replace(file, before, after):
     file.write_text(text.replace(before, after))
 
 
-runtime = source / "FormulaRuntime.swift"
-if "static let released = true" not in runtime.read_text():
-    replace(runtime, "static let released = false", "static let released = true")
-
 # Obtain the entitlement once with the enrolment session. The host checks this against
 # the server database before the guest administrator installs the root-owned copy.
 enrol = source / "LinuxEnrolment.swift"
@@ -44,6 +40,14 @@ replace(http, "extension EnrolmentHTTPClient: FormulaTransport {", """extension 
         try answer.body.write(to: URL(fileURLWithPath: "/var/lib/brewmdm/proof-bootstrap"))
     }
 """)
+
+# The systemd witness needs just the enrolment probe, never the qualified executor.
+if sys.argv[2:] == ["bootstrap"]:
+    sys.exit(0)
+
+runtime = source / "FormulaRuntime.swift"
+if "static let released = true" not in runtime.read_text():
+    replace(runtime, "static let released = false", "static let released = true")
 
 # Count handoffs, not visits to the checkpoint (it can also follow a refusal).
 executor = source / "FormulaExecutor.swift"

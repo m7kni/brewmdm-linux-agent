@@ -298,7 +298,7 @@ touch /run/brewmdm-proof-go
 reported
 rm -r "$hold" /run/brewmdm-proof-go
 systemctl daemon-reload
-same "$(steps)" "$enrolled reader-10 reader-9 session inventory-lost inventory-repeated facts"
+same "$(steps)" "$enrolled reader-1 session inventory-lost inventory-repeated facts"
 same "$(packages)" hello
 # shellcheck source=/dev/null
 machine=$(. /etc/os-release && echo "$ID $VERSION_ID $(uname -r) $(uname -m | sed s/aarch64/arm64/)")
@@ -334,7 +334,7 @@ serve
 systemctl restart "$signer"
 systemctl start brewmdm-report.service
 reported
-same "$(steps)" 'reader-10 reader-9 session inventory-lost inventory-repeated facts'
+same "$(steps)" 'reader-1 session inventory-lost inventory-repeated facts'
 same "$(packages)" ''
 
 echo '== The status does not need the signer, and the enrolment is kept'
