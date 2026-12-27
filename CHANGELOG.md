@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.4...v0.1.5) (2026-12-27)
+
+
+### Features
+
+* enforce signed Linux formula policy and read version locks ([#341](https://github.com/m7kni/brewmdm-linux-agent/issues/341)) ([12fbda2](https://github.com/m7kni/brewmdm-linux-agent/commit/12fbda2f5b7004a1836f3a34f783c52655dcbc94))
+
 ## [0.1.4](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.3...v0.1.4) (2026-12-27)
 
 
