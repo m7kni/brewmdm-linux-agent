@@ -129,7 +129,7 @@ Your administrator must first provision the device's authenticated v2 policy tru
 `/etc/brewmdm/policy-bootstrap.json`. Root must own the file and directory and be their only writer.
 Obtain the bootstrap independently of the policy file. The preview command reads both locally.
 
-Pass the signed effective policy for this enrolment (v2, v11 or v12) on standard input.
+Pass the signed effective policy for this enrolment (v2, v3, v4, v11 or v12) on standard input.
 
 ```sh
 sudo brewmdm preview < effective-policy.json
@@ -140,6 +140,26 @@ It refuses casks, future timestamps and policies or reports older than two hours
 standard error if the command fails. Success means the comparison ran. It cannot confirm that the
 server still accepts this enrolment, that the revision is current or that a formula can be installed.
 It starts no service, runs no Homebrew command and writes no state.
+
+## Read a formula version lock
+
+Run this command as an ordinary user to inspect a canonical visibility manifest.
+The file must contain exactly the canonical JSON bytes, without a trailing newline.
+
+```sh
+brewmdm locks < version-lock.json
+```
+
+The command selects this machine's Linux architecture. It shows the locked
+version, dependencies and either a listed bottle or the reason it is unavailable.
+It reports a standalone file as unverified. It reads no enrolment and runs no
+Homebrew command.
+
+If a signed policy assigns a lock, put the matching canonical manifest in
+`/etc/brewmdm/version-lock.json` with the same ownership and write permissions
+as the policy bootstrap. The signed preview above checks both the digest and
+the snapshot ID. It refuses missing, invalid or mismatched locks. Locks are
+advisory. The executor refuses operations while a lock is assigned.
 
 ## What it stores
 

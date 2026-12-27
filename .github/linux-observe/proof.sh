@@ -21,6 +21,21 @@ status=0
 ./verify unavailable.out 0 0 || status=$?
 test "$status" -eq 42
 
+echo 'Read only the native Linux lock while Homebrew is absent'
+printf '%s' '{"brewfileSourceDigest":"1111111111111111111111111111111111111111111111111111111111111111","createdAt":"2026-12-01T00:00:00Z","formulae":[{"bottles":[{"architecture":"arm64","os":"linux","sha256":"3333333333333333333333333333333333333333333333333333333333333333","tag":"arm64_linux"}],"dependencies":[],"identity":"homebrew/core/tree","platformDetails":[{"architecture":"arm64","dependencies":[],"os":"linux"},{"architecture":"x86_64","dependencies":[],"os":"linux","unavailableReason":"no bottle"}],"revision":1,"version":"2.3.2"}],"generatorVersion":"test","manifestId":"00112233-4455-6677-8899-aabbccddeeff","platforms":[{"architecture":"arm64","os":"linux"},{"architecture":"x86_64","os":"linux"}],"schemaId":"urn:brewmdm:protocol:version-lock-visibility-manifest:v1","schemaVersion":1,"snapshot":{"id":"baseline","tapCommit":"2222222222222222222222222222222222222222"}}' >lock.json
+./brewmdm locks <lock.json >lock.out
+case "$1" in
+    aarch64) grep -Fxq 'homebrew/core/tree 2.3.2_1, bottle listed, dependencies none' lock.out ;;
+    x86_64) grep -Fxq 'homebrew/core/tree 2.3.2_1, unavailable (no bottle), dependencies none' lock.out ;;
+    *) exit 1 ;;
+esac
+printf 'x' >>lock.json
+status=0
+./brewmdm locks <lock.json >bad.out 2>bad.err || status=$?
+test "$status" -eq 1
+test ! -s bad.out
+test ! -e "$brew"
+
 echo 'Install the synthetic probe fixture at the fixed prefix'
 mkdir -p "${brew%/*}" /home/linuxbrew/.linuxbrew/Cellar/tree/2.2.1
 printf '%s\n' '{"source":{"tap":"fixture_owner/local.tap"}}' >/home/linuxbrew/.linuxbrew/Cellar/tree/2.2.1/INSTALL_RECEIPT.json
@@ -55,7 +70,8 @@ printf '%s\n' 'Usage: brewmdm observe' \
     '       brewmdm formulae [--outdated]' \
     '       brewmdm enrol --server URL [--name NAME] [--token-file FILE]' \
     '       brewmdm status [--formula-operations]' \
-    '       brewmdm preview < effective-policy.json' | cmp - usage.err
+    '       brewmdm preview < effective-policy.json' \
+    '       brewmdm locks < version-lock.json' | cmp - usage.err
 
 echo 'Check stdout for a fresh, conformant snapshot of the fixture inventory'
 before=$(date +%s%3N)

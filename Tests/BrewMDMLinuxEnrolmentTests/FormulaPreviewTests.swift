@@ -11,6 +11,7 @@ struct PreviewAuthority {
     let device: DeviceEnrollmentBindingV5
     let key = P256.Signing.PrivateKey()
     var allowsTree = false
+    var lockDigest: String?
     var requiresTree = false
     var revision: UInt64 = 3
     var baseline: UInt64 = 1
@@ -53,6 +54,14 @@ struct PreviewAuthority {
         var fields = try #require(try JSONSerialization.jsonObject(with: encoded) as? [String: Any])
         var payload = try #require(fields["payload"] as? [String: Any])
         payload["schemaRevision"] = "brewmdm.effective-policy/v\(version)"
+        if version == 3, let lockDigest {
+            payload["versionLockAssignment"] =
+                [
+                    "schemaId": "urn:brewmdm:protocol:version-lock-assignment:v1", "schemaVersion": 1, "semantic": "advisory-desired-state",
+                    "requiredConsumerCapability": VersionLockProtocolV1.capability, "effectiveRevision": revision, "manifestDigest": lockDigest,
+                    "snapshotId": "baseline", "issuedAt": "2026-08-01T00:00:00Z",
+                ] as [String: Any]
+        }
         if version == 12 {
             payload["tapTrust"] = []
             payload["versionLockProjection"] = "none"
@@ -65,7 +74,7 @@ struct PreviewAuthority {
             let bytes = try VersionLockProtocolV1.canonicalEffectivePolicyPayloadV3(value.payload)
             value.canonicalPayloadLength = UInt64(bytes.count)
             value.canonicalPayloadSha256 = EffectivePolicyProtocolV2.encodeCanonicalBase64URL(Data(SHA256.hash(data: bytes)))
-            value.signatures[0].signature = try sign(VersionLockProtocolV1.buildEffectivePolicySignedBytesV3(value, capabilities: []))
+            value.signatures[0].signature = try sign(VersionLockProtocolV1.buildEffectivePolicySignedBytesV3(value, capabilities: [VersionLockProtocolV1.capability]))
             return try JSONEncoder().encode(value)
         }
         fields["signatures"] = []
@@ -90,6 +99,31 @@ struct PreviewAuthority {
 }
 
 struct FormulaPreviewTests {
+    @Test("An assigned lock requires the exact canonical bytes for the signed policy")
+    func signedLock() async throws {
+        let machine = try Machine()
+        defer { machine.remove() }
+        let device = try await machine.open(EnrolmentServer(), request: testRequest)
+        var authority = PreviewAuthority(device: device)
+        let platform = VersionLockPlatformV1(os: "linux", architecture: LinuxLockPreview.architecture)
+        let detail = VersionLockPlatformDetailV1(os: platform.os, architecture: platform.architecture, dependencies: [], unavailableReason: "no bottle")
+        var lock = VersionLockVisibilityManifestV1(
+            manifestId: "00112233-4455-6677-8899-aabbccddeeff", createdAt: "2026-08-01T00:00:00Z", generatorVersion: "test",
+            brewfileSourceDigest: String(repeating: "1", count: 64), snapshot: .init(id: "baseline", tapCommit: String(repeating: "2", count: 40)),
+            platforms: [platform], formulae: [.init(identity: "homebrew/core/tree", version: "2.3", revision: 0, dependencies: [], bottles: [], platformDetails: [detail])])
+        authority.lockDigest = try VersionLockProtocolV1.manifestDigest(lock)
+        let policy = try authority.policy(version: 3)
+        let snapshot = try HomebrewInventoryConformance.decodeSnapshotV2(from: LinuxReportTests().homebrew(installed: "2.2.1", at: now))
+        func preview() throws -> String {
+            try FormulaPreview.compare(policy, bootstrap: authority.bootstrap(), device: device, inventory: snapshot, at: Date(timeIntervalSince1970: TimeInterval(now))) {
+                try VersionLockProtocolV1.canonicalManifestBytes(lock)
+            }
+        }
+        #expect(try preview().contains("homebrew/core/tree 2.3, unavailable (no bottle)"))
+        lock.formulae[0].version = "2.4"
+        #expect(throws: EnrolmentCommand.Problem.self) { try preview() }
+    }
+
     @Test("Signed formulae are compared with the service observation for the enrolled device")
     func verifiedTerms() async throws {
         let machine = try Machine()

@@ -15,6 +15,7 @@ package struct EnrolmentCommand {
                brewmdm enrol --server URL [--name NAME] [--token-file FILE]
                brewmdm status [--formula-operations]
                brewmdm preview < effective-policy.json
+               brewmdm locks < version-lock.json
 
         """
     private static let unit = "brewmdm-agent.service"
@@ -75,6 +76,11 @@ package struct EnrolmentCommand {
                 } else {
                     text = "New formula operations are disabled locally. Pending results can still be reported."
                 }
+            } else if arguments == ["locks"] {
+                guard isatty(tokenInput) == 0, let bytes = SignerFiles.read(tokenInput, limit: Int(VersionLockVisibilityLimitsV1.manifestIngressBytes)) else {
+                    throw Problem(text: "Supply one bounded canonical lock manifest on standard input.")
+                }
+                text = try LinuxLockPreview.render(bytes, assignment: nil)
             } else if arguments == ["preview"] {
                 text = try preview()
             } else if arguments.first == "enrol" {
