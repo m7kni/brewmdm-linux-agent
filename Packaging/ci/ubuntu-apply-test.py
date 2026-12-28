@@ -581,6 +581,7 @@ class PackagingBoundaryTests(unittest.TestCase):
         self.assertIn("ProtectHome=yes\n", updater_service)
         self.assertIn("ReadOnlyPaths=/etc/brewmdm /var/lib/brewmdm /var/lib/brewmdm-identity\n", updater_service)
         self.assertIn("InaccessiblePaths=-/var/lib/brewmdm-identity/device-key.v1", updater_service)
+        self.assertNotIn("RuntimeDirectory=", updater_service)
         for forbidden_cap in (
             "CAP_SYS_BOOT", "CAP_SYS_MODULE", "CAP_SYS_TIME", "CAP_SYS_ADMIN",
             "CAP_SYS_RAWIO", "CAP_NET_ADMIN", "CAP_BPF", "CAP_PERFMON",
@@ -588,10 +589,15 @@ class PackagingBoundaryTests(unittest.TestCase):
             self.assertNotIn(forbidden_cap, updater_service)
 
         updater_socket = (packaging / "brewmdm-ubuntu-updater.socket").read_text(encoding="utf-8")
+        self.assertIn("After=systemd-tmpfiles-setup.service\n", updater_socket)
         self.assertIn("ListenSequentialPacket=/run/brewmdm-ubuntu-updater/control.sock\n", updater_socket)
         self.assertIn("SocketMode=0660\n", updater_socket)
         self.assertIn("SocketGroup=brewmdm\n", updater_socket)
+        self.assertIn("DirectoryMode=0750\n", updater_socket)
         self.assertIn("Accept=no\n", updater_socket)
+
+        tmpfiles_base = (packaging / "brewmdm-tmpfiles.conf").read_text(encoding="utf-8")
+        self.assertNotIn("brewmdm-ubuntu-updater", tmpfiles_base)
 
         build_sh = (packaging / "build.sh").read_text(encoding="utf-8")
         self.assertNotIn("enable-ubuntu-security-updates", build_sh)
@@ -599,6 +605,7 @@ class PackagingBoundaryTests(unittest.TestCase):
         rpm_section = build_sh.split("rpm)", 1)[1]
         self.assertIn("install -m 0700 \"$runtime/brewmdm-ubuntu-updater\"", deb_section)
         self.assertIn("install -m 0700 \"$source/ubuntu-apply.py\"", deb_section)
+        self.assertIn("d /run/brewmdm-ubuntu-updater 0750 root brewmdm -", deb_section)
         self.assertNotIn("ubuntu-updater", rpm_section)
         self.assertNotIn("ubuntu-apply.py", rpm_section)
         self.assertIsNotNone(re.search(r"sockets\.target\.wants/brewmdm-ubuntu-updater\.socket", deb_section))

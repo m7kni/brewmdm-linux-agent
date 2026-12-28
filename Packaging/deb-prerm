@@ -8,5 +8,6 @@ if [ "$1" = remove ]; then
             brewmdm-ubuntu-updater.socket brewmdm-ubuntu-updater.service \
             brewmdm-agent.service brewmdm-formula.service brewmdm-inspect.service brewmdm-signer.service
     fi
-    rm -f /run/brewmdm-report/ubuntu-updates.json
+    rm -f /run/brewmdm-report/ubuntu-updates.json /run/brewmdm-ubuntu-updater/control.sock
+    rmdir /run/brewmdm-ubuntu-updater 2>/dev/null || true
 fi

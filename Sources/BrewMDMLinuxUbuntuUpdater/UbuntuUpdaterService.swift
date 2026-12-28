@@ -528,38 +528,45 @@ package enum LinuxUbuntuUpdater {
         engine: UbuntuUpdaterEngine,
         admits: (Int32) -> Bool
     ) {
-        let verifyPeer = { admits(connection) }
-        guard verifyPeer() else { return }
-        while true {
-            guard
-                let rawRequest = try? UbuntuUpdateFraming.receiveMessage(
-                    on: connection,
-                    limit: UbuntuUpdateFraming.maxRequestBytes,
-                    timeoutMilliseconds: requestTimeoutMilliseconds,
-                    verifyPeer: verifyPeer
-                ),
-                let request = try? JSONDecoder().decode(UbuntuUpdateIPCRequest.self, from: rawRequest)
-            else { return }
-
-            let response: UbuntuUpdateIPCResponse
-            switch request {
-            case .status:
-                response = .status(engine.status())
-            case .execute(let envelope):
-                response = .executed(engine.execute(envelope))
-            case .ack(let runId):
-                do {
-                    try engine.acknowledge(runId: runId)
-                    response = .acked
-                } catch {
-                    response = .error(UbuntuSecurityUpdateVocabularyV1.refusalReasonStateDamaged)
-                }
+        withoutActuallyEscaping(admits) { checkConnection in
+            let verifyPeer = { checkConnection(connection) }
+            guard verifyPeer() else { return }
+            // Announce readiness first so the client authenticates this serving process via
+            // SCM_CREDENTIALS + SCM_PIDFD before sending any request on a socket-activated listener.
+            guard (try? UbuntuUpdateFraming.sendReady(on: connection, verify: .peer(verifyPeer))) != nil else {
+                return
             }
+            while true {
+                guard
+                    let rawRequest = try? UbuntuUpdateFraming.receiveMessage(
+                        on: connection,
+                        limit: UbuntuUpdateFraming.maxRequestBytes,
+                        timeoutMilliseconds: requestTimeoutMilliseconds,
+                        verify: .peer(verifyPeer)
+                    ),
+                    let request = try? JSONDecoder().decode(UbuntuUpdateIPCRequest.self, from: rawRequest)
+                else { return }
 
-            guard let encoded = try? UbuntuUpdaterFiles.canonicalEncode(response),
-                (try? UbuntuUpdateFraming.sendMessage(
-                    encoded, on: connection, limit: UbuntuUpdateFraming.maxResponseBytes, verifyPeer: verifyPeer)) != nil
-            else { return }
+                let response: UbuntuUpdateIPCResponse
+                switch request {
+                case .status:
+                    response = .status(engine.status())
+                case .execute(let envelope):
+                    response = .executed(engine.execute(envelope))
+                case .ack(let runId):
+                    do {
+                        try engine.acknowledge(runId: runId)
+                        response = .acked
+                    } catch {
+                        response = .error(UbuntuSecurityUpdateVocabularyV1.refusalReasonStateDamaged)
+                    }
+                }
+
+                guard let encoded = try? UbuntuUpdaterFiles.canonicalEncode(response),
+                    (try? UbuntuUpdateFraming.sendMessage(
+                        encoded, on: connection, limit: UbuntuUpdateFraming.maxResponseBytes, verify: .peer(verifyPeer))) != nil
+                else { return }
+            }
         }
     }
 

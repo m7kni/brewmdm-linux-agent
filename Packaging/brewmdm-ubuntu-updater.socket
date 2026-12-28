@@ -2,6 +2,8 @@
 Description=BrewMDM Ubuntu security updater control socket
 # The device identity belongs to a whole machine, never to a container.
 ConditionVirtualization=!container
+# Wait for tmpfiles.d to provision /run/brewmdm-ubuntu-updater as root:brewmdm 0750.
+After=systemd-tmpfiles-setup.service
 
 [Socket]
 ListenSequentialPacket=/run/brewmdm-ubuntu-updater/control.sock

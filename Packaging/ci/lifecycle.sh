@@ -17,6 +17,7 @@ updater_socket=/usr/lib/systemd/system/brewmdm-ubuntu-updater.socket
 updater_service=/usr/lib/systemd/system/brewmdm-ubuntu-updater.service
 updater_dropin=$agent_unit.d/ubuntu-updater.conf
 updater_wanted=/usr/lib/systemd/system/sockets.target.wants/brewmdm-ubuntu-updater.socket
+updater_runtime_dir=/run/brewmdm-ubuntu-updater
 updater_bin=/usr/lib/brewmdm/brewmdm-ubuntu-updater
 updater_applier=/usr/lib/brewmdm/ubuntu-apply.py
 worker_unit=/usr/lib/systemd/system/brewmdm-formula.service
@@ -110,6 +111,7 @@ check_updater_service() {
         test ! -e "$updater_service"
         test ! -e "$updater_dropin"
         test ! -L "$updater_wanted"
+        test ! -e "$updater_runtime_dir"
         test ! -e "$updater_bin"
         test ! -e "$updater_applier"
         return
@@ -124,14 +126,26 @@ check_updater_service() {
     fi
     systemd-analyze verify "$updater_socket" "$updater_service"
     test "$(readlink -f "$updater_wanted")" = "$updater_socket"
+    test -d "$updater_runtime_dir"
+    test ! -L "$updater_runtime_dir"
+    test "$(stat -c '%U:%G %a' "$updater_runtime_dir")" = 'root:brewmdm 750'
+    runuser -u brewmdm -- test -x "$updater_runtime_dir"
+    runuser -u brewmdm -- test ! -w "$updater_runtime_dir"
+    runuser -u nobody -- test ! -x "$updater_runtime_dir"
+    grep -Fxq 'After=systemd-tmpfiles-setup.service' "$updater_socket"
     grep -Fxq 'ListenSequentialPacket=/run/brewmdm-ubuntu-updater/control.sock' "$updater_socket"
     grep -Fxq 'SocketUser=root' "$updater_socket"
     grep -Fxq 'SocketGroup=brewmdm' "$updater_socket"
     grep -Fxq 'SocketMode=0660' "$updater_socket"
+    grep -Fxq 'DirectoryMode=0750' "$updater_socket"
     grep -Fxq 'Accept=no' "$updater_socket"
     grep -Fxq 'Wants=brewmdm-ubuntu-updater.socket' "$updater_dropin"
     grep -Fxq 'After=brewmdm-ubuntu-updater.socket' "$updater_dropin"
     grep -Fxq 'User=root' "$updater_service"
+    if grep -q '^RuntimeDirectory=' "$updater_service"; then
+        echo 'The root updater service must not overwrite /run/brewmdm-ubuntu-updater ownership' >&2
+        exit 1
+    fi
     grep -Fxq 'ProtectHome=yes' "$updater_service"
     grep -Fxq 'ProtectKernelModules=yes' "$updater_service"
     grep -Fxq 'ProtectKernelLogs=yes' "$updater_service"
@@ -660,6 +674,7 @@ test ! -e "$updater_socket"
 test ! -e "$updater_service"
 test ! -e "$updater_dropin"
 test ! -L "$updater_wanted"
+test ! -e "$updater_runtime_dir"
 test ! -e "$updater_bin"
 test ! -e "$updater_applier"
 test ! -L /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer

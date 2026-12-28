@@ -1,5 +1,6 @@
 #if os(Linux)
 import BrewMDMLinuxSigner
+import BrewMDMProtocol
 import CBrewMDMLinuxSystem
 import Foundation
 import Glibc

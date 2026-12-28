@@ -1,10 +1,10 @@
 #if os(Linux)
-import BrewMDMLinuxSigner
 import BrewMDMLinuxUbuntuUpdater
 import BrewMDMProtocol
 import CBrewMDMLinuxSystem
 import Foundation
 import Glibc
+import Synchronization
 
 /// Abstraction over the Unix socket channel to `brewmdm-ubuntu-updater.service`.
 protocol UbuntuUpdateChannelProtocol: Sendable {
@@ -14,6 +14,11 @@ protocol UbuntuUpdateChannelProtocol: Sendable {
 }
 
 /// Sequenced-packet IPC client connecting `brewmdm-agent.service` to `/run/brewmdm-ubuntu-updater/control.sock`.
+///
+/// Because `brewmdm-ubuntu-updater.socket` uses `Accept=no` systemd socket activation, `SO_PEERCRED`
+/// on the client socket identifies PID 1 rather than the activated service process. This client
+/// therefore enables `SO_PASSCRED` and `SO_PASSPIDFD` before `connect()` and authenticates the
+/// actual serving process on its ready handshake and every response packet.
 struct UbuntuUpdateChannel: UbuntuUpdateChannelProtocol {
     static let updaterServiceCgroup = "0::/system.slice/brewmdm-ubuntu-updater.service\n"
 
@@ -25,25 +30,24 @@ struct UbuntuUpdateChannel: UbuntuUpdateChannelProtocol {
     }
 
     var socketPath: String
-    var trustsPeer: @Sendable (Int32) -> Bool
+    var trustsSender: @Sendable (UbuntuSenderFacts) -> Bool
     var statusTimeoutMilliseconds: Int32
     var executeTimeoutMilliseconds: Int32
 
     init(
         socketPath: String = UbuntuUpdateFraming.socketPath,
-        trustsPeer: @escaping @Sendable (Int32) -> Bool = Self.defaultTrustsPeer,
+        trustsSender: @escaping @Sendable (UbuntuSenderFacts) -> Bool = Self.isUpdater,
         statusTimeoutMilliseconds: Int32 = 30_000,
         executeTimeoutMilliseconds: Int32 = Int32((UbuntuSecurityUpdateLimitsV1.executionTimeoutSeconds + 60) * 1000)
     ) {
         self.socketPath = socketPath
-        self.trustsPeer = trustsPeer
+        self.trustsSender = trustsSender
         self.statusTimeoutMilliseconds = statusTimeoutMilliseconds
         self.executeTimeoutMilliseconds = executeTimeoutMilliseconds
     }
 
-    static func defaultTrustsPeer(_ descriptor: Int32) -> Bool {
-        guard let facts = SignerPeerFacts(connection: descriptor) else { return false }
-        return facts.user == 0 && facts.controlGroup == updaterServiceCgroup
+    static func isUpdater(_ facts: UbuntuSenderFacts) -> Bool {
+        facts.user == 0 && facts.controlGroup == updaterServiceCgroup
     }
 
     static func isAvailable(at socketPath: String = UbuntuUpdateFraming.socketPath) -> Bool {
@@ -69,11 +73,20 @@ struct UbuntuUpdateChannel: UbuntuUpdateChannelProtocol {
     }
 
     private func roundTrip(_ request: UbuntuUpdateIPCRequest, timeoutMilliseconds: Int32) throws -> UbuntuUpdateIPCResponse {
-        let descriptor = brewmdm_connect(socketPath)
+        let descriptor = brewmdm_connect_with_sender_credentials(socketPath)
         guard descriptor >= 0 else { throw ChannelError.unavailable }
         defer { close(descriptor) }
-        let verifyPeer = { trustsPeer(descriptor) }
-        guard verifyPeer() else { throw ChannelError.peerRejected }
+
+        let expectedProcess = Mutex<Int32?>(nil)
+        let verifySender: (UbuntuSenderFacts) -> Bool = { facts in
+            guard trustsSender(facts) else { return false }
+            return expectedProcess.withLock { bound in
+                if let bound { return facts.process == bound }
+                bound = facts.process
+                return true
+            }
+        }
+
         let encoded: Data
         do {
             encoded = try UbuntuUpdaterFiles.canonicalEncode(request)
@@ -81,18 +94,23 @@ struct UbuntuUpdateChannel: UbuntuUpdateChannelProtocol {
             throw ChannelError.invalidReply
         }
         do {
+            try UbuntuUpdateFraming.receiveReady(
+                on: descriptor,
+                timeoutMilliseconds: statusTimeoutMilliseconds,
+                verify: .sender(verifySender)
+            )
             try UbuntuUpdateFraming.sendMessage(
                 encoded,
                 on: descriptor,
                 limit: UbuntuUpdateFraming.maxRequestBytes,
                 timeoutMilliseconds: statusTimeoutMilliseconds,
-                verifyPeer: verifyPeer
+                verify: .sender(verifySender)
             )
             let raw = try UbuntuUpdateFraming.receiveMessage(
                 on: descriptor,
                 limit: UbuntuUpdateFraming.maxResponseBytes,
                 timeoutMilliseconds: timeoutMilliseconds,
-                verifyPeer: verifyPeer
+                verify: .sender(verifySender)
             )
             return try JSONDecoder().decode(UbuntuUpdateIPCResponse.self, from: raw)
         } catch UbuntuUpdateFraming.FramingError.peerRejected {

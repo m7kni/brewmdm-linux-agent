@@ -80,7 +80,9 @@ case "$format" in
         # Enable only the updater socket. The local enable switch stays absent so updates start off.
         install -d "$tree/usr/lib/systemd/system/sockets.target.wants"
         ln -s ../brewmdm-ubuntu-updater.socket "$tree/usr/lib/systemd/system/sockets.target.wants/brewmdm-ubuntu-updater.socket"
-        printf '%s\n' 'f+ /run/brewmdm-report/ubuntu-updates.json 0640 root brewmdm -' >> "$tree/usr/lib/tmpfiles.d/brewmdm.conf"
+        printf '%s\n' \
+            'f+ /run/brewmdm-report/ubuntu-updates.json 0640 root brewmdm -' \
+            'd /run/brewmdm-ubuntu-updater 0750 root brewmdm -' >> "$tree/usr/lib/tmpfiles.d/brewmdm.conf"
         install -d "$tree/DEBIAN"
         install -m 0644 "$docs/THIRD-PARTY-NOTICES" "$docs/copyright"
         printf 'Package: brewmdm\nVersion: %s\nArchitecture: %s\n' "$version" "$deb_arch" > "$tree/DEBIAN/control"

@@ -23,8 +23,16 @@
 #include <time.h>
 #include <unistd.h>
 
+#ifndef SO_PASSPIDFD
+#define SO_PASSPIDFD 76
+#endif
+
 #ifndef SO_PEERPIDFD
 #define SO_PEERPIDFD 77
+#endif
+
+#ifndef SCM_PIDFD
+#define SCM_PIDFD 0x04
 #endif
 
 #if defined(__x86_64__)
@@ -70,6 +78,21 @@ int brewmdm_connect(const char *path) {
     return descriptor;
 }
 
+int brewmdm_connect_with_sender_credentials(const char *path) {
+    struct sockaddr_un address;
+    if (path_address(path, &address) != 0) return -1;
+    int descriptor = socket(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+    if (descriptor < 0) return -1;
+    int enable = 1;
+    if (setsockopt(descriptor, SOL_SOCKET, SO_PASSCRED, &enable, sizeof(enable)) != 0
+        || setsockopt(descriptor, SOL_SOCKET, SO_PASSPIDFD, &enable, sizeof(enable)) != 0
+        || connect(descriptor, (struct sockaddr *)&address, sizeof(address)) != 0) {
+        close(descriptor);
+        return -1;
+    }
+    return descriptor;
+}
+
 int brewmdm_accept(int listener) {
     return accept4(listener, NULL, NULL, SOCK_CLOEXEC);
 }
@@ -101,6 +124,66 @@ ssize_t brewmdm_receive(int connection, void *buffer, size_t capacity, int timeo
     do count = poll(&entry, 1, timeout_milliseconds); while (count < 0 && errno == EINTR);
     if (count <= 0) return -1;
     return recv(connection, buffer, capacity, MSG_DONTWAIT | MSG_TRUNC);
+}
+
+ssize_t brewmdm_receive_with_sender(
+    int connection, void *buffer, size_t capacity, int timeout_milliseconds,
+    uint32_t *user, int32_t *process, int *pidfd
+) {
+    struct pollfd entry = {.fd = connection, .events = POLLIN};
+    int count;
+    do count = poll(&entry, 1, timeout_milliseconds); while (count < 0 && errno == EINTR);
+    if (count <= 0) return -1;
+
+    struct iovec iov = {.iov_base = buffer, .iov_len = capacity};
+    union {
+        char bytes[CMSG_SPACE(sizeof(struct ucred)) + CMSG_SPACE(sizeof(int)) + 64];
+        struct cmsghdr align;
+    } control;
+    memset(&control, 0, sizeof(control));
+
+    struct msghdr message;
+    memset(&message, 0, sizeof(message));
+    message.msg_iov = &iov;
+    message.msg_iovlen = 1;
+    message.msg_control = control.bytes;
+    message.msg_controllen = sizeof(control.bytes);
+
+    ssize_t received = recvmsg(connection, &message, MSG_DONTWAIT | MSG_TRUNC | MSG_CMSG_CLOEXEC);
+    int has_cred = 0;
+    struct ucred cred;
+    memset(&cred, 0, sizeof(cred));
+    int received_pidfd = -1;
+
+    if (received > 0) {
+        for (struct cmsghdr *header = CMSG_FIRSTHDR(&message); header != NULL; header = CMSG_NXTHDR(&message, header)) {
+            if (header->cmsg_level != SOL_SOCKET) continue;
+            if (header->cmsg_type == SCM_CREDENTIALS && header->cmsg_len == CMSG_LEN(sizeof(struct ucred))) {
+                memcpy(&cred, CMSG_DATA(header), sizeof(cred));
+                has_cred = 1;
+            } else if (header->cmsg_type == SCM_PIDFD && header->cmsg_len == CMSG_LEN(sizeof(int))) {
+                if (received_pidfd >= 0) close(received_pidfd);
+                memcpy(&received_pidfd, CMSG_DATA(header), sizeof(received_pidfd));
+            } else if (header->cmsg_type == SCM_RIGHTS) {
+                size_t data_length = header->cmsg_len > CMSG_LEN(0) ? header->cmsg_len - CMSG_LEN(0) : 0;
+                size_t fd_count = data_length / sizeof(int);
+                for (size_t index = 0; index < fd_count; index++) {
+                    int extra = -1;
+                    memcpy(&extra, CMSG_DATA(header) + index * sizeof(int), sizeof(extra));
+                    if (extra >= 0) close(extra);
+                }
+            }
+        }
+    }
+
+    if (received <= 0 || (message.msg_flags & MSG_CTRUNC) != 0 || !has_cred || received_pidfd < 0) {
+        if (received_pidfd >= 0) close(received_pidfd);
+        return -1;
+    }
+    *user = cred.uid;
+    *process = cred.pid;
+    *pidfd = received_pidfd;
+    return received;
 }
 
 int brewmdm_send(int connection, const void *bytes, size_t count) {

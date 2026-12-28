@@ -9,6 +9,7 @@
 
 int brewmdm_listen(const char *path);
 int brewmdm_connect(const char *path);
+int brewmdm_connect_with_sender_credentials(const char *path);
 int brewmdm_accept(int listener);
 
 // The credentials of the process that connected, and a pidfd for that same process.
@@ -18,6 +19,10 @@ int brewmdm_has_exited(int pidfd);
 
 // Receives one message and returns its full length, which is over `capacity` when it did not fit.
 ssize_t brewmdm_receive(int connection, void *buffer, size_t capacity, int timeout_milliseconds);
+// Receives one message together with the kernel-verified credentials and pidfd of the sending process.
+ssize_t brewmdm_receive_with_sender(
+    int connection, void *buffer, size_t capacity, int timeout_milliseconds,
+    uint32_t *user, int32_t *process, int *pidfd);
 int brewmdm_send(int connection, const void *bytes, size_t count);
 
 int brewmdm_rename_without_replacing(int directory, const char *from, const char *to);

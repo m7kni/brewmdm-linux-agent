@@ -4,6 +4,7 @@ import BrewMDMDeviceReporting
 @testable import BrewMDMLinuxEnrolment
 import BrewMDMLinuxUbuntuUpdater
 import BrewMDMProtocol
+import CBrewMDMLinuxSystem
 import Foundation
 import Glibc
 import Synchronization
@@ -268,6 +269,62 @@ struct UbuntuUpdateRuntimeTests {
         let degraded = UbuntuSecurityAssessment.readForUpdater(
             in: root, owner: geteuid(), architecture: .x86_64)
         #expect(degraded.state == UbuntuSecurityUpdateVocabularyV1.assessmentStateUnavailable)
+    }
+
+    @Test("Channel sender rule admits only root brewmdm-ubuntu-updater.service and rejects impostors before sending")
+    func channelSenderAuthentication() throws {
+        #expect(
+            UbuntuUpdateChannel.isUpdater(
+                UbuntuSenderFacts(
+                    user: 0, process: 42, controlGroup: UbuntuUpdateChannel.updaterServiceCgroup)))
+        #expect(
+            !UbuntuUpdateChannel.isUpdater(
+                UbuntuSenderFacts(
+                    user: 1000, process: 42, controlGroup: UbuntuUpdateChannel.updaterServiceCgroup)))
+        #expect(
+            !UbuntuUpdateChannel.isUpdater(
+                UbuntuSenderFacts(user: 0, process: 1, controlGroup: "0::/init.scope\n")))
+        #expect(
+            !UbuntuUpdateChannel.isUpdater(
+                UbuntuSenderFacts(
+                    user: 0, process: 42, controlGroup: "0::/system.slice/brewmdm-formula.service\n")))
+
+        let root = NSTemporaryDirectory() + "/brewmdm-channel-\(UUID().uuidString)"
+        try #require(mkdir(root, 0o700) == 0)
+        defer { try? FileManager.default.removeItem(atPath: root) }
+        let socketPath = root + "/control.sock"
+        let listener = brewmdm_listen(socketPath)
+        try #require(listener >= 0)
+        defer {
+            close(listener)
+            _ = unlink(socketPath)
+        }
+
+        let receivedRequest = Mutex(false)
+        let serverDone = DispatchSemaphore(value: 0)
+        Thread.detachNewThread {
+            let connection = brewmdm_accept(listener)
+            if connection >= 0 {
+                defer { close(connection) }
+                try? UbuntuUpdateFraming.sendReady(on: connection)
+                var probe = [UInt8](repeating: 0, count: 16)
+                if brewmdm_receive(connection, &probe, probe.count, 500) > 0 {
+                    receivedRequest.withLock { $0 = true }
+                }
+            }
+            serverDone.signal()
+        }
+
+        let channel = UbuntuUpdateChannel(
+            socketPath: socketPath,
+            trustsSender: { _ in false },
+            statusTimeoutMilliseconds: 5_000
+        )
+        #expect(throws: UbuntuUpdateChannel.ChannelError.peerRejected) {
+            _ = try channel.status()
+        }
+        _ = serverDone.wait(timeout: .now() + 5)
+        #expect(!receivedRequest.withLock { $0 })
     }
 }
 #endif

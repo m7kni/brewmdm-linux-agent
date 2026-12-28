@@ -267,21 +267,24 @@ private struct UpdaterFixture {
     }
 
     private func writeBinding() throws {
-        let binding = DeviceEnrollmentBindingV5(
-            protocolVersion: DeviceEnrollmentBindingV5.currentProtocolVersion,
-            origin: origin,
-            instanceId: instanceId,
-            claimId: claimId,
-            deviceId: deviceId,
-            keyId: keyId,
-            deviceKeyFingerprint: deviceKeySha256,
-            deviceAuthorityVersion: 1,
-            expectedPolicyKeyEpoch: epoch,
-            platform: "linux",
-            deviceIdentityCustody: "root-key-file-root-signer/v1",
-            homebrewPrefix: "/home/linuxbrew/.linuxbrew",
-            approvalSource: DeviceEnrollmentApprovalSourceV5.interactive.rawValue
-        )
+        let bindingJSON = """
+            {
+              "protocolVersion": \(DeviceEnrollmentBindingV5.currentProtocolVersion),
+              "origin": "\(origin)",
+              "instanceId": "\(instanceId)",
+              "claimId": "\(claimId)",
+              "deviceId": "\(deviceId)",
+              "keyId": "\(keyId)",
+              "deviceKeyFingerprint": "\(deviceKeySha256)",
+              "deviceAuthorityVersion": 1,
+              "expectedPolicyKeyEpoch": \(epoch),
+              "platform": "linux",
+              "deviceIdentityCustody": "root-key-file-root-signer/v1",
+              "homebrewPrefix": "/home/linuxbrew/.linuxbrew",
+              "approvalSource": "\(DeviceEnrollmentApprovalSourceV5.interactive.rawValue)"
+            }
+            """
+        let binding = try JSONDecoder().decode(DeviceEnrollmentBindingV5.self, from: Data(bindingJSON.utf8))
         let signed = try DeviceEnrollmentBindingProtocolV5.buildSignedBytes(binding)
         let sig = try signLowS(signed, with: deviceKey)
         let record = try DeviceEnrollmentBindingProtocolV5.encodeRecord(
@@ -645,7 +648,7 @@ struct UbuntuUpdaterTests {
         #expect(applier.applyCallCount == 0)
     }
 
-    @Test("Chunked SOCK_SEQPACKET IPC round-trip works end-to-end")
+    @Test("Chunked SOCK_SEQPACKET IPC round-trip authenticates sender via SCM_CREDENTIALS")
     func socketIPCRoundTrip() throws {
         let fixture = try UpdaterFixture(enabled: true)
         defer { fixture.remove() }
@@ -669,33 +672,127 @@ struct UbuntuUpdaterTests {
             serverDone.signal()
         }
 
-        let clientFD = brewmdm_connect(socketPath)
+        let selfPID = getpid()
+        let selfUID = geteuid()
+        let verifySelf: (UbuntuSenderFacts) -> Bool = { facts in
+            facts.process == selfPID && facts.user == selfUID && !facts.controlGroup.isEmpty
+        }
+
+        do {
+            let clientFD = brewmdm_connect_with_sender_credentials(socketPath)
+            try #require(clientFD >= 0)
+            defer { close(clientFD) }
+
+            try UbuntuUpdateFraming.receiveReady(on: clientFD, verify: .sender(verifySelf))
+
+            let statusReq = try UbuntuUpdaterFiles.canonicalEncode(UbuntuUpdateIPCRequest.status)
+            try UbuntuUpdateFraming.sendMessage(
+                statusReq, on: clientFD, limit: UbuntuUpdateFraming.maxRequestBytes, verify: .sender(verifySelf))
+            let statusRaw = try UbuntuUpdateFraming.receiveMessage(
+                on: clientFD, limit: UbuntuUpdateFraming.maxResponseBytes, verify: .sender(verifySelf))
+            let statusReply = try JSONDecoder().decode(UbuntuUpdateIPCResponse.self, from: statusRaw)
+            guard case .status(let snapshot) = statusReply else {
+                Issue.record("Expected status response")
+                return
+            }
+            #expect(snapshot.switchState == UbuntuSecurityUpdateVocabularyV1.switchStateEnabled)
+            #expect(snapshot.trustState == UbuntuSecurityUpdateVocabularyV1.trustStateReady)
+
+            let envelope = try fixture.signedEnvelope(.init(runId: "55555555-5555-4555-8555-555555555530"))
+            let execReq = try UbuntuUpdaterFiles.canonicalEncode(UbuntuUpdateIPCRequest.execute(envelope))
+            try UbuntuUpdateFraming.sendMessage(
+                execReq, on: clientFD, limit: UbuntuUpdateFraming.maxRequestBytes, verify: .sender(verifySelf))
+            let execRaw = try UbuntuUpdateFraming.receiveMessage(
+                on: clientFD, limit: UbuntuUpdateFraming.maxResponseBytes, verify: .sender(verifySelf))
+            let execReply = try JSONDecoder().decode(UbuntuUpdateIPCResponse.self, from: execRaw)
+            guard case .executed(.result(let result)) = execReply else {
+                Issue.record("Expected executed result response")
+                return
+            }
+            #expect(result.outcome == UbuntuSecurityUpdateVocabularyV1.outcomeSucceeded)
+        }
+        _ = serverDone.wait(timeout: .now() + 5)
+    }
+
+    @Test("Socket-activated inherited listener authenticates the serving process, not the listener creator")
+    func inheritedListenerAuthenticatesServingProcess() throws {
+        let fixture = try UpdaterFixture(enabled: true)
+        defer { fixture.remove() }
+        let socketPath = fixture.root + "/activated.sock"
+        let helper = """
+            import os, socket, subprocess, sys
+            path = sys.argv[1]
+            listener = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+            listener.bind(path)
+            listener.listen(4)
+            child_code = (
+                "import socket, sys\\n"
+                "s = socket.socket(fileno=int(sys.argv[1]))\\n"
+                "conn, _ = s.accept()\\n"
+                "conn.send(bytes([1, 0x52]))\\n"
+                "conn.recv(16)\\n"
+                "conn.close()\\n"
+                "s.close()\\n"
+            )
+            child = subprocess.Popen(
+                [sys.executable, "-I", "-c", child_code, str(listener.fileno())],
+                pass_fds=(listener.fileno(),),
+            )
+            print(f"{os.getpid()} {child.pid}", flush=True)
+            child.wait(timeout=10)
+            listener.close()
+            """
+        let process = Process()
+        process.executableURL = URL(fileURLWithPath: "/usr/bin/python3")
+        process.arguments = ["-I", "-c", helper, socketPath]
+        let pipe = Pipe()
+        process.standardOutput = pipe
+        process.standardError = FileHandle.nullDevice
+        try process.run()
+        defer {
+            if process.isRunning { process.terminate() }
+            process.waitUntilExit()
+        }
+
+        var lineBytes = Data()
+        let readerFD = pipe.fileHandleForReading.fileDescriptor
+        var byte: UInt8 = 0
+        while Glibc.read(readerFD, &byte, 1) == 1 {
+            if byte == 0x0A { break }
+            lineBytes.append(byte)
+        }
+        let pids = (String(data: lineBytes, encoding: .utf8) ?? "").split(separator: " ").compactMap { Int32($0) }
+        try #require(pids.count == 2)
+        let listenerCreatorPID = pids[0]
+        let servingChildPID = pids[1]
+        #expect(listenerCreatorPID != servingChildPID)
+
+        let clientFD = brewmdm_connect_with_sender_credentials(socketPath)
         try #require(clientFD >= 0)
         defer { close(clientFD) }
 
-        let statusReq = try UbuntuUpdaterFiles.canonicalEncode(UbuntuUpdateIPCRequest.status)
-        try UbuntuUpdateFraming.sendMessage(statusReq, on: clientFD, limit: UbuntuUpdateFraming.maxRequestBytes)
-        let statusRaw = try UbuntuUpdateFraming.receiveMessage(on: clientFD, limit: UbuntuUpdateFraming.maxResponseBytes)
-        let statusReply = try JSONDecoder().decode(UbuntuUpdateIPCResponse.self, from: statusRaw)
-        guard case .status(let snapshot) = statusReply else {
-            Issue.record("Expected status response")
-            return
-        }
-        #expect(snapshot.switchState == UbuntuSecurityUpdateVocabularyV1.switchStateEnabled)
-        #expect(snapshot.trustState == UbuntuSecurityUpdateVocabularyV1.trustStateReady)
+        // SO_PEERCRED on the client socket reports the listener creator (simulating systemd PID 1).
+        var peerUID: UInt32 = 0
+        var peerPID: Int32 = 0
+        var peerPidfd: Int32 = -1
+        try #require(brewmdm_peer(clientFD, &peerUID, &peerPID, &peerPidfd) == 0)
+        close(peerPidfd)
+        #expect(peerPID == listenerCreatorPID)
 
-        let envelope = try fixture.signedEnvelope(.init(runId: "55555555-5555-4555-8555-555555555530"))
-        let execReq = try UbuntuUpdaterFiles.canonicalEncode(UbuntuUpdateIPCRequest.execute(envelope))
-        try UbuntuUpdateFraming.sendMessage(execReq, on: clientFD, limit: UbuntuUpdateFraming.maxRequestBytes)
-        let execRaw = try UbuntuUpdateFraming.receiveMessage(on: clientFD, limit: UbuntuUpdateFraming.maxResponseBytes)
-        let execReply = try JSONDecoder().decode(UbuntuUpdateIPCResponse.self, from: execRaw)
-        guard case .executed(.result(let result)) = execReply else {
-            Issue.record("Expected executed result response")
-            return
-        }
-        #expect(result.outcome == UbuntuSecurityUpdateVocabularyV1.outcomeSucceeded)
-        close(clientFD)
-        _ = serverDone.wait(timeout: .now() + 5)
+        // SCM_CREDENTIALS + SCM_PIDFD on the ready packet reports the actual serving child process.
+        let observedFacts = Mutex<UbuntuSenderFacts?>(nil)
+        try UbuntuUpdateFraming.receiveReady(
+            on: clientFD,
+            timeoutMilliseconds: 5_000,
+            verify: .sender { facts in
+                observedFacts.withLock { $0 = facts }
+                return facts.process == servingChildPID && facts.user == geteuid()
+            }
+        )
+        let verified = try #require(observedFacts.withLock { $0 })
+        #expect(verified.process == servingChildPID)
+        #expect(verified.process != listenerCreatorPID)
+        #expect(!verified.controlGroup.isEmpty)
     }
 
     @Test("Host inspector renders offline switch, stop file, key, and socket state")

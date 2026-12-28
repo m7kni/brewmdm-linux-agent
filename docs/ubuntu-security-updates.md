@@ -242,6 +242,7 @@ Only `Packaging/build.sh` for `deb` installs these units; the RPM package exclud
 
 - `brewmdm-ubuntu-updater.socket`:
   - `ConditionVirtualization=!container`
+  - `After=systemd-tmpfiles-setup.service` (waits for `tmpfiles.d` to provision `/run/brewmdm-ubuntu-updater` as `root:brewmdm`, mode `0750`, so `brewmdm` can traverse the directory while no other account can)
   - `ListenSequentialPacket=/run/brewmdm-ubuntu-updater/control.sock`
   - `SocketUser=root`, `SocketGroup=brewmdm`, `SocketMode=0660`, `DirectoryMode=0750`
   - `Accept=no`
@@ -251,8 +252,7 @@ Only `Packaging/build.sh` for `deb` installs these units; the RPM package exclud
     one daemon connection, exits cleanly when idle)
   - `ExecStart=/usr/lib/brewmdm/brewmdm-ubuntu-updater` (mode `0700`, `root:root`)
   - `Environment=LD_LIBRARY_PATH=/usr/lib/brewmdm`
-  - `StateDirectory=brewmdm-ubuntu-updater`, `StateDirectoryMode=0700`
-  - `RuntimeDirectory=brewmdm-ubuntu-updater`, `RuntimeDirectoryMode=0750`
+  - `StateDirectory=brewmdm-ubuntu-updater`, `StateDirectoryMode=0700` (does not set `RuntimeDirectory=`, keeping the `root:brewmdm` `0750` directory ownership provisioned by `tmpfiles.d`)
   - `TimeoutStartSec=20min`, `TimeoutStopSec=30s`, `KillMode=control-group`, `UMask=0022`,
     `LimitCORE=0`
   - `ProtectHome=yes` (blocks `/home/linuxbrew/.linuxbrew` and all user home directories)

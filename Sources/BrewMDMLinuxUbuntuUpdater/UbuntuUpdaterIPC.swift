@@ -1,8 +1,39 @@
 #if os(Linux)
+import BrewMDMLinuxSigner
 import BrewMDMProtocol
 import CBrewMDMLinuxSystem
 import Foundation
 import Glibc
+
+/// Kernel-verified identity of the process that sent a packet on a connected Unix socket.
+///
+/// With systemd `Accept=no` socket activation, `SO_PEERCRED` on the client socket identifies
+/// PID 1 (the listener creator), not the activated service process. Reading `SCM_CREDENTIALS`
+/// and `SCM_PIDFD` from each received packet authenticates the actual serving process.
+package struct UbuntuSenderFacts: Equatable, Sendable {
+    package var user: uid_t
+    package var process: Int32
+    package var controlGroup: String
+
+    /// Nil when credentials are missing, `/proc/<pid>/cgroup` is unreadable, or the sender exited
+    /// while its records were read. Always closes `pidfd`.
+    package init?(user: uid_t, process: Int32, pidfd: Int32) {
+        defer { if pidfd >= 0 { close(pidfd) } }
+        guard process > 0, pidfd >= 0,
+            let controlGroup = SignerFiles.text("/proc/\(process)/cgroup"),
+            brewmdm_has_exited(pidfd) == 0
+        else { return nil }
+        self.user = user
+        self.process = process
+        self.controlGroup = controlGroup
+    }
+
+    package init(user: uid_t, process: Int32, controlGroup: String) {
+        self.user = user
+        self.process = process
+        self.controlGroup = controlGroup
+    }
+}
 
 /// Status and undelivered results reported by the root updater to the unprivileged daemon.
 package struct UbuntuUpdaterSnapshot: Codable, Equatable, Sendable {
@@ -66,6 +97,7 @@ package enum UbuntuUpdateFraming {
     package static let maxResponseBytes = Int(UbuntuSecurityUpdateLimitsV1.resultBytes) * 4 + 64 * 1024
 
     private static let version: UInt8 = 1
+    private static let readyPacket = Data([version, 0x52])
     private static let ackPacket = Data([version, 0xAC])
     private static let headerBytes = 8
 
@@ -76,14 +108,35 @@ package enum UbuntuUpdateFraming {
         case invalidFrame
     }
 
+    /// How each packet exchange authenticates the other end of the socket.
+    package enum PeerVerification {
+        case none
+        case peer(() -> Bool)
+        case sender((UbuntuSenderFacts) -> Bool)
+    }
+
+    package static func sendReady(on descriptor: Int32, verify: PeerVerification = .none) throws {
+        try sendPacket(readyPacket, on: descriptor, verify: verify)
+    }
+
+    package static func receiveReady(
+        on descriptor: Int32,
+        timeoutMilliseconds: Int32 = 30_000,
+        verify: PeerVerification = .none
+    ) throws {
+        let packet = try receivePacket(
+            on: descriptor, maxBytes: readyPacket.count, timeoutMilliseconds: timeoutMilliseconds, verify: verify)
+        guard packet == readyPacket else { throw FramingError.invalidFrame }
+    }
+
     package static func sendMessage(
         _ payload: Data,
         on descriptor: Int32,
         limit: Int,
         timeoutMilliseconds: Int32 = 10_000,
-        verifyPeer: () -> Bool = { true }
+        verify: PeerVerification = .none
     ) throws {
-        guard payload.count <= limit, verifyPeer() else { throw FramingError.messageTooLarge }
+        guard payload.count <= limit else { throw FramingError.messageTooLarge }
         var header = Data(capacity: headerBytes)
         header.append(version)
         header.append(0x01)
@@ -91,15 +144,15 @@ package enum UbuntuUpdateFraming {
         header.append(0)
         var length = UInt32(payload.count).bigEndian
         withUnsafeBytes(of: &length) { header.append(contentsOf: $0) }
-        try sendPacket(header, on: descriptor, verifyPeer: verifyPeer)
-        try expectAck(on: descriptor, timeoutMilliseconds: timeoutMilliseconds, verifyPeer: verifyPeer)
+        try sendPacket(header, on: descriptor, verify: verify)
+        try expectAck(on: descriptor, timeoutMilliseconds: timeoutMilliseconds, verify: verify)
 
         var offset = 0
         while offset < payload.count {
             let end = min(offset + chunkBytes, payload.count)
             let chunk = payload.subdata(in: offset..<end)
-            try sendPacket(chunk, on: descriptor, verifyPeer: verifyPeer)
-            try expectAck(on: descriptor, timeoutMilliseconds: timeoutMilliseconds, verifyPeer: verifyPeer)
+            try sendPacket(chunk, on: descriptor, verify: verify)
+            try expectAck(on: descriptor, timeoutMilliseconds: timeoutMilliseconds, verify: verify)
             offset = end
         }
     }
@@ -108,10 +161,10 @@ package enum UbuntuUpdateFraming {
         on descriptor: Int32,
         limit: Int,
         timeoutMilliseconds: Int32 = 30_000,
-        verifyPeer: () -> Bool = { true }
+        verify: PeerVerification = .none
     ) throws -> Data {
         let header = try receivePacket(
-            on: descriptor, maxBytes: headerBytes, timeoutMilliseconds: timeoutMilliseconds, verifyPeer: verifyPeer)
+            on: descriptor, maxBytes: headerBytes, timeoutMilliseconds: timeoutMilliseconds, verify: verify)
         guard header.count == headerBytes, header[0] == version, header[1] == 0x01, header[2] == 0, header[3] == 0 else {
             throw FramingError.invalidFrame
         }
@@ -122,7 +175,7 @@ package enum UbuntuUpdateFraming {
             | UInt32(header[7])
         let total = Int(declared)
         guard total <= limit else { throw FramingError.messageTooLarge }
-        try sendPacket(ackPacket, on: descriptor, verifyPeer: verifyPeer)
+        try sendPacket(ackPacket, on: descriptor, verify: verify)
 
         var output = Data()
         output.reserveCapacity(total)
@@ -130,16 +183,18 @@ package enum UbuntuUpdateFraming {
             let remaining = total - output.count
             let chunk = try receivePacket(
                 on: descriptor, maxBytes: min(chunkBytes, remaining),
-                timeoutMilliseconds: timeoutMilliseconds, verifyPeer: verifyPeer)
+                timeoutMilliseconds: timeoutMilliseconds, verify: verify)
             guard !chunk.isEmpty, chunk.count <= remaining else { throw FramingError.invalidFrame }
             output.append(chunk)
-            try sendPacket(ackPacket, on: descriptor, verifyPeer: verifyPeer)
+            try sendPacket(ackPacket, on: descriptor, verify: verify)
         }
         return output
     }
 
-    private static func sendPacket(_ bytes: Data, on descriptor: Int32, verifyPeer: () -> Bool) throws {
-        guard verifyPeer() else { throw FramingError.peerRejected }
+    private static func sendPacket(_ bytes: Data, on descriptor: Int32, verify: PeerVerification) throws {
+        if case .peer(let check) = verify, !check() {
+            throw FramingError.peerRejected
+        }
         let status = bytes.withUnsafeBytes { raw in
             brewmdm_send(descriptor, raw.baseAddress, bytes.count)
         }
@@ -147,19 +202,45 @@ package enum UbuntuUpdateFraming {
     }
 
     private static func receivePacket(
-        on descriptor: Int32, maxBytes: Int, timeoutMilliseconds: Int32, verifyPeer: () -> Bool
+        on descriptor: Int32, maxBytes: Int, timeoutMilliseconds: Int32, verify: PeerVerification
     ) throws -> Data {
-        guard verifyPeer() else { throw FramingError.peerRejected }
-        var buffer = [UInt8](repeating: 0, count: maxBytes)
-        let received = brewmdm_receive(descriptor, &buffer, buffer.count, timeoutMilliseconds)
-        guard received > 0, received <= maxBytes else { throw FramingError.ioFailed }
-        guard verifyPeer() else { throw FramingError.peerRejected }
-        return Data(buffer.prefix(received))
+        switch verify {
+        case .sender(let checkSender):
+            var buffer = [UInt8](repeating: 0, count: maxBytes)
+            var user: UInt32 = 0
+            var process: Int32 = 0
+            var pidfd: Int32 = -1
+            let received = brewmdm_receive_with_sender(
+                descriptor, &buffer, buffer.count, timeoutMilliseconds, &user, &process, &pidfd)
+            guard received > 0 else {
+                if pidfd >= 0 { close(pidfd) }
+                throw FramingError.ioFailed
+            }
+            guard let facts = UbuntuSenderFacts(user: user, process: process, pidfd: pidfd), checkSender(facts) else {
+                throw FramingError.peerRejected
+            }
+            guard received <= maxBytes else { throw FramingError.ioFailed }
+            return Data(buffer.prefix(received))
+
+        case .peer(let checkPeer):
+            guard checkPeer() else { throw FramingError.peerRejected }
+            var buffer = [UInt8](repeating: 0, count: maxBytes)
+            let received = brewmdm_receive(descriptor, &buffer, buffer.count, timeoutMilliseconds)
+            guard received > 0, received <= maxBytes else { throw FramingError.ioFailed }
+            guard checkPeer() else { throw FramingError.peerRejected }
+            return Data(buffer.prefix(received))
+
+        case .none:
+            var buffer = [UInt8](repeating: 0, count: maxBytes)
+            let received = brewmdm_receive(descriptor, &buffer, buffer.count, timeoutMilliseconds)
+            guard received > 0, received <= maxBytes else { throw FramingError.ioFailed }
+            return Data(buffer.prefix(received))
+        }
     }
 
-    private static func expectAck(on descriptor: Int32, timeoutMilliseconds: Int32, verifyPeer: () -> Bool) throws {
+    private static func expectAck(on descriptor: Int32, timeoutMilliseconds: Int32, verify: PeerVerification) throws {
         let ack = try receivePacket(
-            on: descriptor, maxBytes: ackPacket.count, timeoutMilliseconds: timeoutMilliseconds, verifyPeer: verifyPeer)
+            on: descriptor, maxBytes: ackPacket.count, timeoutMilliseconds: timeoutMilliseconds, verify: verify)
         guard ack == ackPacket else { throw FramingError.invalidFrame }
     }
 }
