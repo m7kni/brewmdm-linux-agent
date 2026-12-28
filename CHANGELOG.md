@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.7](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.6...v0.1.7) (2026-12-28)
+
+
+### Features
+
+* implement host-authorised Ubuntu 24.04 security updates ([#351](https://github.com/m7kni/brewmdm-linux-agent/issues/351)) ([8e3f98e](https://github.com/m7kni/brewmdm-linux-agent/commit/8e3f98eb590be9b6a34f0ab8b960a1e58f4326c7))
+
+
+### Bug Fixes
+
+* **updates:** reuse APT depcache across security plan checks ([#354](https://github.com/m7kni/brewmdm-linux-agent/issues/354)) ([1806efb](https://github.com/m7kni/brewmdm-linux-agent/commit/1806efb7610688ab129b02fc8dc34d651a0123e2))
+
 ## [0.1.6](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.5...v0.1.6) (2026-12-28)
 
 
