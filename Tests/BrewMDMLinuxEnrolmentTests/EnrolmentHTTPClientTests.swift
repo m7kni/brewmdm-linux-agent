@@ -201,5 +201,39 @@ struct EnrolmentHTTPClientTests {
         }
         #expect(server.requests.first?.lowercased().contains("\r\nidempotency-key: 0123456789abcdef\r\n") == true)
     }
+
+    @Test("Ubuntu security update transport sends status, work and results with bearer auth and bounds")
+    func ubuntuSecurityUpdateRoutes() async throws {
+        let server = try LoopbackServer(answer: answer("200 OK", body: "{\"status\":\"committed\"}"))
+        defer { server.stop() }
+        let client = EnrolmentHTTPClient(base: server.base)
+        let bytes = Data(repeating: 9, count: DeviceAuthenticationV2Limits.credentialBytes)
+        let credential = try DeviceSessionCredential(bytes: bytes)
+        let token = DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(bytes).lowercased()
+
+        let statusReply = try await client.send(
+            UbuntuSecurityUpdateHTTPRequest(endpoint: .status, body: request), credential: credential)
+        #expect(statusReply.statusCode == 200)
+        let workReply = try await client.send(
+            UbuntuSecurityUpdateHTTPRequest(endpoint: .work), credential: credential)
+        #expect(workReply.statusCode == 200)
+        let resultReply = try await client.send(
+            UbuntuSecurityUpdateHTTPRequest(endpoint: .results, body: request), credential: credential)
+        #expect(resultReply.statusCode == 200)
+
+        try #require(server.requests.count == 3)
+        #expect(server.requests[0].lowercased().hasPrefix("put /agent/v1/ubuntu-security-updates/status http/1.1\r\n"))
+        #expect(server.requests[1].lowercased().hasPrefix("get /agent/v1/ubuntu-security-updates/work http/1.1\r\n"))
+        #expect(server.requests[2].lowercased().hasPrefix("post /agent/v1/ubuntu-security-updates/results http/1.1\r\n"))
+        for sent in server.requests {
+            #expect(sent.lowercased().contains("\r\nauthorization: bearer \(token)\r\n"))
+        }
+
+        let oversized = Data(repeating: 0x20, count: Int(UbuntuSecurityUpdateLimitsV1.statusBytes) + 1)
+        await #expect(throws: AgentHTTPTransportError.requestTooLarge) {
+            _ = try await client.send(
+                UbuntuSecurityUpdateHTTPRequest(endpoint: .status, body: oversized), credential: credential)
+        }
+    }
 }
 #endif

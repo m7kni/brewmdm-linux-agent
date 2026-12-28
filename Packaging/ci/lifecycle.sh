@@ -13,6 +13,12 @@ report_unit=/usr/lib/systemd/system/brewmdm-report.service
 updates_unit=/usr/lib/systemd/system/brewmdm-ubuntu-updates.service
 updates_dropin=$report_unit.d/ubuntu-updates.conf
 updates_file=/run/brewmdm-report/ubuntu-updates.json
+updater_socket=/usr/lib/systemd/system/brewmdm-ubuntu-updater.socket
+updater_service=/usr/lib/systemd/system/brewmdm-ubuntu-updater.service
+updater_dropin=$agent_unit.d/ubuntu-updater.conf
+updater_wanted=/usr/lib/systemd/system/sockets.target.wants/brewmdm-ubuntu-updater.socket
+updater_bin=/usr/lib/brewmdm/brewmdm-ubuntu-updater
+updater_applier=/usr/lib/brewmdm/ubuntu-apply.py
 worker_unit=/usr/lib/systemd/system/brewmdm-formula.service
 inspect_unit=/usr/lib/systemd/system/brewmdm-inspect.service
 report_timer=/usr/lib/systemd/system/brewmdm-report.timer
@@ -97,6 +103,50 @@ check_update_service() {
     runuser -u brewmdm -- test ! -w /run/brewmdm-report
 }
 
+check_updater_service() {
+    # RPM packages and historical installers never install the Ubuntu updater.
+    if [[ $format != deb || ! -f /work/ubuntu-apply.py ]]; then
+        test ! -e "$updater_socket"
+        test ! -e "$updater_service"
+        test ! -e "$updater_dropin"
+        test ! -L "$updater_wanted"
+        test ! -e "$updater_bin"
+        test ! -e "$updater_applier"
+        return
+    fi
+    cmp brewmdm-ubuntu-updater "$updater_bin"
+    test "$(stat -c '%U:%G %a' "$updater_bin")" = 'root:root 700'
+    test "$(stat -c '%U:%G %a' "$updater_applier")" = 'root:root 700'
+    LD_LIBRARY_PATH=/usr/lib/brewmdm ldd "$updater_bin" >brewmdm-ubuntu-updater.libraries
+    if grep -E 'libFoundationNetworking|libcurl' brewmdm-ubuntu-updater.libraries; then
+        echo 'The root Ubuntu updater must not link the network library' >&2
+        exit 1
+    fi
+    systemd-analyze verify "$updater_socket" "$updater_service"
+    test "$(readlink -f "$updater_wanted")" = "$updater_socket"
+    grep -Fxq 'ListenSequentialPacket=/run/brewmdm-ubuntu-updater/control.sock' "$updater_socket"
+    grep -Fxq 'SocketUser=root' "$updater_socket"
+    grep -Fxq 'SocketGroup=brewmdm' "$updater_socket"
+    grep -Fxq 'SocketMode=0660' "$updater_socket"
+    grep -Fxq 'Accept=no' "$updater_socket"
+    grep -Fxq 'Wants=brewmdm-ubuntu-updater.socket' "$updater_dropin"
+    grep -Fxq 'After=brewmdm-ubuntu-updater.socket' "$updater_dropin"
+    grep -Fxq 'User=root' "$updater_service"
+    grep -Fxq 'ProtectHome=yes' "$updater_service"
+    grep -Fxq 'ProtectKernelModules=yes' "$updater_service"
+    grep -Fxq 'ProtectKernelLogs=yes' "$updater_service"
+    grep -Fxq 'LockPersonality=yes' "$updater_service"
+    grep -Fxq 'RestrictRealtime=yes' "$updater_service"
+    if grep -Eq 'CAP_SYS_BOOT|CAP_SYS_MODULE|CAP_SYS_TIME|CAP_SYS_ADMIN|CAP_SYS_RAWIO|CAP_NET_ADMIN|CAP_BPF|CAP_PERFMON' "$updater_service"; then
+        echo 'The Ubuntu updater service must not allow forbidden capabilities' >&2
+        exit 1
+    fi
+    # The local switch must stay absent (OFF) by default after install and upgrade.
+    test ! -e /etc/brewmdm/enable-ubuntu-security-updates
+    "$cli" status --ubuntu-updates >ubuntu-status.out
+    grep -Fxq 'Local switch: disabled (not granted)' ubuntu-status.out
+}
+
 assert_installed() {
     local notices=/usr/share/doc/brewmdm/THIRD-PARTY-NOTICES
     cmp runtime/THIRD-PARTY-NOTICES "$notices"
@@ -148,6 +198,7 @@ assert_installed() {
     fi
     systemd-analyze verify "$unit" "$signer_unit" "$agent_unit" "$report_unit" "$report_timer" "$worker_unit" "$inspect_unit"
     check_update_service "$1"
+    check_updater_service "$1"
     # A manual retry pairs the current tests with a historical installer.
     if [[ $1 == 0.1.[234] ]]; then
         test "$("$cli" status --formula-operations)" = 'Formula operations are disabled in this build.'
@@ -321,6 +372,9 @@ test "$(id -g brewmdm)" = "$gid"
 cmp local.conf.fixture "$settings"
 setpriv --reuid "$uid" --regid "$gid" --clear-groups --no-new-privs \
     timeout --kill-after=5s 180s /usr/bin/python3 -IB /work/updates-test.py
+if [[ $format == deb && -f /work/ubuntu-apply-test.py ]]; then
+    timeout --kill-after=5s 180s /usr/bin/python3 -IB /work/ubuntu-apply-test.py
+fi
 
 # No service manager runs inside this container. Use the installed unit's command
 # and account, with the container already network-isolated by the caller.
@@ -602,6 +656,12 @@ test ! -e "$report_unit"
 test ! -e "$updates_unit"
 test ! -e "$updates_dropin"
 test ! -e "$updates_file"
+test ! -e "$updater_socket"
+test ! -e "$updater_service"
+test ! -e "$updater_dropin"
+test ! -L "$updater_wanted"
+test ! -e "$updater_bin"
+test ! -e "$updater_applier"
 test ! -L /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer
 test ! -e "$sysusers"
 test ! -e /usr/lib/brewmdm

@@ -530,6 +530,20 @@ struct EnrolmentCommandTests {
         #expect(!command.previewFiles.ownsPrefix(service: service))
     }
 
+    @Test("status --ubuntu-updates inspects local switch, key and socket offline")
+    func statusUbuntuUpdates() async throws {
+        let (machine, identity) = try await enrolledMachine()
+        defer { machine.remove() }
+        let osRelease = machine.root + "/os-release"
+        try Data("ID=ubuntu\nVERSION_ID=\"24.04\"\n".utf8).write(to: URL(fileURLWithPath: osRelease))
+        var command = statusCommand(machine, identity)
+        command.ubuntuOSReleasePath = osRelease
+        command.ubuntuUpdaterSocketPath = machine.root + "/control.sock"
+        command.ubuntuRebootRequiredPath = machine.root + "/reboot-required"
+        #expect(command.run(["status", "--ubuntu-updates"]) == 0)
+        #expect(command.run(["status", "--ubuntu-updates", "--extra"]) == 2)
+    }
+
     /// An enrolled machine, with the key files that the signer itself makes.
     private func enrolledMachine() async throws -> (Machine, identity: String) {
         let identity = NSTemporaryDirectory() + "/brewmdm-identity-\(UUID().uuidString)"

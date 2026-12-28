@@ -11,10 +11,18 @@ version=${BREWMDM_RELEASE_TAG:-v0.0.2}
 version=${version#v}
 # Manual retries pair the current tests with the tag's files and recipes.
 collector=(brewmdm-ubuntu-updates.service ubuntu-updates.conf)
+updater_files=()
+updater_tests=()
+programs=(brewmdm brewmdm-agent brewmdm-signer)
 prove_updates=1
 if [[ $version == 0.1.[2345] ]]; then
     collector=()
     prove_updates=0
+fi
+if [[ -f "$source/ubuntu-apply.py" ]]; then
+    programs+=(brewmdm-ubuntu-updater)
+    updater_files=(ubuntu-apply.py brewmdm-ubuntu-updater.socket brewmdm-ubuntu-updater.service ubuntu-updater.conf)
+    updater_tests=(ubuntu-apply-test.py)
 fi
 
 # Exercise the hosted recipe without privilege or machine changes. Model sudo dropping
@@ -66,12 +74,12 @@ fi
 mkdir "$work/input"
 # The native observation gate emits this archive. Send only its release programs
 # to packaging, not the verifier, checkout, private dependencies or credentials.
-for program in brewmdm brewmdm-agent brewmdm-signer; do
+for program in "${programs[@]}"; do
     tar -xOf "$archive" "$program" > "$work/input/$program"
     test -s "$work/input/$program"
     chmod 0555 "$work/input/$program"
 done
-tar -cf - -C "$work/input" brewmdm brewmdm-agent brewmdm-signer -C "$source/ci" swift-runtime.sh \
+tar -cf - -C "$work/input" "${programs[@]}" -C "$source/ci" swift-runtime.sh \
     | docker run --rm -i --pull=never --network none --read-only --user 65534:65534 \
         --cap-drop ALL --security-opt no-new-privileges \
         --tmpfs /work:rw,exec,nosuid,nodev,mode=0700,uid=65534,gid=65534 \
@@ -141,10 +149,10 @@ for venue in deb rpm deb-resolute; do
             mkdir -p -- "$BREWMDM_CI_PACKAGE_OUTPUT"
             exec > "$BREWMDM_CI_PACKAGE_OUTPUT/$package"
         fi
-        tar -cf - -C "$work" runtime packages -C "$work/input" brewmdm brewmdm-agent brewmdm-signer \
+        tar -cf - -C "$work" runtime packages -C "$work/input" "${programs[@]}" \
             -C "$source" build.sh brewmdm-launcher brewmdm-tar brewmdm.service brewmdm-formula.service brewmdm-inspect.service brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer brewmdm.conf brewmdm-tmpfiles.conf deb-postinst deb-prerm brewmdm.spec \
-            'brewmdm-refresh@.service' 'brewmdm-refresh@.timer' brewmdm-refresh-cache brewmdm-refresh-timer updates.py "${collector[@]}" \
-            -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture updates-test.py \
+            'brewmdm-refresh@.service' 'brewmdm-refresh@.timer' brewmdm-refresh-cache brewmdm-refresh-timer updates.py "${collector[@]}" "${updater_files[@]}" \
+            -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture updates-test.py "${updater_tests[@]}" \
             | docker run --rm -i --pull=never --network none --security-opt no-new-privileges \
                 --entrypoint /bin/bash "$image" -euo pipefail -c '
                 mkdir /work; cd /work; tar --no-same-owner -xf -

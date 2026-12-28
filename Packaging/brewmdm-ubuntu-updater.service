@@ -1,0 +1,35 @@
+[Unit]
+Description=BrewMDM authorised Ubuntu security updater
+# The device identity belongs to a whole machine, never to a container.
+AssertVirtualization=!container
+Requires=brewmdm-ubuntu-updater.socket
+After=brewmdm-ubuntu-updater.socket
+
+[Service]
+Type=simple
+User=root
+Group=root
+ExecStart=/usr/lib/brewmdm/brewmdm-ubuntu-updater
+Environment=LD_LIBRARY_PATH=/usr/lib/brewmdm
+StandardInput=null
+StandardOutput=null
+StandardError=journal
+StateDirectory=brewmdm-ubuntu-updater
+StateDirectoryMode=0700
+RuntimeDirectory=brewmdm-ubuntu-updater
+RuntimeDirectoryMode=0750
+RuntimeDirectoryPreserve=yes
+TimeoutStartSec=20min
+TimeoutStopSec=30s
+KillMode=control-group
+UMask=0022
+LimitCORE=0
+ProtectHome=yes
+ReadOnlyPaths=/etc/brewmdm /var/lib/brewmdm /var/lib/brewmdm-identity
+InaccessiblePaths=-/var/lib/brewmdm-identity/device-key.v1 -/run/brewmdm-identity -/run/brewmdm-enrolment -/var/lib/brewmdm-formula -/run/brewmdm-formula -/run/brewmdm-inspect -/var/lib/brewmdm-report
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+LockPersonality=yes
+RestrictRealtime=yes
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_NETLINK
+CapabilityBoundingSet=CAP_CHOWN CAP_DAC_OVERRIDE CAP_DAC_READ_SEARCH CAP_FOWNER CAP_FSETID CAP_KILL CAP_SETGID CAP_SETUID CAP_SETPCAP CAP_SETFCAP CAP_SYS_CHROOT CAP_AUDIT_WRITE

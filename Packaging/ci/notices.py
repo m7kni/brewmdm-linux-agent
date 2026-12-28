@@ -114,7 +114,7 @@ def classify(inventory, inputs):
 
 def inputs_for(traces, folder):
     inputs = set()
-    for exe in ("brewmdm", "brewmdm-agent", "brewmdm-signer"):
+    for exe in ("brewmdm", "brewmdm-agent", "brewmdm-signer", "brewmdm-ubuntu-updater"):
         inputs.update(link_inputs((traces / exe).read_text()))
         output = subprocess.check_output(["ldd", folder / exe], text=True)
         if "not found" in output:

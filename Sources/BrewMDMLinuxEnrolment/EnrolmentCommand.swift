@@ -1,5 +1,6 @@
 #if os(Linux)
 import BrewMDMLinuxSigner
+import BrewMDMLinuxUbuntuUpdater
 import BrewMDMProtocol
 import Foundation
 import Glibc
@@ -13,7 +14,7 @@ package struct EnrolmentCommand {
         Usage: brewmdm observe
                brewmdm formulae [--outdated]
                brewmdm enrol --server URL [--name NAME] [--token-file FILE]
-               brewmdm status [--formula-operations]
+               brewmdm status [--formula-operations | --ubuntu-updates]
                brewmdm preview < effective-policy.json
                brewmdm locks < version-lock.json
 
@@ -52,6 +53,9 @@ package struct EnrolmentCommand {
     /// The daemon's account owns the enrolment.
     var store = LinuxBindingStore(owner: getpwnam("brewmdm")?.pointee.pw_uid ?? uid_t.max)
     var identityDirectory = "/var/lib/brewmdm-identity"
+    var ubuntuUpdaterSocketPath = UbuntuUpdateFraming.socketPath
+    var ubuntuOSReleasePath = "/etc/os-release"
+    var ubuntuRebootRequiredPath = "/run/reboot-required"
     var tokenInput: Int32 = STDIN_FILENO
     var previewFiles = PreviewFiles()
     /// Runs the service manager's tool and returns its exit status and output.
@@ -76,6 +80,22 @@ package struct EnrolmentCommand {
                 } else {
                     text = "New formula operations are disabled locally. Pending results can still be reported."
                 }
+            } else if arguments == ["status", "--ubuntu-updates"] {
+                guard geteuid() == 0 else { throw Problem(text: "Run this command as root.") }
+                let loader = UbuntuUpdaterTrustLoader(
+                    settingsDirectory: settingsDirectory,
+                    identityDirectory: identityDirectory,
+                    enrolmentDirectory: store.directory,
+                    osReleasePath: ubuntuOSReleasePath,
+                    rootOwner: 0,
+                    daemonOwner: store.owner == uid_t.max ? nil : store.owner
+                )
+                let inspector = UbuntuUpdaterHostInspector(
+                    trustLoader: loader,
+                    socketPath: ubuntuUpdaterSocketPath,
+                    rebootRequiredPath: ubuntuRebootRequiredPath
+                )
+                text = inspector.render(socketState: serviceState("brewmdm-ubuntu-updater.socket"))
             } else if arguments == ["locks"] {
                 guard isatty(tokenInput) == 0, let bytes = SignerFiles.read(tokenInput, limit: Int(VersionLockVisibilityLimitsV1.manifestIngressBytes)) else {
                     throw Problem(text: "Supply one bounded canonical lock manifest on standard input.")

@@ -70,8 +70,16 @@ fi
 case "$format" in
     deb)
         test "$(dpkg --print-architecture)" = "$deb_arch"
+        install -m 0700 "$runtime/brewmdm-ubuntu-updater" "$tree/usr/lib/brewmdm/brewmdm-ubuntu-updater"
+        install -m 0700 "$source/ubuntu-apply.py" "$tree/usr/lib/brewmdm/ubuntu-apply.py"
         install -m 0644 "$source/brewmdm-ubuntu-updates.service" "$tree/usr/lib/systemd/system/"
+        install -m 0644 "$source/brewmdm-ubuntu-updater.socket" "$tree/usr/lib/systemd/system/"
+        install -m 0644 "$source/brewmdm-ubuntu-updater.service" "$tree/usr/lib/systemd/system/"
         install -D -m 0644 "$source/ubuntu-updates.conf" "$tree/usr/lib/systemd/system/brewmdm-report.service.d/ubuntu-updates.conf"
+        install -D -m 0644 "$source/ubuntu-updater.conf" "$tree/usr/lib/systemd/system/brewmdm-agent.service.d/ubuntu-updater.conf"
+        # Enable only the updater socket. The local enable switch stays absent so updates start off.
+        install -d "$tree/usr/lib/systemd/system/sockets.target.wants"
+        ln -s ../brewmdm-ubuntu-updater.socket "$tree/usr/lib/systemd/system/sockets.target.wants/brewmdm-ubuntu-updater.socket"
         printf '%s\n' 'f+ /run/brewmdm-report/ubuntu-updates.json 0640 root brewmdm -' >> "$tree/usr/lib/tmpfiles.d/brewmdm.conf"
         install -d "$tree/DEBIAN"
         install -m 0644 "$docs/THIRD-PARTY-NOTICES" "$docs/copyright"

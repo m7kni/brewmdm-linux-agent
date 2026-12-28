@@ -21,6 +21,14 @@ struct LinuxDeviceFacts {
     var kernel: Kernel? = Self.runningKernel()
     var readCapacity: () -> LinuxCapacity = LinuxCapacity.read
 
+    var deviceArchitecture: DeviceArchitectureV1? {
+        switch kernel?.machine {
+        case "x86_64": .x86_64
+        case "aarch64": .arm64
+        default: nil
+        }
+    }
+
     /// Nil when the kernel or the architecture has no place in the record. The reader of the protocol
     /// checks every other member.
     func encoded(at date: Date) -> Data? {

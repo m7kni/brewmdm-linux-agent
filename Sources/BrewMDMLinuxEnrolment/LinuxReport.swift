@@ -1,6 +1,7 @@
 #if os(Linux)
 import BrewMDMDeviceProof
 import BrewMDMDeviceReporting
+import BrewMDMLinuxUbuntuUpdater
 import BrewMDMProtocol
 import Foundation
 import Glibc
@@ -35,6 +36,8 @@ struct LinuxReport {
     let key: LinuxSignerClient
     let transport: any LinuxReportTransport
     var facts = LinuxDeviceFacts()
+    var ubuntuUpdaterSocket = UbuntuUpdateFraming.socketPath
+    var ubuntuUpdateChannel: (any UbuntuUpdateChannelProtocol)?
     var readSpace: (Int32, inout statvfs) -> Int32 = { fstatvfs($0, &$1) }
     var now: @Sendable () -> Date = { Date() }
     var pause: @Sendable (TimeInterval) async throws -> Void = { try await Task.sleep(for: .seconds($0)) }
@@ -80,7 +83,43 @@ struct LinuxReport {
                 throw .reportNotSent
             }
         }
+        await runUbuntuUpdates(session: session)
         guard report != nil else { throw .factsUnavailable }
+    }
+
+    private func runUbuntuUpdates(session: KeptSession) async {
+        guard let updateTransport = transport as? any UbuntuSecurityUpdateHTTPTransport else { return }
+        let channel: any UbuntuUpdateChannelProtocol
+        if let overrideChannel = ubuntuUpdateChannel {
+            channel = overrideChannel
+        } else if UbuntuUpdateChannel.isAvailable(at: ubuntuUpdaterSocket) {
+            channel = UbuntuUpdateChannel(socketPath: ubuntuUpdaterSocket)
+        } else {
+            return
+        }
+        let client = UbuntuSecurityUpdateClient(
+            sessionAcquirer: session, transport: updateTransport, sleep: pause)
+        let assessmentDirectory = directory
+        let assessmentOwner = owner
+        let hostArchitecture = facts.deviceArchitecture
+        let updateRuntime = UbuntuUpdateRuntime(
+            client: client,
+            channel: channel,
+            assessment: {
+                guard let hostArchitecture else {
+                    return UbuntuSecurityUpdateAssessmentV1(
+                        state: UbuntuSecurityUpdateVocabularyV1.assessmentStateUnavailable)
+                }
+                return UbuntuSecurityAssessment.readForUpdater(
+                    in: assessmentDirectory, owner: assessmentOwner, architecture: hostArchitecture)
+            }
+        )
+        do {
+            try await updateRuntime.run()
+        } catch {
+            FileHandle.standardError.write(
+                Data("Inventory was accepted. Ubuntu security update sync did not finish. Check journalctl -u brewmdm-ubuntu-updater.service.\n".utf8))
+        }
     }
 
     private func prepare(device: DeviceEnrollmentBindingV5, session: KeptSession) async throws(AgentOutcome) -> PreparedInventory {

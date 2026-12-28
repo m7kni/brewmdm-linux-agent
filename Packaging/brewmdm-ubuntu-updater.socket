@@ -1,0 +1,15 @@
+[Unit]
+Description=BrewMDM Ubuntu security updater control socket
+# The device identity belongs to a whole machine, never to a container.
+ConditionVirtualization=!container
+
+[Socket]
+ListenSequentialPacket=/run/brewmdm-ubuntu-updater/control.sock
+SocketUser=root
+SocketGroup=brewmdm
+SocketMode=0660
+DirectoryMode=0750
+Accept=no
+
+[Install]
+WantedBy=sockets.target
