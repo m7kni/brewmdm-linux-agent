@@ -437,7 +437,8 @@ struct LinuxReportTests {
         let result = try DeviceFactsProtocolV5.decode(reports[0]).ubuntuSecurityUpdates
         #expect(result.observedAt == "2026-08-03T09:59:30Z")
         #expect(result.updates == [.init(name: "jq", architecture: "amd64", installed: "1.7.1-3build1", candidate: "1.7.1-3ubuntu0.1", eligibility: "held")])
-        #expect(!String(decoding: reports[0], as: UTF8.self).contains("reason"))
+        let json = try #require(String(data: reports[0], encoding: .utf8))
+        #expect(!json.contains("reason"))
     }
 
     @Test("A failed collector, a writable preview or inconsistent evidence cannot report a clean host")
