@@ -268,6 +268,11 @@ tracker *args:
 issue id:
     TRACKER_REPO=m7kni/brewmdm-linux-agent tracker legacy {{ quote(id) }}
 
+# Compare the Swift libraries that two tagged retries would package. No release writes.
+[private]
+_ci-retry-proof archive:
+    @bash Packaging/ci/retry-proof.sh {{ quote(archive) }}
+
 # Build and exercise native packages from the CLI already built by the hosted Swift gate.
 [private]
 _ci-packages archive:

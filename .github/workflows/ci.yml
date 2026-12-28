@@ -214,6 +214,8 @@ jobs:
         timeout-minutes: 5
         with:
           ref: ${{ needs.native-checks.outputs.commit || github.sha }}
+          # The read-only retry proof uses both installer generations.
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
           persist-credentials: false
 
       - name: Install just
@@ -274,6 +276,11 @@ jobs:
         timeout-minutes: 5
         run: just _ci-observe < "$RUNNER_TEMP/linux-observe.tar"
 
+      - name: Rehearse both manual retry paths without publishing
+        if: github.event_name == 'pull_request'
+        timeout-minutes: 5
+        run: just _ci-retry-proof "$RUNNER_TEMP/linux-observe.tar"
+
       # Test the tagged installers with today's checks, including the installed
       # notices. Never add missing notices to a historical build.
       - name: Get the current package test harness for a manual retry
@@ -288,14 +295,7 @@ jobs:
         if: github.event_name == 'workflow_dispatch' && needs.native-checks.outputs.tag != ''
         env:
           TAG: ${{ needs.native-checks.outputs.tag }}
-        run: |
-          set -euo pipefail
-          cp -R .release-harness/Packaging/ci/. Packaging/ci/
-          # The first published packages predate source-commit and the formula units.
-          # Keep their own installer and lifecycle checks, including installed notices.
-          if [[ "$TAG" == v0.1.1 ]]; then
-            git archive HEAD Packaging/ci/{check,lifecycle}.sh | tar xf -
-          fi
+        run: bash .release-harness/Packaging/ci/retry-harness.sh
 
       - name: Fetch the previous release for the upgrade test
         if: needs.native-checks.outputs.previous != ''
