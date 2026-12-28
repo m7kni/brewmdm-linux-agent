@@ -307,7 +307,7 @@ def verify_and_stage_plan(apt, cache, depcache, records, indexes, plan_packages)
     auto_flags = [(pkg, entry["selection"], depcache.is_auto_installed(pkg)) for entry, pkg in planned_pkgs]
     try:
         for entry, pkg in planned_pkgs:
-            depcache.mark_install(pkg, auto_inst=True, from_user=(entry["selection"] == "requested"))
+            depcache.mark_install(pkg, True, entry["selection"] == "requested")
         for pkg, selection, was_auto in auto_flags:
             if selection == "linked" or was_auto:
                 depcache.mark_auto(pkg, was_auto)

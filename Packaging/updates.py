@@ -130,7 +130,7 @@ def has_held_dependency(apt, version):
 
 
 def solve_plan(apt, depcache, package, row, eligible_by_id, held_ids, installed_packages):
-    depcache.init(None)
+    depcache.init()
     dep_cand = depcache.get_candidate_ver(package)
     if (
         dep_cand is None
@@ -141,7 +141,7 @@ def solve_plan(apt, depcache, package, row, eligible_by_id, held_ids, installed_
         return "blocked", [], "phased-deferred"
 
     try:
-        depcache.mark_install(package, auto_inst=True, from_user=True)
+        depcache.mark_install(package, True, True)
         if depcache.broken_count > 0:
             resolver = apt.ProblemResolver(depcache)
             resolver.protect(package)

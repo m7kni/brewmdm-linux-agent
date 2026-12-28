@@ -10,7 +10,7 @@ import Glibc
 import Synchronization
 import Testing
 
-private struct TestApplier: UbuntuUpdateApplying {
+private final class TestApplier: UbuntuUpdateApplying, Sendable {
     enum Mode: Sendable {
         case succeed(rebootAfter: Bool)
         case fail(exitCode: UInt64)

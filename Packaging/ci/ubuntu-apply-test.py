@@ -114,25 +114,25 @@ class FakeDepCache:
         self.broken_count = 0
         self.marked_auto_calls = []
 
-    def init(self, _progress):
+    def init(self, /):
         self.reset()
 
-    def get_candidate_ver(self, pkg):
+    def get_candidate_ver(self, pkg, /):
         return pkg.dep_candidate
 
-    def is_upgradable(self, pkg):
+    def is_upgradable(self, pkg, /):
         if pkg.name in self.behavior.get("phased", set()):
             return False
         return pkg.dep_candidate is not None and pkg.current_ver is not None
 
-    def is_auto_installed(self, pkg):
+    def is_auto_installed(self, pkg, /):
         return pkg.auto_installed
 
-    def mark_auto(self, pkg, value):
-        pkg.auto_installed = value
-        self.marked_auto_calls.append((pkg.name, value))
+    def mark_auto(self, pkg, auto, /):
+        pkg.auto_installed = auto
+        self.marked_auto_calls.append((pkg.name, auto))
 
-    def mark_install(self, pkg, auto_inst=True, from_user=True):
+    def mark_install(self, pkg, auto_inst=True, from_user=True, /):
         if self.behavior.get("raise_on_mark"):
             raise RuntimeError("solver boom")
         if pkg.name in self.behavior.get("no_upgrade", set()):
@@ -157,16 +157,16 @@ class FakeDepCache:
     def inst_count(self):
         return len(self.upgraded) + len(self.installed_new) + len(self.downgraded)
 
-    def marked_delete(self, pkg):
+    def marked_delete(self, pkg, /):
         return pkg.name in self.deleted
 
-    def marked_downgrade(self, pkg):
+    def marked_downgrade(self, pkg, /):
         return pkg.name in self.downgraded
 
-    def marked_install(self, pkg):
+    def marked_install(self, pkg, /):
         return pkg.name in self.installed_new
 
-    def marked_upgrade(self, pkg):
+    def marked_upgrade(self, pkg, /):
         return pkg.name in self.upgraded
 
 
@@ -174,10 +174,10 @@ class FakeProblemResolver:
     def __init__(self, depcache):
         self.depcache = depcache
 
-    def protect(self, _pkg):
+    def protect(self, _pkg, /):
         pass
 
-    def resolve(self):
+    def resolve(self, fix_broken=True, /):
         pass
 
 
@@ -370,7 +370,7 @@ class ApplierRefusalTests(unittest.TestCase):
                 RESULT_COMPLETED = 0
                 RESULT_FAILED = 1
 
-                def do_install(self):
+                def do_install(self, status_fd=-1, /):
                     do_install_called["value"] += 1
                     if reboot_after:
                         reboot_file.write_text("*** System restart required ***\n")
