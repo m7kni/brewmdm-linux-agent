@@ -12,9 +12,9 @@ The lockstep is three deep:
 brewmdm-protocol -> brewmdm-agent-core -> both agent products
 ```
 
-The selected immutable agent-core release coordinate is `v0.1.47`. It resolves
-to commit `b47d8e6bde995caabca2b9fc5d0b476876650706`. That core release embeds
-protocol `v4.3.0` at revision `e859b8c0dbb0f004729634142920c3667a4463ed`, which
+The selected immutable agent-core release coordinate is `v0.1.48`. It resolves
+to commit `e46439565e25250b53b6d8b38c5db486a652ae28`. That core release embeds
+protocol `v4.4.0` at revision `ee075a2b2a23df710dc88ac3f4813a5033c02d8d`, which
 is also the Linux product's direct protocol pin. The equality is intentional
 and is checked against the immutable sources in policy roots mode.
 

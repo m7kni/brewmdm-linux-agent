@@ -17,7 +17,8 @@ sed -n '/^%preun$/,/^%files$/ { /^%/!p; }' brewmdm.spec > "$d/preun"
 failures=0
 check() {
     local script=$1 action=$2 fail=$3 result=$4 code=0
-    sed -e "s|/run/systemd/system|$d|g" -e "s|/usr/lib/brewmdm/brewmdm-refresh-timer|$d/brewmdm-refresh-timer|g" "$script" > "$d/script"
+    sed -e "s|/run/systemd/system|$d|g" -e "s|/run/brewmdm-report|$d/report|g" \
+        -e "s|/usr/lib/brewmdm/brewmdm-refresh-timer|$d/brewmdm-refresh-timer|g" "$script" > "$d/script"
     FAIL=$fail PATH="$d:$PATH" /bin/sh "$d/script" "$action" 2>"$d/error" || code=$?
     if [[ $result == fatal ]]; then
         if [[ $code == 7 ]]; then return; fi

@@ -68,15 +68,19 @@ struct LinuxReport {
             throw Self.outcome(of: error)
         }
         // A machine that the record cannot describe still reports its packages.
-        let body = facts.encoded(at: now())
-        if let body { try await sendFacts(body, session: session) }
+        let report = facts.encoded(at: now()).flatMap { v3 in
+            try? LinuxDeviceFactsReport(v3: v3) { architecture in
+                UbuntuSecurityAssessment.read(in: directory, owner: owner, architecture: architecture)
+            }
+        }
+        if let report { try await sendFacts(report, session: session) }
         if let runtime {
             do { try await runtime.run(session: session) } catch {
                 FileHandle.standardError.write(Data("Inventory was accepted. The formula operation could not finish. Check the journal before retrying.\n".utf8))
                 throw .reportNotSent
             }
         }
-        guard body != nil else { throw .factsUnavailable }
+        guard report != nil else { throw .factsUnavailable }
     }
 
     private func prepare(device: DeviceEnrollmentBindingV5, session: KeptSession) async throws(AgentOutcome) -> PreparedInventory {
@@ -136,7 +140,9 @@ struct LinuxReport {
         }
     }
 
-    private func sendFacts(_ body: Data, session: KeptSession) async throws(AgentOutcome) {
+    private func sendFacts(_ report: LinuxDeviceFactsReport, session: KeptSession) async throws(AgentOutcome) {
+        var body = report.body
+        var legacy = report.legacyBody
         for attempt in 1...Self.factsAttempts {
             var retryAfter: String?
             do {
@@ -144,6 +150,17 @@ struct LinuxReport {
                 let response = try await transport.deviceFacts(body: body, credential: credential)
                 switch response.statusCode {
                 case 200: return
+                case 400, 413:
+                    // A pre-v5 server refuses this locally validated schema or its
+                    // larger body. Do not change the report on any other failure.
+                    struct Rejection: Decodable { let error: String }
+                    guard let previous = legacy,
+                        let reason = try? JSONDecoder().decode(Rejection.self, from: response.body),
+                        reason.error == (response.statusCode == 400 ? "invalid-request" : "request-too-large")
+                    else { throw AgentOutcome.factsNotConfirmed }
+                    body = previous
+                    legacy = nil
+                    continue
                 case 401:
                     await session.invalidateSession(rejectedCredential: credential)
                     continue

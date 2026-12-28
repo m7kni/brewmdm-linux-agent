@@ -70,6 +70,9 @@ fi
 case "$format" in
     deb)
         test "$(dpkg --print-architecture)" = "$deb_arch"
+        install -m 0644 "$source/brewmdm-ubuntu-updates.service" "$tree/usr/lib/systemd/system/"
+        install -D -m 0644 "$source/ubuntu-updates.conf" "$tree/usr/lib/systemd/system/brewmdm-report.service.d/ubuntu-updates.conf"
+        printf '%s\n' 'f+ /run/brewmdm-report/ubuntu-updates.json 0640 root brewmdm -' >> "$tree/usr/lib/tmpfiles.d/brewmdm.conf"
         install -d "$tree/DEBIAN"
         install -m 0644 "$docs/THIRD-PARTY-NOTICES" "$docs/copyright"
         printf 'Package: brewmdm\nVersion: %s\nArchitecture: %s\n' "$version" "$deb_arch" > "$tree/DEBIAN/control"

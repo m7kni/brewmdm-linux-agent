@@ -3,6 +3,7 @@
 # Called by systemd-proof.sh after enrol-proof.sh, with the package installed and the device not enrolled.
 # It needs Docker with Compose, the Homebrew that systemd-proof.sh installed, and the network.
 # BREWMDM_PROOF_SERVER_IMAGE names another control plane than the one that joined/compose.yaml pins.
+# Set BREWMDM_PROOF_UBUNTU_UPDATES=1 for a server that accepts Linux device facts v5.
 set -Eeuo pipefail
 if [[ ${GITHUB_ACTIONS:-} != true || ${RUNNER_ENVIRONMENT:-} != github-hosted || $(id -u) != 0 ]]; then
     echo 'joined-proof.sh changes the whole machine: run it only as root on a disposable GitHub-hosted runner' >&2
@@ -11,6 +12,8 @@ fi
 signer=brewmdm-signer.service
 daemon=brewmdm-agent.service
 observation=/run/brewmdm-report/snapshot.json
+ubuntu_updates=${BREWMDM_PROOF_UBUNTU_UPDATES:-0}
+ubuntu_pin=/etc/apt/preferences.d/brewmdm-proof
 # With its own settings only: the runner's XDG_CONFIG_HOME names a directory that this account cannot write.
 brew() {
     sudo -u linuxbrew env -i HOME=/home/linuxbrew PATH=/usr/sbin:/usr/bin:/sbin:/bin LC_ALL=C.UTF-8 \
@@ -43,11 +46,39 @@ apparmor_state() {
         echo Unknown
     fi
 }
+# Seed the same release packages as Dockerfile.deb on this disposable runner before enrolment.
+# Download only those two versions. In particular, never install the newer security candidate.
+prepare_ubuntu_updates() {
+    # shellcheck source=/dev/null
+    (. /etc/os-release && [[ $ID == ubuntu && $VERSION_ID == 24.04 ]])
+    native_arch=$(dpkg --print-architecture)
+    installed=1.7.1-3build1
+    (
+        cd "$work"
+        apt-get download "jq=$installed" "libjq1=$installed"
+        dpkg --install "libjq1_${installed}_${native_arch}.deb" "jq_${installed}_${native_arch}.deb"
+    )
+    [[ ! -e $ubuntu_pin ]]
+    printf 'Package: jq\nPin: release a=noble-security\nPin-Priority: 990\n' >"$ubuntu_pin"
+    same "$(dpkg-query -W -f='${Version}' jq)" "$installed"
+    candidate=$(LC_ALL=C apt-cache policy jq | awk '$1 == "Candidate:" {print $2}')
+    dpkg --compare-versions "$candidate" gt "$installed"
+    LC_ALL=C apt-cache madison jq | awk -v version="$candidate" -v arch="$native_arch" \
+        '$3 == version && $6 == "noble-security/main" && $7 == arch {found = 1} END {exit !found}'
+    package_status=$(sha256sum /var/lib/dpkg/status)
+}
+assessed() {
+    python3 -c 'import json; print(json.load(open("/run/brewmdm-report/ubuntu-updates.json"))["observedAt"])'
+}
 # What the console must show: the only device, with the packages in $1 and these observations, the newest first.
 shows() {
     local packages=$1 newest=$2
     shift
-    console devices >"$work/shown"
+    if [[ $ubuntu_updates == 1 ]]; then
+        console ubuntu >"$work/shown"
+    else
+        console devices >"$work/shown"
+    fi
     [[ -n ${device:-} ]] || device=$(sed -n 's/^id: //p' "$work/shown")
     # shellcheck source=/dev/null
     cat >"$work/expected" <<EOF
@@ -70,6 +101,11 @@ page AppArmor: $(apparmor_state)
 page Serial number: Not applicable
 page Apple security posture: Not applicable
 EOF
+    if [[ $ubuntu_updates == 1 ]]; then
+        same "$(sha256sum /var/lib/dpkg/status)" "$package_status"
+        printf 'page Ubuntu observed: %s\npage Ubuntu update: jq %s %s %s Eligible\n' \
+            "$(assessed)" "$native_arch" "$installed" "$candidate" >>"$work/expected"
+    fi
     cat "$work/shown"
     diff "$work/expected" "$work/shown" >&2 || failures=$((failures + 1))
 }
@@ -116,6 +152,7 @@ same "$(console devices)" 'devices: 0'
 systemctl stop brewmdm-report.timer
 brew install hello tree
 brew list --formula --full-name
+if [[ $ubuntu_updates == 1 ]]; then prepare_ubuntu_updates; fi
 
 echo '== A token from the console enrols the packaged agent'
 token=$(console token)
@@ -127,6 +164,7 @@ echo '== The console shows the first report'
 sent "$before" 0
 first=$(collected)
 shows 'hello tree' "$first"
+if [[ $ubuntu_updates == 1 ]]; then first_assessment=$(assessed); fi
 # The console names the prefix that a Linux device always has. This is the one that the server stored.
 same "$(control exec -T postgres psql -U brewmdm_migration -d brewmdm -Atc \
     'SELECT platform, homebrew_prefix FROM managed_endpoints')" 'linux|/home/linuxbrew/.linuxbrew'
@@ -139,6 +177,7 @@ systemctl start brewmdm-report.service
 sent "$before" 20
 same "$(brewmdm status | head -n 1)" 'This device is enrolled.'
 lost=$(collected)
+if [[ $ubuntu_updates == 1 ]]; then lost_assessment=$(assessed); fi
 
 echo '== Online again, the same device reports the change once'
 control start proxy
@@ -149,6 +188,10 @@ sent "$before" 0
 second=$(collected)
 [[ $second != "$first" && $second != "$lost" ]]
 shows tree "$second" "$first"
+if [[ $ubuntu_updates == 1 ]]; then
+    [[ $first_assessment < $lost_assessment && $lost_assessment < $(assessed) ]]
+    rm "$ubuntu_pin"
+fi
 
 echo '== Only the allowed formula reaches the catalogue, without an executor'
 # Enrol a second fixture with the same multi-use authorisation. Only the enrolment
