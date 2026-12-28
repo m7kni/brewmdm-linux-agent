@@ -95,5 +95,6 @@ Native CI proves offline observation on amd64 and arm64 with synthetic Homebrew.
 - [Enrol a Linux machine](docs/enrol.md) - tokens, what enrolment stores, and how to start again
 - [Check a Linux device](docs/support.md) - offline devices, stale reports and copied images
 - [Native Linux packages](docs/packages.md) - `.deb` and `.rpm` packaging, systemd unit hardening, and service lifecycle
+- [Authorised Ubuntu 24.04 security updates (design)](docs/ubuntu-security-updates.md) - approved design for server-signed, reviewed Ubuntu security updates through a separate root package-manager job
 - [Dependency pinning](docs/dependency-pinning.md) - immutable lockstep contract across protocol, agent core, and this agent
 - [Contributing](CONTRIBUTING.md) - contributor workflow and pull request checks
