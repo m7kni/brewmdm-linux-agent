@@ -227,7 +227,11 @@ def candidates(apt, indexes):
     packages_by_key = {}
     installed_packages = []
     held_ids = set()
+    clean_states = (apt.CURSTATE_NOT_INSTALLED, apt.CURSTATE_INSTALLED, apt.CURSTATE_CONFIG_FILES)
+    dirty_dpkg_state = False
     for package in cache.packages:
+        if package.current_state not in clean_states or package.inst_state != apt.INSTSTATE_OK:
+            dirty_dpkg_state = True
         installed = package.current_ver
         if installed is None:
             continue
@@ -266,7 +270,7 @@ def candidates(apt, indexes):
                 eligibility="held", reason="Held by dpkg",
                 planStatus="held", requiredUpgrades=[], blockReason="dpkg-hold",
             )
-        elif package.current_state != apt.CURSTATE_INSTALLED:
+        elif package.current_state != apt.CURSTATE_INSTALLED or package.inst_state != apt.INSTSTATE_OK:
             row.update(
                 eligibility="blocked", reason="Incomplete installation or architecture change",
                 planStatus="blocked", requiredUpgrades=[], blockReason="incomplete-install",
@@ -283,18 +287,22 @@ def candidates(apt, indexes):
 
     eligible_by_id = {key: row for key, row in rows.items() if row["eligibility"] == "eligible"}
     if eligible_by_id:
-        depcache = apt.DepCache(cache)
-        for key in sorted(eligible_by_id):
-            row = rows[key]
-            plan_status, required_upgrades, block_reason = solve_plan(
-                apt, depcache, packages_by_key[key], row, eligible_by_id, held_ids, installed_packages,
-            )
-            row["planStatus"] = plan_status
-            row["requiredUpgrades"] = required_upgrades
-            if block_reason is not None:
-                row["blockReason"] = block_reason
-            else:
-                row.pop("blockReason", None)
+        if dirty_dpkg_state:
+            for key in sorted(eligible_by_id):
+                rows[key].update(planStatus="blocked", requiredUpgrades=[], blockReason="incomplete-install")
+        else:
+            depcache = apt.DepCache(cache)
+            for key in sorted(eligible_by_id):
+                row = rows[key]
+                plan_status, required_upgrades, block_reason = solve_plan(
+                    apt, depcache, packages_by_key[key], row, eligible_by_id, held_ids, installed_packages,
+                )
+                row["planStatus"] = plan_status
+                row["requiredUpgrades"] = required_upgrades
+                if block_reason is not None:
+                    row["blockReason"] = block_reason
+                else:
+                    row.pop("blockReason", None)
 
     return [rows[key] for key in sorted(rows)]
 

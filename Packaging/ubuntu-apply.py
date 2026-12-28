@@ -232,7 +232,21 @@ def build_package_outcomes(plan_packages, observed_before, observed_after, statu
     return outcomes
 
 
-def verify_and_stage_plan(apt, cache, depcache, records, indexes, plan_packages):
+def _dpkg_audit_clean():
+    try:
+        completed = subprocess.run(
+            ["/usr/bin/dpkg", "--audit"],
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            timeout=60,
+            check=False,
+        )
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return completed.returncode == 0 and not completed.stdout.strip() and not completed.stderr.strip()
+
+
+def verify_and_stage_plan(apt, cache, depcache, records, indexes, plan_packages, audit_fn=_dpkg_audit_clean):
     if not indexes.keys() <= {item.filename for item in cache.file_list}:
         raise Refusal("refused", "index-untrusted")
 
@@ -247,6 +261,7 @@ def verify_and_stage_plan(apt, cache, depcache, records, indexes, plan_packages)
     if all(
         pkg is not None
         and pkg.current_state == apt.CURSTATE_INSTALLED
+        and pkg.inst_state == apt.INSTSTATE_OK
         and pkg.current_ver is not None
         and pkg.current_ver.ver_str == entry["candidate"]
         and pkg.current_ver.arch == entry["architecture"]
@@ -261,11 +276,23 @@ def verify_and_stage_plan(apt, cache, depcache, records, indexes, plan_packages)
             raise Refusal("refused", "package-held")
         if (
             pkg.current_state != apt.CURSTATE_INSTALLED
+            or pkg.inst_state != apt.INSTSTATE_OK
             or pkg.current_ver is None
             or pkg.current_ver.ver_str != entry["installed"]
             or pkg.current_ver.arch != entry["architecture"]
         ):
             raise Refusal("refused", "installed-version-changed")
+
+    # Refuse before download or commit if any unrelated package has pending dpkg configuration
+    # or an unclean install state (pm.do_install() runs `dpkg --configure --pending`).
+    clean_states = (apt.CURSTATE_NOT_INSTALLED, apt.CURSTATE_INSTALLED, apt.CURSTATE_CONFIG_FILES)
+    for pkg in cache.packages:
+        if pkg.current_state not in clean_states or pkg.inst_state != apt.INSTSTATE_OK:
+            raise Refusal("refused", "plan-changed")
+    if not audit_fn():
+        raise Refusal("refused", "plan-changed")
+
+    for entry, pkg in planned_pkgs:
 
         policy_cand = cache.policy.get_candidate_ver(pkg)
         dep_cand = depcache.get_candidate_ver(pkg)
@@ -487,6 +514,7 @@ def apply_plan(
     index_fn=verify_security_indexes,
     fetch_fn=fetch_and_verify_archives,
     open_cache_fn=None,
+    audit_fn=_dpkg_audit_clean,
 ):
     plan_packages = plan["packages"]
     reboot_before = read_reboot_required(reboot_path)
@@ -513,7 +541,9 @@ def apply_plan(
         depcache = apt.DepCache(cache)
         records = apt.PackageRecords(cache)
 
-        stage, observed_before, _ = verify_and_stage_plan(apt, cache, depcache, records, indexes, plan_packages)
+        stage, observed_before, _ = verify_and_stage_plan(
+            apt, cache, depcache, records, indexes, plan_packages, audit_fn=audit_fn
+        )
         if stage == "already-installed":
             status_map = {(entry["name"], entry["architecture"]): "already-installed" for entry in plan_packages}
             return {

@@ -11,17 +11,25 @@ from pathlib import Path
 from types import SimpleNamespace
 
 
-REPO_ROOT = Path(__file__).resolve().parents[2]
-UPDATES_PATH = (
-    REPO_ROOT / "Packaging" / "updates.py"
-    if (REPO_ROOT / "Packaging" / "updates.py").is_file()
-    else Path("/usr/lib/brewmdm/updates.py")
-)
-APPLY_PATH = (
-    REPO_ROOT / "Packaging" / "ubuntu-apply.py"
-    if (REPO_ROOT / "Packaging" / "ubuntu-apply.py").is_file()
-    else Path("/usr/lib/brewmdm/ubuntu-apply.py")
-)
+_SCRIPT_PARENTS = Path(__file__).resolve().parents
+REPO_ROOT = _SCRIPT_PARENTS[2] if len(_SCRIPT_PARENTS) > 2 else None
+
+
+def _resolve_script(name):
+    candidates = []
+    if REPO_ROOT is not None:
+        candidates.append(REPO_ROOT / "Packaging" / name)
+    candidates.append(Path("/usr/lib/brewmdm") / name)
+    candidates.append(Path("/usr/libexec/brewmdm") / name)
+    candidates.append(Path(__file__).resolve().parent / name)
+    for path in candidates:
+        if path.is_file():
+            return path
+    raise FileNotFoundError(f"Could not locate {name} in {candidates}")
+
+
+UPDATES_PATH = _resolve_script("updates.py")
+APPLY_PATH = _resolve_script("ubuntu-apply.py")
 
 UPDATES = runpy.run_path(str(UPDATES_PATH))
 APPLY = runpy.run_path(str(APPLY_PATH))
@@ -59,6 +67,8 @@ class FakePackage:
         incomplete=False,
         auto_installed=False,
         versions=None,
+        current_state=None,
+        inst_state=0,
     ):
         self.name = name
         self.architecture = arch
@@ -66,7 +76,15 @@ class FakePackage:
         self.policy_candidate = candidate
         self.dep_candidate = candidate
         self.selected_state = 2 if held else 1
-        self.current_state = 1 if incomplete else 6
+        if current_state is not None:
+            self.current_state = current_state
+        elif incomplete:
+            self.current_state = 1
+        elif installed is None:
+            self.current_state = 0
+        else:
+            self.current_state = 6
+        self.inst_state = inst_state
         self.auto_installed = auto_installed
         self.version_list = list(versions or ([candidate] if candidate is not None else []))
 
@@ -210,7 +228,14 @@ def make_fake_apt(behavior=None, records_map=None, lock_fail_on=None):
 
     apt = SimpleNamespace(
         SELSTATE_HOLD=2,
+        CURSTATE_NOT_INSTALLED=0,
+        CURSTATE_UNPACKED=1,
+        CURSTATE_HALF_CONFIGURED=2,
+        CURSTATE_HALF_INSTALLED=4,
+        CURSTATE_CONFIG_FILES=5,
         CURSTATE_INSTALLED=6,
+        INSTSTATE_OK=0,
+        INSTSTATE_REINSTREQ=1,
         config=FakeConfig(),
         version_compare=version_compare,
         get_lock=get_lock,
@@ -348,6 +373,7 @@ class ApplierRefusalTests(unittest.TestCase):
         install_result=0,
         reboot_before=False,
         reboot_after=False,
+        audit_clean=True,
     ):
         plan = plan or self._plan()
         apt = make_fake_apt(behavior=behavior, records_map=records_map, lock_fail_on=lock_fail_on)
@@ -394,6 +420,7 @@ class ApplierRefusalTests(unittest.TestCase):
                 index_fn=index_fn or default_index,
                 fetch_fn=fetch_fn or default_fetch,
                 open_cache_fn=open_cache,
+                audit_fn=lambda: audit_clean,
             )
             return result, emitted, do_install_called["value"], apt
 
@@ -506,6 +533,32 @@ class ApplierRefusalTests(unittest.TestCase):
         new_pkg, _, c4, _ = self._run_apply([jq], behavior={"new_installs": {"jq": ["unexpected-new"]}})
         self.assertEqual((new_pkg["outcome"], new_pkg["refusalReason"], c4), ("refused", "plan-changed", 0))
 
+    def test_unrelated_pending_dpkg_configuration_refused(self):
+        jq = FakePackage("jq", installed="1.7.1-3build1", candidate=FakeVersion("1.7.1-3ubuntu0.24.04.1"))
+        for label, extra in (
+            ("unpacked", FakePackage("unrelated", installed="1.0", current_state=1)),
+            ("half-configured", FakePackage("unrelated", installed="1.0", current_state=2)),
+            ("half-installed", FakePackage("unrelated", installed="1.0", current_state=4)),
+            ("triggers-pending", FakePackage("unrelated", installed="1.0", current_state=7)),
+            ("reinstreq", FakePackage("unrelated", installed="1.0", current_state=6, inst_state=1)),
+        ):
+            with self.subTest(state=label):
+                res, emitted, calls, _ = self._run_apply([jq, extra])
+                self.assertEqual((res["outcome"], res["refusalReason"], calls), ("refused", "plan-changed", 0))
+                self.assertEqual(emitted, [])
+
+        # Even if cache states look clean, a non-clean dpkg --audit refuses before download/commit.
+        audit_res, audit_emitted, audit_calls, _ = self._run_apply([jq], audit_clean=False)
+        self.assertEqual((audit_res["outcome"], audit_res["refusalReason"], audit_calls), ("refused", "plan-changed", 0))
+        self.assertEqual(audit_emitted, [])
+
+        # Clean uninstalled (0) and config-files (5) states on unrelated packages are allowed.
+        uninstalled = FakePackage("absent-pkg", installed=None, current_state=0)
+        config_only = FakePackage("removed-rc", installed=None, current_state=5)
+        after = FakePackage("jq", installed="1.7.1-3ubuntu0.24.04.1", candidate=FakeVersion("1.7.1-3ubuntu0.24.04.1"))
+        ok, _, ok_calls, _ = self._run_apply([jq, uninstalled, config_only], post_packages=[after, uninstalled, config_only])
+        self.assertEqual((ok["outcome"], ok_calls), ("succeeded", 1))
+
     def test_archive_hash_mismatch_and_download_failed(self):
         with tempfile.TemporaryDirectory() as tmp:
             deb = Path(tmp) / "jq_1.7.1-3ubuntu0.24.04.1_amd64.deb"
@@ -559,8 +612,8 @@ class ApplierRefusalTests(unittest.TestCase):
 
 class PackagingBoundaryTests(unittest.TestCase):
     def test_rpm_and_existing_service_boundaries(self):
-        packaging = REPO_ROOT / "Packaging"
-        if not (packaging / "brewmdm.spec").is_file():
+        packaging = (REPO_ROOT / "Packaging") if REPO_ROOT is not None else None
+        if packaging is None or not (packaging / "brewmdm.spec").is_file():
             self.skipTest("Packaging source tree not present in container venue")
 
         spec = (packaging / "brewmdm.spec").read_text(encoding="utf-8")
