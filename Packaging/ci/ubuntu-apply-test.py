@@ -122,6 +122,7 @@ class FakeDepCache:
     def __init__(self, cache, behavior=None):
         self.cache = cache
         self.behavior = behavior or {}
+        self.init_calls = 0
         self.reset()
 
     def reset(self):
@@ -133,7 +134,14 @@ class FakeDepCache:
         self.marked_auto_calls = []
 
     def init(self, /):
+        self.init_calls += 1
         self.reset()
+
+    def mark_keep(self, pkg, /):
+        self.upgraded.discard(pkg.name)
+        self.installed_new.discard(pkg.name)
+        self.deleted.discard(pkg.name)
+        self.downgraded.discard(pkg.name)
 
     def get_candidate_ver(self, pkg, /):
         return pkg.dep_candidate
@@ -188,6 +196,15 @@ class FakeDepCache:
         return pkg.name in self.upgraded
 
 
+class FakeActionGroup:
+    def __init__(self, depcache):
+        self.depcache = depcache
+        self.released = False
+
+    def release(self):
+        self.released = True
+
+
 class FakeProblemResolver:
     def __init__(self, depcache):
         self.depcache = depcache
@@ -240,6 +257,7 @@ def make_fake_apt(behavior=None, records_map=None, lock_fail_on=None):
         version_compare=version_compare,
         get_lock=get_lock,
         DepCache=lambda cache: FakeDepCache(cache, behavior=behavior),
+        ActionGroup=FakeActionGroup,
         PackageRecords=lambda _cache: FakeRecords(records_map),
         ProblemResolver=FakeProblemResolver,
         lock_calls=lock_calls,
@@ -349,6 +367,77 @@ class SolverTests(unittest.TestCase):
         jq = FakePackage("jq", installed="1.7.1-3build1", candidate=FakeVersion("1.7.1-3ubuntu0.24.04.1"))
         status, reqs, reason = self._solve([jq], behavior={"raise_on_mark": True})
         self.assertEqual((status, reqs, reason), ("blocked", [], "solver-failed"))
+
+    def test_candidates_reuses_depcache_without_reinit_per_ready_package(self):
+        jq = FakePackage("jq", installed="1.7.1-3build1", candidate=FakeVersion("1.7.1-3ubuntu0.24.04.1"), auto_installed=True)
+        libjq = FakePackage(
+            "libjq1",
+            installed="1.7.1-3build1",
+            candidate=FakeVersion("1.7.1-3ubuntu0.24.04.1", sha256=SHA_LIBJQ),
+            auto_installed=True,
+        )
+        curl = FakePackage("curl", installed="8.5.0-2ubuntu10", candidate=FakeVersion("8.5.0-2ubuntu10.6"))
+        created_depcaches = []
+        created_groups = []
+        apt = make_fake_apt(behavior={"extra_upgrades": {"jq": ["libjq1"]}})
+        apt.Cache = lambda _progress: FakeCache([jq, libjq, curl])
+
+        def make_depcache(cache):
+            dc = FakeDepCache(cache, behavior={"extra_upgrades": {"jq": ["libjq1"]}})
+            created_depcaches.append(dc)
+            return dc
+
+        def make_group(dc):
+            group = FakeActionGroup(dc)
+            created_groups.append(group)
+            return group
+
+        apt.DepCache = make_depcache
+        apt.ActionGroup = make_group
+        rows = UPDATES["candidates"](apt, {INDEX_FILE: "main"})
+        by_name = {row["name"]: row for row in rows}
+        self.assertEqual(by_name["jq"]["planStatus"], "ready")
+        self.assertEqual(by_name["jq"]["requiredUpgrades"], [{"name": "libjq1", "architecture": "amd64"}])
+        self.assertEqual(by_name["libjq1"]["planStatus"], "ready")
+        self.assertEqual(by_name["curl"]["planStatus"], "ready")
+        self.assertEqual(len(created_depcaches), 1)
+        self.assertEqual(created_depcaches[0].init_calls, 1)
+        self.assertEqual(created_depcaches[0].inst_count, 0)
+        self.assertEqual(created_depcaches[0].del_count, 0)
+        self.assertEqual(created_depcaches[0].broken_count, 0)
+        self.assertTrue(all(group.released for group in created_groups))
+        self.assertTrue(jq.auto_installed)
+        self.assertTrue(libjq.auto_installed)
+
+    def test_candidates_falls_back_to_full_reset_after_new_package_plan(self):
+        broken_pkg = FakePackage("alpha", installed="1.0", candidate=FakeVersion("1.1"))
+        clean_pkg = FakePackage("beta", installed="1.0", candidate=FakeVersion("1.1"))
+        created_depcaches = []
+        created_groups = []
+        behavior = {"new_installs": {"alpha": ["brand-new-dep"]}}
+        apt = make_fake_apt(behavior=behavior)
+        apt.Cache = lambda _progress: FakeCache([broken_pkg, clean_pkg])
+
+        def make_depcache(cache):
+            dc = FakeDepCache(cache, behavior=behavior)
+            created_depcaches.append(dc)
+            return dc
+
+        def make_group(dc):
+            group = FakeActionGroup(dc)
+            created_groups.append(group)
+            return group
+
+        apt.DepCache = make_depcache
+        apt.ActionGroup = make_group
+        rows = UPDATES["candidates"](apt, {INDEX_FILE: "main"})
+        by_name = {row["name"]: row for row in rows}
+        self.assertEqual(by_name["alpha"]["planStatus"], "requires-additional-changes")
+        self.assertEqual(by_name["alpha"]["blockReason"], "requires-new-package")
+        self.assertEqual(by_name["beta"]["planStatus"], "ready")
+        self.assertEqual(created_depcaches[0].init_calls, 2)
+        self.assertEqual(created_depcaches[0].inst_count, 0)
+        self.assertTrue(all(group.released for group in created_groups))
 
 
 class ApplierRefusalTests(unittest.TestCase):
