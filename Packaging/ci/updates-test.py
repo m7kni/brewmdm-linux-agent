@@ -52,7 +52,16 @@ def check_noble():
         details = subprocess.check_output(["apt-cache", "show", f"{name}={row['candidate']}"], text=True)
         assert f"SHA256: {row['sha256']}\n" in details
     assert rows["jq", arch]["eligibility"] == "eligible"
+    assert rows["jq", arch]["planStatus"] == "ready"
+    assert "blockReason" not in rows["jq", arch]
+    assert isinstance(rows["jq", arch]["requiredUpgrades"], list)
+    for ref in rows["jq", arch]["requiredUpgrades"]:
+        assert (ref["name"], ref["architecture"]) in rows
+        assert rows[ref["name"], ref["architecture"]]["eligibility"] == "eligible"
     assert rows["vim-tiny", arch]["eligibility"] == "held"
+    assert rows["vim-tiny", arch]["planStatus"] == "held"
+    assert rows["vim-tiny", arch]["blockReason"] == "dpkg-hold"
+    assert rows["vim-tiny", arch]["requiredUpgrades"] == []
     assert rows["vim-tiny", arch]["candidate"].startswith("2:")
     text = invoke(expected=10)
     assert f"jq:{arch}  1.7.1-3build1 -> " in text and "Held by dpkg" in text

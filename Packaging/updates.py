@@ -14,6 +14,8 @@ from pathlib import Path
 
 SUITE = "noble-security"
 KEYRING = "/usr/share/keyrings/ubuntu-archive-keyring.gpg"
+MAX_PACKAGES_PER_PLAN = 256
+MAX_REQUIRED_UPGRADES_PER_PACKAGE = 256
 HELP = """Usage: brewmdm updates [--json]
 
 Run as an ordinary user on Ubuntu 24.04. Compare installed Debian packages with
@@ -116,16 +118,127 @@ def security_indexes(apt, report, now):
     return indexes
 
 
+def has_held_dependency(apt, version):
+    depends = getattr(version, "depends_list", None) or {}
+    for dep_type in ("Depends", "PreDepends"):
+        for group in depends.get(dep_type, []):
+            for dep in group:
+                target = getattr(dep, "target_pkg", None)
+                if target is not None and getattr(target, "selected_state", None) == apt.SELSTATE_HOLD:
+                    return True
+    return False
+
+
+def solve_plan(apt, depcache, package, row, eligible_by_id, held_ids, installed_packages):
+    depcache.init()
+    dep_cand = depcache.get_candidate_ver(package)
+    if (
+        dep_cand is None
+        or dep_cand.ver_str != row["candidate"]
+        or dep_cand.arch != row["architecture"]
+        or not depcache.is_upgradable(package)
+    ):
+        return "blocked", [], "phased-deferred"
+
+    try:
+        depcache.mark_install(package, True, True)
+        if depcache.broken_count > 0:
+            resolver = apt.ProblemResolver(depcache)
+            resolver.protect(package)
+            resolver.resolve()
+    except Exception:
+        return "blocked", [], "solver-failed"
+
+    if depcache.del_count > 0:
+        return "requires-additional-changes", [], "requires-removal"
+
+    self_key = (row["name"], row["architecture"])
+    if (
+        depcache.broken_count == 0
+        and depcache.inst_count == 1
+        and depcache.marked_upgrade(package)
+        and not depcache.marked_downgrade(package)
+    ):
+        return "ready", [], None
+
+    requires_removal = False
+    requires_downgrade = False
+    requires_held = False
+    requires_non_security = False
+    linked = set()
+    installed_install_count = 0
+
+    for item in installed_packages:
+        if depcache.marked_delete(item):
+            requires_removal = True
+            continue
+        if depcache.marked_downgrade(item):
+            requires_downgrade = True
+            installed_install_count += 1
+            continue
+        if not depcache.marked_upgrade(item):
+            continue
+        installed_install_count += 1
+        item_key = (item.name, item.current_ver.arch)
+        item_cand = depcache.get_candidate_ver(item)
+        if item_key == self_key:
+            if item_cand is None or item_cand.ver_str != row["candidate"] or item_cand.arch != row["architecture"]:
+                return "blocked", [], "solver-failed"
+            continue
+        if item.selected_state == apt.SELSTATE_HOLD or item_key in held_ids:
+            requires_held = True
+        elif (
+            item_key not in eligible_by_id
+            or item_cand is None
+            or item_cand.ver_str != eligible_by_id[item_key]["candidate"]
+            or item_cand.arch != eligible_by_id[item_key]["architecture"]
+        ):
+            requires_non_security = True
+        else:
+            linked.add(item_key)
+
+    requires_new = depcache.inst_count > installed_install_count
+    if requires_removal:
+        return "requires-additional-changes", [], "requires-removal"
+    if requires_downgrade:
+        return "requires-additional-changes", [], "requires-downgrade"
+    if requires_new:
+        return "requires-additional-changes", [], "requires-new-package"
+    if requires_held:
+        return "requires-additional-changes", [], "requires-held-package"
+    if requires_non_security:
+        return "requires-additional-changes", [], "requires-non-security-package"
+    if depcache.broken_count > 0 or not depcache.marked_upgrade(package):
+        if has_held_dependency(apt, dep_cand):
+            return "requires-additional-changes", [], "requires-held-package"
+        return "blocked", [], "solver-failed"
+    if 1 + len(linked) > MAX_PACKAGES_PER_PLAN or len(linked) > MAX_REQUIRED_UPGRADES_PER_PACKAGE:
+        return "requires-additional-changes", [], "plan-too-large"
+    required = [{"name": name, "architecture": arch} for name, arch in sorted(linked)]
+    return "ready", required, None
+
+
 def candidates(apt, indexes):
     cache = apt.Cache(None)
     records = apt.PackageRecords(cache)
     if not indexes.keys() <= {item.filename for item in cache.file_list}:
         raise Unavailable("APT did not load every verified security index.")
     rows = {}
+    packages_by_key = {}
+    installed_packages = []
+    held_ids = set()
+    clean_states = (apt.CURSTATE_NOT_INSTALLED, apt.CURSTATE_INSTALLED, apt.CURSTATE_CONFIG_FILES)
+    dirty_dpkg_state = False
     for package in cache.packages:
+        if package.current_state not in clean_states or package.inst_state != apt.INSTSTATE_OK:
+            dirty_dpkg_state = True
         installed = package.current_ver
         if installed is None:
             continue
+        installed_packages.append(package)
+        pkg_key = (package.name, installed.arch)
+        if package.selected_state == apt.SELSTATE_HOLD:
+            held_ids.add(pkg_key)
         candidate = cache.policy.get_candidate_ver(package)
         if candidate is None or apt.version_compare(candidate.ver_str, installed.ver_str) <= 0:
             continue
@@ -142,8 +255,7 @@ def candidates(apt, indexes):
             hashes.add(records.sha256_hash)
         if len(hashes) != 1 or not re.fullmatch("[0-9a-f]{64}", digest := hashes.pop()):
             raise Unavailable("The candidate has missing or conflicting package digests.")
-        key = (package.name, installed.arch)
-        if (key in rows or not re.fullmatch("[a-z0-9][a-z0-9+.-]{1,254}", package.name)
+        if (pkg_key in rows or not re.fullmatch("[a-z0-9][a-z0-9+.-]{1,254}", package.name)
                 or not re.fullmatch("[a-z0-9-]{1,64}", installed.arch)
                 or not all(re.fullmatch("[A-Za-z0-9.+:~-]{1,512}", v.ver_str) for v in (installed, candidate))):
             raise Unavailable("A package identity or version is ambiguous or invalid.")
@@ -151,14 +263,47 @@ def candidates(apt, indexes):
             name=package.name, architecture=installed.arch, installed=installed.ver_str,
             candidate=candidate.ver_str, origin="Ubuntu", suite=SUITE,
             component=indexes[security[0][0].filename], sha256=digest, eligibility="eligible",
+            planStatus="ready", requiredUpgrades=[],
         )
         if package.selected_state == apt.SELSTATE_HOLD:
-            row.update(eligibility="held", reason="Held by dpkg")
-        elif package.current_state != apt.CURSTATE_INSTALLED or candidate.arch != installed.arch:
-            row.update(eligibility="blocked", reason="Incomplete installation or architecture change")
-        rows[key] = row
+            row.update(
+                eligibility="held", reason="Held by dpkg",
+                planStatus="held", requiredUpgrades=[], blockReason="dpkg-hold",
+            )
+        elif package.current_state != apt.CURSTATE_INSTALLED or package.inst_state != apt.INSTSTATE_OK:
+            row.update(
+                eligibility="blocked", reason="Incomplete installation or architecture change",
+                planStatus="blocked", requiredUpgrades=[], blockReason="incomplete-install",
+            )
+        elif candidate.arch != installed.arch:
+            row.update(
+                eligibility="blocked", reason="Incomplete installation or architecture change",
+                planStatus="blocked", requiredUpgrades=[], blockReason="architecture-change",
+            )
+        rows[pkg_key] = row
+        packages_by_key[pkg_key] = package
         if len(rows) > 10_000:
             raise Unavailable("The local preview exceeds the package limit.")
+
+    eligible_by_id = {key: row for key, row in rows.items() if row["eligibility"] == "eligible"}
+    if eligible_by_id:
+        if dirty_dpkg_state:
+            for key in sorted(eligible_by_id):
+                rows[key].update(planStatus="blocked", requiredUpgrades=[], blockReason="incomplete-install")
+        else:
+            depcache = apt.DepCache(cache)
+            for key in sorted(eligible_by_id):
+                row = rows[key]
+                plan_status, required_upgrades, block_reason = solve_plan(
+                    apt, depcache, packages_by_key[key], row, eligible_by_id, held_ids, installed_packages,
+                )
+                row["planStatus"] = plan_status
+                row["requiredUpgrades"] = required_upgrades
+                if block_reason is not None:
+                    row["blockReason"] = block_reason
+                else:
+                    row.pop("blockReason", None)
+
     return [rows[key] for key in sorted(rows)]
 
 
@@ -170,9 +315,10 @@ def collect(report, now):
     import apt_pkg as apt
 
     apt.init()
-    # Build policy in memory, respecting configured pins. Never write a binary cache.
+    # Build policy in memory, respecting configured pins and Ubuntu 24.04 phased updates. Never write a binary cache.
     apt.config.set("Dir::Cache::pkgcache", "")
     apt.config.set("Dir::Cache::srcpkgcache", "")
+    apt.config.set("APT::Get::Always-Include-Phased-Updates", "false")
     status = Path(apt.config.find_file("Dir::State::status"))
     lists = Path(apt.config.find_dir("Dir::State::lists"))
     if not status.stat().st_size:

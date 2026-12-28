@@ -10,7 +10,7 @@ python3 -I Packaging/ci/lifecycle_build.py "$work/src"
 docker run --rm --cap-drop ALL --security-opt no-new-privileges --user "$(id -u):$(id -g)" \
     -e HOME=/tmp -v "$work:/work" -w /work/src "$SWIFT_IMAGE" bash -euc '
     mkdir /work/traces
-    for exe in brewmdm brewmdm-agent brewmdm-signer; do
+    for exe in brewmdm brewmdm-agent brewmdm-signer brewmdm-ubuntu-updater; do
         swift build -j 4 -c release --force-resolved-versions --product "$exe" -Xlinker --trace -v > /work/build.log 2> "/work/traces/$exe" || {
             tail -n 30 /work/build.log "/work/traces/$exe" >&2
             exit 1

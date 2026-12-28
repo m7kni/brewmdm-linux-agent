@@ -191,15 +191,50 @@ extension EnrolmentHTTPClient: FormulaTransport {
             let answer = try await post(body, to: path, headers: headers, limit: limit)
             return DeviceHTTPResponse(statusCode: answer.statusCode, retryAfter: answer.retryAfter, body: answer.body)
         } catch let error as EnrollmentHTTPTransportError {
-            switch error {
-            case .invalidOrigin: throw AgentHTTPTransportError.invalidOrigin
-            case .invalidRequest: throw AgentHTTPTransportError.invalidRequest
-            case .requestTooLarge: throw AgentHTTPTransportError.requestTooLarge
-            case .responseTooLarge: throw AgentHTTPTransportError.responseTooLarge
-            case .invalidResponse: throw AgentHTTPTransportError.invalidResponse
-            case .transportFailedPostDispatch, .cancelledPreDispatch, .cancelledPostDispatch:
-                throw AgentHTTPTransportError.transportFailed
-            }
+            throw Self.mapTransportError(error)
+        }
+    }
+
+    private static func mapTransportError(_ error: EnrollmentHTTPTransportError) -> AgentHTTPTransportError {
+        switch error {
+        case .invalidOrigin: .invalidOrigin
+        case .invalidRequest: .invalidRequest
+        case .requestTooLarge: .requestTooLarge
+        case .responseTooLarge: .responseTooLarge
+        case .invalidResponse: .invalidResponse
+        case .transportFailedPostDispatch, .cancelledPreDispatch, .cancelledPostDispatch:
+            .transportFailed
+        }
+    }
+}
+
+extension EnrolmentHTTPClient: UbuntuSecurityUpdateHTTPTransport {
+    package func send(
+        _ request: UbuntuSecurityUpdateHTTPRequest,
+        credential: DeviceSessionCredential
+    ) async throws -> DeviceHTTPResponse {
+        if let body = request.body, body.count > request.requestBodyLimit {
+            throw AgentHTTPTransportError.requestTooLarge
+        }
+        guard let url = URL(string: base.absoluteString + request.path) else {
+            throw AgentHTTPTransportError.invalidOrigin
+        }
+        var urlRequest = URLRequest(
+            url: url, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: patienceSeconds)
+        urlRequest.httpMethod = request.method
+        urlRequest.httpBody = request.body
+        if let contentType = request.contentType {
+            urlRequest.setValue(contentType, forHTTPHeaderField: "Content-Type")
+        }
+        urlRequest.setValue(
+            UbuntuSecurityUpdateClient.authorizationHeaderValue(for: credential),
+            forHTTPHeaderField: "Authorization"
+        )
+        do {
+            let answer = try await exchange(urlRequest, responseLimit: request.responseBodyLimit)
+            return DeviceHTTPResponse(statusCode: answer.statusCode, retryAfter: answer.retryAfter, body: answer.body)
+        } catch let error as EnrollmentHTTPTransportError {
+            throw Self.mapTransportError(error)
         }
     }
 }

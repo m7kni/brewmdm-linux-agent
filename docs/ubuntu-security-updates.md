@@ -58,7 +58,7 @@ source of truth.
   "envelopeBytes": 524288,
   "payloadBytes": 393216,
   "statusBytes": 1572864,
-  "resultBytes": 262144,
+  "resultBytes": 1048576,
   "nestingDepth": 6,
   "aggregateJsonNodes": 32768,
   "maximumInteger": 9007199254740991,
@@ -76,7 +76,8 @@ source of truth.
   "minimumRequestLifetimeMilliseconds": 300000,
   "futureSkewMilliseconds": 300000,
   "resultRetentionMilliseconds": 2419200000,
-  "executionTimeoutSeconds": 900
+  "executionTimeoutSeconds": 900,
+  "dpkgExitCode": 255
 }
 ```
 
@@ -241,6 +242,7 @@ Only `Packaging/build.sh` for `deb` installs these units; the RPM package exclud
 
 - `brewmdm-ubuntu-updater.socket`:
   - `ConditionVirtualization=!container`
+  - `After=systemd-tmpfiles-setup.service` (waits for `tmpfiles.d` to provision `/run/brewmdm-ubuntu-updater` as `root:brewmdm`, mode `0750`, so `brewmdm` can traverse the directory while no other account can)
   - `ListenSequentialPacket=/run/brewmdm-ubuntu-updater/control.sock`
   - `SocketUser=root`, `SocketGroup=brewmdm`, `SocketMode=0660`, `DirectoryMode=0750`
   - `Accept=no`
@@ -250,8 +252,7 @@ Only `Packaging/build.sh` for `deb` installs these units; the RPM package exclud
     one daemon connection, exits cleanly when idle)
   - `ExecStart=/usr/lib/brewmdm/brewmdm-ubuntu-updater` (mode `0700`, `root:root`)
   - `Environment=LD_LIBRARY_PATH=/usr/lib/brewmdm`
-  - `StateDirectory=brewmdm-ubuntu-updater`, `StateDirectoryMode=0700`
-  - `RuntimeDirectory=brewmdm-ubuntu-updater`, `RuntimeDirectoryMode=0750`
+  - `StateDirectory=brewmdm-ubuntu-updater`, `StateDirectoryMode=0700` (does not set `RuntimeDirectory=`, keeping the `root:brewmdm` `0750` directory ownership provisioned by `tmpfiles.d`)
   - `TimeoutStartSec=20min`, `TimeoutStopSec=30s`, `KillMode=control-group`, `UMask=0022`,
     `LimitCORE=0`
   - `ProtectHome=yes` (blocks `/home/linuxbrew/.linuxbrew` and all user home directories)
@@ -445,7 +446,7 @@ When `brewmdm-ubuntu-updater` receives `.execute(envelopeBytes)`:
 | Expired request | Server poll and host root job | Server: `expired`; Host: `refused` / `expired` | Never | `Expired` (or `Refused` if expired in transit) |
 | Repeated delivery of same `runId` | Host root job | Returns exact persisted result (or `outcome-unknown` if crashed) | At most once | Original outcome preserved; server treats repeat upload as `replayed` |
 | Lost reply after execution | Server poll + daemon + root job | Server re-delivers identical envelope; root job returns saved result | Once | Original outcome recorded on next check-in; zero re-execution |
-| Revoked requester permission | Server dispatch (`GET /work`) | `closed` / `closedReason = requester-ended` | Never | `Closed` with reason; audited as `ubuntu.security_update.closed` |
+| Revoked requester permission | Server dispatch (`GET /work`) | `closed` / `closedReason = requester-ended` | Never | `Closed` with reason; audited as `ubuntu.security-update.closed` |
 | Plan on host differs from reviewed list | Host root job under locks | `refused` / `plan-changed` (or `installed-version-changed` / `candidate-changed`) | Never | `Refused`; operator must review fresh assessment |
 | Held package | Assessment (`held`) and host root job | `refused` / `package-held` | Never | Not selectable; if held after approval, `Refused` |
 | Stale or untrusted package index | Assessment (`stale`) and host root job | `refused` / `stale-index` or `index-untrusted` | Never | Not selectable; if expired before run, `Refused` |
@@ -547,9 +548,9 @@ safe alongside existing `main` code:
      - `UNIQUE (device_id, idempotency_key_digest)`
      - Partial unique index `ubuntu_security_update_requests_active_idx` on `(device_id)` `WHERE state IN ('waiting-for-host', 'delivered')`
      - Indexes on `(device_id, created_at DESC, run_id DESC)`, `(created_at DESC, run_id DESC)`, and `(expires_at) WHERE state IN ('waiting-for-host', 'delivered')`.
-3. **Audit event types:** `ubuntu.security_update.requested`, `ubuntu.security_update.delivered`,
-   `ubuntu.security_update.completed`, `ubuntu.security_update.cancelled`,
-   `ubuntu.security_update.closed`, `ubuntu.security_update.expired`.
+3. **Audit event types:** `ubuntu.security-update.requested`, `ubuntu.security-update.delivered`,
+   `ubuntu.security-update.completed`, `ubuntu.security-update.cancelled`,
+   `ubuntu.security-update.closed`, `ubuntu.security-update.expired`.
 4. **Grants:** `REVOKE ALL` from `PUBLIC`; `SELECT, INSERT, UPDATE` on
    `ubuntu_security_update_devices` to `brewmdm_app`; `SELECT, INSERT` plus explicit column-scoped
    `UPDATE` on `ubuntu_security_update_requests` to `brewmdm_app` (immutable identity, requester,

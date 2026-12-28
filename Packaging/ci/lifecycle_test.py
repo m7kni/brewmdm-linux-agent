@@ -53,7 +53,7 @@ from pathlib import Path
 sys.path.insert(0, {str(ci)!r})
 from notices import inputs_for
 inputs = inputs_for(Path(sys.argv[1]), Path(sys.argv[2]))
-assert inputs == {{"Scrt1.o", "swiftrt.o", "crtn.o", "brewmdm.o", "brewmdm-agent.o", "brewmdm-signer.o"}}
+assert inputs == {{"Scrt1.o", "swiftrt.o", "crtn.o", "brewmdm.o", "brewmdm-agent.o", "brewmdm-signer.o", "brewmdm-ubuntu-updater.o"}}
 Path("THIRD-PARTY-NOTICES").write_text("verified")
 """)
 

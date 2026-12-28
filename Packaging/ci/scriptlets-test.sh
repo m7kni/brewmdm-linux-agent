@@ -36,6 +36,9 @@ for format in deb rpm; do
     check "$post" "$install" systemctl:daemon-reload daemon-reload
     check "$post" "$install" systemctl:try-restart brewmdm-signer.service
     check "$post" "$install" systemctl:start brewmdm-report.timer
+    if [[ $format == deb ]] && grep -Fq brewmdm-ubuntu-updater.socket "$post"; then
+        check "$post" "$install" systemctl:start brewmdm-ubuntu-updater.socket
+    fi
     check "$post" "$install" brewmdm-refresh-timer:enable fatal
     check "$pre" "$remove" brewmdm-refresh-timer:disable fatal
     check "$pre" "$remove" systemctl:stop fatal

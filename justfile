@@ -42,7 +42,7 @@ swift_gate := '''
         # Swift writes verbose commands to stdout and linker traces to stderr.
         # Mixing the streams can splice a compiler command into an input path.
         mkdir "$work/traces"
-        for exe in brewmdm brewmdm-agent brewmdm-signer; do
+        for exe in brewmdm brewmdm-agent brewmdm-signer brewmdm-ubuntu-updater; do
             swiftpm build -c release --product "$exe" -Xlinker --trace -v > "$work/build.log" 2> "$work/traces/$exe" || {
                 tail -n 80 "$work/build.log" "$work/traces/$exe" >&2
                 exit 1
@@ -51,7 +51,7 @@ swift_gate := '''
         cmp Package.resolved "$work/Package.resolved"
         bin=$(swiftpm build -c release --show-bin-path)
         install -D -m 0555 "$bin/brewmdm" "$work/proof/brewmdm"
-        install -m 0555 "$bin/brewmdm-agent" "$bin/brewmdm-signer" "$work/proof/"
+        install -m 0555 "$bin/brewmdm-agent" "$bin/brewmdm-signer" "$bin/brewmdm-ubuntu-updater" "$work/proof/"
 
         # Preserve the checkout that supplied the binaries, even if packaging happens later.
         printf '%s\n' "$4" > "$work/proof/source-commit"
@@ -74,7 +74,7 @@ swift_gate := '''
         swiftpm build -c release --product brewmdm-agent
         cmp Package.resolved "$work/Package.resolved"
         install -m 0555 "$bin/brewmdm-agent" "$work/proof/bootstrap-probe"
-        tar -cf - -C "$work/proof" brewmdm brewmdm-agent brewmdm-signer source-commit THIRD-PARTY-NOTICES verify bootstrap-probe -C "$PWD/.github/linux-observe" proof.sh >&3
+        tar -cf - -C "$work/proof" brewmdm brewmdm-agent brewmdm-signer brewmdm-ubuntu-updater source-commit THIRD-PARTY-NOTICES verify bootstrap-probe -C "$PWD/.github/linux-observe" proof.sh >&3
     else
         swiftpm build -c release
     fi
@@ -151,6 +151,11 @@ test-notices:
 test-lifecycle:
     @python3 -B Packaging/ci/lifecycle_test.py
 
+# Exercise the Ubuntu security update solver, applier refusals and packaging boundaries.
+[group('check')]
+test-ubuntu-apply:
+    @python3 -B Packaging/ci/ubuntu-apply-test.py
+
 # Run the two-boot proof on one disposable hosted runner.
 [private]
 _ci-joined-lifecycle: test-lifecycle
@@ -184,11 +189,11 @@ privacy:
 
 # Run the complete local gate.
 [group('check')]
-check: fmt-check lint test policy-check manifest-check hygiene-check test-release test-notices test-lifecycle
+check: fmt-check lint test policy-check manifest-check hygiene-check test-release test-notices test-lifecycle test-ubuntu-apply
 
 # Run the fast local gate (no Swift): justfile format, policy tests, policy and hygiene checks.
 [group('check')]
-check-fast: fmt-check test policy-check hygiene-check test-release test-notices test-lifecycle
+check-fast: fmt-check test policy-check hygiene-check test-release test-notices test-lifecycle test-ubuntu-apply
 
 # CI-only entry points keep each job's executable step to one Just invocation.
 [private]
@@ -204,7 +209,7 @@ _ci-policy-python:
     test "$actual" = "Python $version"
 
 [private]
-_ci-host: fmt-check test policy-check hygiene-check test-release test-notices test-lifecycle
+_ci-host: fmt-check test policy-check hygiene-check test-release test-notices test-lifecycle test-ubuntu-apply
 
 # Stream only lint inputs; no runner paths, dependency checkouts or credentials enter the containers.
 [private]

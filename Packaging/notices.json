@@ -9,6 +9,7 @@
         "BrewMDMLinuxEnrolment.o",
         "BrewMDMLinuxEnrolmentHTTP.o",
         "BrewMDMLinuxSigner.o",
+        "BrewMDMLinuxUbuntuUpdater.o",
         "CBrewMDMLinuxSystem.o"
       ],
       "texts": {
@@ -17,10 +18,10 @@
       }
     },
     "brewmdm-agent-core": {
-      "version": "v0.1.48",
+      "version": "v0.1.49",
       "licence": "Apache-2.0",
       "location": "https://github.com/m7kni/brewmdm-agent-core.git",
-      "revision": "e46439565e25250b53b6d8b38c5db486a652ae28",
+      "revision": "6e53b85a97ffa849bbd70d5831bbe95dda644dd8",
       "inputs": [
         "BrewMDMBuild.o",
         "BrewMDMDeviceProof.o",
@@ -35,10 +36,10 @@
       }
     },
     "brewmdm-protocol": {
-      "version": "ee075a2b2a23df710dc88ac3f4813a5033c02d8d",
+      "version": "4d56f233acaa0124aa5ae044938b71155c57920d",
       "licence": "Apache-2.0",
       "location": "https://github.com/m7kni/brewmdm-protocol.git",
-      "revision": "ee075a2b2a23df710dc88ac3f4813a5033c02d8d",
+      "revision": "4d56f233acaa0124aa5ae044938b71155c57920d",
       "inputs": [
         "BrewMDMProtocol.o"
       ],
