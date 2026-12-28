@@ -133,6 +133,11 @@ the leading `v`, then run `gh workflow run ci.yml --ref main -f release_tag="$ta
 The retry replaces a partial set on the draft. The release stays private until all
 checks pass.
 
+A manual retry uses the tag's Swift runtime selector, notice generator, package
+build scripts and distribution images. Only the tests listed in
+`Packaging/ci/retry-harness.sh` come from the dispatch checkout. The first package
+release, `v0.1.1`, also keeps its original installer and lifecycle checks.
+
 The first tag, `v0.1.0`, stays source-only. It predates the third-party notices. CI rejects
 that tag and starts the first upgrade test with a locally built earlier version.
 
