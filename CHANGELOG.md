@@ -1,5 +1,17 @@
 # Changelog
 
+## [0.1.6](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.5...v0.1.6) (2026-12-28)
+
+
+### Features
+
+* report Ubuntu security updates with enrolled device facts ([#345](https://github.com/m7kni/brewmdm-linux-agent/issues/345)) ([1ea6fad](https://github.com/m7kni/brewmdm-linux-agent/commit/1ea6fad66d4f85a8a5246255a1a4e66da0fcdc52))
+
+
+### Bug Fixes
+
+* keep tagged runtime inputs on manual package retries ([#343](https://github.com/m7kni/brewmdm-linux-agent/issues/343)) ([82a4726](https://github.com/m7kni/brewmdm-linux-agent/commit/82a47262050a84bd0475f9c91dbb04ef82cc351e))
+
 ## [0.1.5](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.4...v0.1.5) (2026-12-27)
 
 
