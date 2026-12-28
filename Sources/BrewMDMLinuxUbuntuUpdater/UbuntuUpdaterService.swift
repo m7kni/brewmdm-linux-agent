@@ -85,7 +85,7 @@ package struct UbuntuUpdaterEngine: Sendable {
                 if !crashedEntries.isEmpty {
                     history = try locked.loadHistory()
                 }
-                let undelivered = try locked.undeliveredResults(history: history)
+                let undelivered = try locked.undeliveredResults(history: history, matching: trustSnapshot.identity)
                 return UbuntuUpdaterSnapshot(
                     runnerVersion: version,
                     switchState: switchState,

@@ -260,9 +260,19 @@ package struct UbuntuUpdaterStore: Sendable {
             try saveHistory(history)
         }
 
-        package func undeliveredResults(history: HistoryState) throws -> [UbuntuSecurityUpdateResultV1] {
+        package func undeliveredResults(
+            history: HistoryState,
+            matching identity: UbuntuUpdaterEnrolmentIdentity?
+        ) throws -> [UbuntuSecurityUpdateResultV1] {
+            guard let identity else { return [] }
             let pending = history.entries.values
-                .filter { $0.phase == .completed && !$0.deliveredToServer }
+                .filter {
+                    $0.phase == .completed
+                        && !$0.deliveredToServer
+                        && $0.instanceId == identity.instanceId
+                        && $0.deviceId == identity.deviceId
+                        && $0.deviceKeySha256 == identity.deviceKeySha256
+                }
                 .sorted { lhs, rhs in
                     let leftTime = lhs.finishedAt ?? 0
                     let rightTime = rhs.finishedAt ?? 0
@@ -273,7 +283,10 @@ package struct UbuntuUpdaterStore: Sendable {
             results.reserveCapacity(pending.count)
             for entry in pending {
                 let saved = try readResult(runId: entry.runId)
-                guard saved.runId == entry.runId, saved.requestDigest == entry.requestDigest else {
+                guard saved.runId == entry.runId,
+                    saved.requestDigest == entry.requestDigest,
+                    identity.matches(saved)
+                else {
                     throw StoreError.damaged
                 }
                 results.append(saved)

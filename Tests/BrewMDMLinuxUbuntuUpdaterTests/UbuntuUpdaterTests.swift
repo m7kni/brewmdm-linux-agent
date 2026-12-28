@@ -815,5 +815,36 @@ struct UbuntuUpdaterTests {
         try fixture.writeStopFile()
         #expect(inspector.render().contains("Local switch: disabled by stop file"))
     }
+
+    @Test("Re-enrolling with a new device identity hides undelivered results from the previous enrolment")
+    func reEnrolmentExcludesPreviousEnrolmentResults() throws {
+        let previous = try UpdaterFixture(enabled: true)
+        defer { previous.remove() }
+        let applier = TestApplier(mode: .succeed(rebootAfter: false))
+        let previousEngine = previous.engine(applier: applier, nowMs: { Self.nowMs })
+        let envelope = try previous.signedEnvelope(.init(runId: "55555555-5555-4555-8555-555555555560"))
+
+        guard case .result(let saved) = previousEngine.execute(envelope) else {
+            Issue.record("Expected succeeded result under previous enrolment")
+            return
+        }
+        #expect(previousEngine.status().undeliveredResults == [saved])
+
+        // Simulate "Start again": new device identity and enrolment sharing the surviving updater state dir.
+        let reEnrolled = try UpdaterFixture(enabled: true)
+        defer { reEnrolled.remove() }
+        #expect(previous.deviceKeySha256 != reEnrolled.deviceKeySha256)
+        let newEngine = UbuntuUpdaterEngine(
+            trustLoader: reEnrolled.trustLoader(),
+            store: UbuntuUpdaterStore(directory: previous.stateDir, owner: previous.owner),
+            applier: applier,
+            runnerVersion: { "0.1.6" },
+            rebootRequired: { false },
+            nowMilliseconds: { Self.nowMs }
+        )
+        let snapshot = newEngine.status()
+        #expect(snapshot.trustState == UbuntuSecurityUpdateVocabularyV1.trustStateReady)
+        #expect(snapshot.undeliveredResults.isEmpty)
+    }
 }
 #endif

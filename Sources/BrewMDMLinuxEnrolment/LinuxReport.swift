@@ -83,11 +83,11 @@ struct LinuxReport {
                 throw .reportNotSent
             }
         }
-        await runUbuntuUpdates(session: session)
+        await runUbuntuUpdates(device: device, session: session)
         guard report != nil else { throw .factsUnavailable }
     }
 
-    private func runUbuntuUpdates(session: KeptSession) async {
+    private func runUbuntuUpdates(device: DeviceEnrollmentBindingV5, session: KeptSession) async {
         guard let updateTransport = transport as? any UbuntuSecurityUpdateHTTPTransport else { return }
         let channel: any UbuntuUpdateChannelProtocol
         if let overrideChannel = ubuntuUpdateChannel {
@@ -102,9 +102,15 @@ struct LinuxReport {
         let assessmentDirectory = directory
         let assessmentOwner = owner
         let hostArchitecture = facts.deviceArchitecture
+        let enrolment = UbuntuUpdaterEnrolmentIdentity(
+            instanceId: device.instanceId,
+            deviceId: device.deviceId,
+            deviceKeySha256: device.deviceKeyFingerprint
+        )
         let updateRuntime = UbuntuUpdateRuntime(
             client: client,
             channel: channel,
+            enrolment: enrolment,
             assessment: {
                 guard let hostArchitecture else {
                     return UbuntuSecurityUpdateAssessmentV1(

@@ -9,6 +9,7 @@ import Foundation
 struct UbuntuUpdateRuntime: Sendable {
     let client: UbuntuSecurityUpdateClient
     let channel: any UbuntuUpdateChannelProtocol
+    let enrolment: UbuntuUpdaterEnrolmentIdentity
     let assessment: @Sendable () -> UbuntuSecurityUpdateAssessmentV1
 
     func run() async throws {
@@ -16,7 +17,7 @@ struct UbuntuUpdateRuntime: Sendable {
         let currentAssessment = assessment()
         try await client.uploadStatus(Self.statusReport(from: snapshot, assessment: currentAssessment))
 
-        for pending in snapshot.undeliveredResults {
+        for pending in snapshot.undeliveredResults where enrolment.matches(pending) {
             _ = try await client.uploadResult(pending)
             try channel.acknowledge(runId: pending.runId)
         }
@@ -29,8 +30,10 @@ struct UbuntuUpdateRuntime: Sendable {
         let reply = try channel.execute(opaqueEnvelope)
         switch reply {
         case .result(let result):
-            _ = try await client.uploadResult(result)
-            try channel.acknowledge(runId: result.runId)
+            if enrolment.matches(result) {
+                _ = try await client.uploadResult(result)
+                try channel.acknowledge(runId: result.runId)
+            }
         case .refusedWithoutResult:
             if let refreshed = try? channel.status() {
                 try? await client.uploadStatus(Self.statusReport(from: refreshed, assessment: currentAssessment))

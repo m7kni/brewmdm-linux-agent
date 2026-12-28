@@ -98,12 +98,21 @@ struct UbuntuUpdateRuntimeTests {
     private static let sampleKeyFingerprint = DeviceAuthenticationProtocolV2.encodeCanonicalBase64URL(
         Data(repeating: 5, count: 32))
 
-    private static func sampleResult(runId: String = "55555555-5555-4555-8555-555555555555") -> UbuntuSecurityUpdateResultV1 {
+    private static let activeEnrolment = UbuntuUpdaterEnrolmentIdentity(
+        instanceId: "11111111-1111-4111-8111-111111111111",
+        deviceId: "22222222-2222-4222-8222-222222222222",
+        deviceKeySha256: sampleDigest
+    )
+
+    private static func sampleResult(
+        runId: String = "55555555-5555-4555-8555-555555555555",
+        enrolment: UbuntuUpdaterEnrolmentIdentity = activeEnrolment
+    ) -> UbuntuSecurityUpdateResultV1 {
         UbuntuSecurityUpdateResultV1(
             runId: runId,
-            instanceId: "11111111-1111-4111-8111-111111111111",
-            deviceId: "22222222-2222-4222-8222-222222222222",
-            deviceKeySha256: sampleDigest,
+            instanceId: enrolment.instanceId,
+            deviceId: enrolment.deviceId,
+            deviceKeySha256: enrolment.deviceKeySha256,
             requestDigest: sampleDigest,
             outcome: UbuntuSecurityUpdateVocabularyV1.outcomeSucceeded,
             startedAt: 1_785_751_200_000,
@@ -148,6 +157,7 @@ struct UbuntuUpdateRuntimeTests {
         let runtime = UbuntuUpdateRuntime(
             client: client,
             channel: channel,
+            enrolment: Self.activeEnrolment,
             assessment: { UbuntuSecurityUpdateAssessmentV1(state: UbuntuSecurityUpdateVocabularyV1.assessmentStateStale) }
         )
 
@@ -186,6 +196,7 @@ struct UbuntuUpdateRuntimeTests {
         let runtime = UbuntuUpdateRuntime(
             client: client,
             channel: channel,
+            enrolment: Self.activeEnrolment,
             assessment: {
                 UbuntuSecurityUpdateAssessmentV1(state: UbuntuSecurityUpdateVocabularyV1.assessmentStateUnavailable)
             }
@@ -325,6 +336,58 @@ struct UbuntuUpdateRuntimeTests {
         }
         _ = serverDone.wait(timeout: .now() + 5)
         #expect(!receivedRequest.withLock { $0 })
+    }
+
+    @Test("Relay ignores undelivered results from a previous enrolment and still fetches new work")
+    func relayIgnoresPreviousEnrolmentPendingResultsAndFetchesWork() async throws {
+        let previousEnrolment = UbuntuUpdaterEnrolmentIdentity(
+            instanceId: "99999999-9999-4999-8999-999999999999",
+            deviceId: "88888888-8888-4888-8888-888888888888",
+            deviceKeySha256: Self.sampleKeyFingerprint
+        )
+        let staleResult = Self.sampleResult(
+            runId: "55555555-5555-4555-8555-555555555570",
+            enrolment: previousEnrolment
+        )
+        let currentResult = Self.sampleResult(
+            runId: "55555555-5555-4555-8555-555555555571",
+            enrolment: Self.activeEnrolment
+        )
+        let newWorkResult = Self.sampleResult(
+            runId: "55555555-5555-4555-8555-555555555572",
+            enrolment: Self.activeEnrolment
+        )
+        let snapshot = UbuntuUpdaterSnapshot(
+            runnerVersion: "0.1.6",
+            switchState: UbuntuSecurityUpdateVocabularyV1.switchStateEnabled,
+            trustState: UbuntuSecurityUpdateVocabularyV1.trustStateReady,
+            keyEpoch: 1,
+            keyFingerprint: Self.sampleKeyFingerprint,
+            lastRefusal: nil,
+            rebootRequired: false,
+            undeliveredResults: [staleResult, currentResult]
+        )
+        let channel = StubUpdaterChannel(snapshot: snapshot, executeReply: .result(newWorkResult))
+        let transport = StubUbuntuTransport()
+        let opaqueWork = Data("opaque-envelope-for-new-enrolment".utf8)
+        await transport.setNextWork(opaqueWork)
+        let session = try StubSessionAcquirer()
+        let client = UbuntuSecurityUpdateClient(sessionAcquirer: session, transport: transport, sleep: { _ in })
+        let runtime = UbuntuUpdateRuntime(
+            client: client,
+            channel: channel,
+            enrolment: Self.activeEnrolment,
+            assessment: { UbuntuSecurityUpdateAssessmentV1(state: UbuntuSecurityUpdateVocabularyV1.assessmentStateStale) }
+        )
+
+        try await runtime.run()
+
+        let uploaded = await transport.uploadedResults
+        #expect(uploaded == [currentResult, newWorkResult])
+        #expect(!uploaded.contains(where: { $0.runId == staleResult.runId }))
+        #expect(await transport.workFetchCount == 1)
+        #expect(channel.state.withLock { $0.executedEnvelopes } == [opaqueWork])
+        #expect(channel.state.withLock { $0.ackedRunIds } == [currentResult.runId, newWorkResult.runId])
     }
 }
 #endif

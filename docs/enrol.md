@@ -175,6 +175,7 @@ advisory. The executor refuses operations while a lock is assigned.
 | `/var/lib/brewmdm` | The signed enrolment and, for new enrolments, the local fingerprint in `machine-origin.v1` |
 | `/var/lib/brewmdm-identity` | The [device key](packages.md#the-device-key-signer), which only root can read |
 | `/var/lib/brewmdm-report` | The prepared report and its upload attempt, retained across restarts |
+| `/var/lib/brewmdm-ubuntu-updater` | Ubuntu 24.04 security update replay history and retained results, which only root can read |
 | `/run/brewmdm-report` | The last observation, until the next one or a restart |
 | `/run/brewmdm-enrolment` | The token, which only root can read, until the enrolment ends |
 
@@ -195,7 +196,9 @@ to another server, or when an interrupted enrolment used its token. It gives the
 
    ```sh
    sudo systemctl stop brewmdm-report.timer brewmdm-report.service brewmdm-agent.service brewmdm-signer.service
+   sudo systemctl stop brewmdm-ubuntu-updater.socket brewmdm-ubuntu-updater.service 2>/dev/null || true
    sudo rm -r /var/lib/brewmdm /var/lib/brewmdm-identity /var/lib/brewmdm-report
+   sudo rm -rf /var/lib/brewmdm-ubuntu-updater
    sudo truncate --no-create -s 0 /run/brewmdm-report/snapshot.json
    ```
 

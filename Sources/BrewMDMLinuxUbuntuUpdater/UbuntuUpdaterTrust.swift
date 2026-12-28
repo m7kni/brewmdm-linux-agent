@@ -36,20 +36,42 @@ package enum UbuntuUpdaterSwitch {
     }
 }
 
+/// Active verified host enrolment identity used to scope retained update results.
+package struct UbuntuUpdaterEnrolmentIdentity: Equatable, Sendable {
+    package var instanceId: String
+    package var deviceId: String
+    package var deviceKeySha256: String
+
+    package init(instanceId: String, deviceId: String, deviceKeySha256: String) {
+        self.instanceId = instanceId
+        self.deviceId = deviceId
+        self.deviceKeySha256 = deviceKeySha256
+    }
+
+    package func matches(_ result: UbuntuSecurityUpdateResultV1) -> Bool {
+        result.instanceId == instanceId
+            && result.deviceId == deviceId
+            && result.deviceKeySha256 == deviceKeySha256
+    }
+}
+
 /// Resolved server signing key and host identity trust anchor for the root updater.
 package struct UbuntuUpdaterTrustSnapshot: Equatable, Sendable {
     package var trustState: String
     package var trust: UbuntuSecurityUpdateTrustV1?
     package var keyFingerprint: String?
+    package var identity: UbuntuUpdaterEnrolmentIdentity?
 
     package init(
         trustState: String,
         trust: UbuntuSecurityUpdateTrustV1? = nil,
-        keyFingerprint: String? = nil
+        keyFingerprint: String? = nil,
+        identity: UbuntuUpdaterEnrolmentIdentity? = nil
     ) {
         self.trustState = trustState
         self.trust = trust
         self.keyFingerprint = keyFingerprint
+        self.identity = identity
     }
 }
 
@@ -172,20 +194,29 @@ package struct UbuntuUpdaterTrustLoader: Sendable {
     }
 
     private func loadPolicyRoot(settingsFD: Int32, identity: VerifiedIdentity) -> UbuntuUpdaterTrustSnapshot {
+        let enrolmentIdentity = UbuntuUpdaterEnrolmentIdentity(
+            instanceId: identity.device.instanceId,
+            deviceId: identity.device.deviceId,
+            deviceKeySha256: identity.deviceKeySha256
+        )
         do {
             guard
                 let bytes = try UbuntuUpdaterFiles.readRegular(
                     Self.policyRootName, in: settingsFD, owner: rootOwner, forbidden: 0o7022,
                     limit: Int(ScriptWorkLimitsV1.policyRootBytes))
             else {
-                return UbuntuUpdaterTrustSnapshot(trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyInvalid)
+                return UbuntuUpdaterTrustSnapshot(
+                    trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyInvalid,
+                    identity: enrolmentIdentity)
             }
             let root = try ScriptWorkProtocolV1.decodePolicyRoot(bytes)
             guard root.signingKeyEpoch >= 1,
                 root.origin == identity.origin.url.absoluteString,
                 root.instanceId == identity.device.instanceId
             else {
-                return UbuntuUpdaterTrustSnapshot(trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyInvalid)
+                return UbuntuUpdaterTrustSnapshot(
+                    trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyInvalid,
+                    identity: enrolmentIdentity)
             }
             let fingerprint = try UbuntuSecurityUpdateProtocolV1.deviceKeySHA256(publicKey: root.publicKey)
             let trust = UbuntuSecurityUpdateTrustV1(
@@ -198,24 +229,36 @@ package struct UbuntuUpdaterTrustLoader: Sendable {
             return UbuntuUpdaterTrustSnapshot(
                 trustState: UbuntuSecurityUpdateVocabularyV1.trustStateReady,
                 trust: trust,
-                keyFingerprint: fingerprint
+                keyFingerprint: fingerprint,
+                identity: enrolmentIdentity
             )
         } catch {
-            return UbuntuUpdaterTrustSnapshot(trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyInvalid)
+            return UbuntuUpdaterTrustSnapshot(
+                trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyInvalid,
+                identity: enrolmentIdentity)
         }
     }
 
     private func loadPolicyBootstrap(settingsFD: Int32, identity: VerifiedIdentity) -> UbuntuUpdaterTrustSnapshot {
+        let enrolmentIdentity = UbuntuUpdaterEnrolmentIdentity(
+            instanceId: identity.device.instanceId,
+            deviceId: identity.device.deviceId,
+            deviceKeySha256: identity.deviceKeySha256
+        )
         do {
             guard
                 let bytes = try UbuntuUpdaterFiles.readRegular(
                     Self.policyBootstrapName, in: settingsFD, owner: rootOwner, forbidden: 0o7022,
                     limit: EffectivePolicyV2Generated.outerIngressBytes)
             else {
-                return UbuntuUpdaterTrustSnapshot(trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyMissing)
+                return UbuntuUpdaterTrustSnapshot(
+                    trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyMissing,
+                    identity: enrolmentIdentity)
             }
             guard let expectedEpoch = identity.device.expectedPolicyKeyEpoch, expectedEpoch >= 1 else {
-                return UbuntuUpdaterTrustSnapshot(trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyInvalid)
+                return UbuntuUpdaterTrustSnapshot(
+                    trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyInvalid,
+                    identity: enrolmentIdentity)
             }
             let decoded = try EffectivePolicyProtocolV2.decodeBootstrap(from: bytes)
             let context = PolicyTrustBootstrapContextV2(
@@ -238,10 +281,13 @@ package struct UbuntuUpdaterTrustLoader: Sendable {
             return UbuntuUpdaterTrustSnapshot(
                 trustState: UbuntuSecurityUpdateVocabularyV1.trustStateReady,
                 trust: trust,
-                keyFingerprint: fingerprint
+                keyFingerprint: fingerprint,
+                identity: enrolmentIdentity
             )
         } catch {
-            return UbuntuUpdaterTrustSnapshot(trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyInvalid)
+            return UbuntuUpdaterTrustSnapshot(
+                trustState: UbuntuSecurityUpdateVocabularyV1.trustStateKeyInvalid,
+                identity: enrolmentIdentity)
         }
     }
 
