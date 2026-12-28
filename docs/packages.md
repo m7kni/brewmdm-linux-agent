@@ -235,6 +235,23 @@ Only a complete scan contains an `updates` list. The JSON includes `localPreview
 change. Eligibility describes the candidate and local package state. The command neither simulates
 an installation nor changes packages, and it sends nothing to the server.
 
+### Read a report in the console
+
+Open the enrolled device and choose **Inventory**. **Ubuntu security updates** lists
+the Debian package name and architecture, installed version, security candidate and
+eligibility. A held or blocked package can still have a security update. Check the
+observation time separately from the Homebrew inventory time.
+
+Only a fresh, complete scan with an empty list means no updates. A report from an
+older agent has no assessment. If the assessment is unavailable, check the journal
+for `brewmdm-ubuntu-updates.service`. A result becomes stale when the signed index
+expires or the observation is more than two hours old. A report with more than
+1,024 candidates is unavailable. The agent never sends a partial list.
+
+This reporting path covers Ubuntu 24.04 on amd64 and arm64. Other releases and RPM
+packages keep their existing inventory reports. No report refreshes APT, installs
+an update or authorises an installation.
+
 ## The device key signer
 
 The package installs `brewmdm-signer.service`. It starts with the agent service when you
@@ -278,6 +295,13 @@ If a control plane build has expired, choose **Actions → CI → Run workflow**
 64 lowercase hexadecimal digits. Both architectures must be able to pull that digest.
 A tag alone is refused. Leave the field empty to use the checked-in pin. The override
 applies to this manual run only. Update the pin for subsequent push and pull request runs.
+
+To check Ubuntu reporting, supply a control plane image that accepts Linux device
+facts v5 and select `prove_ubuntu_updates`. Before enrolment, the test puts the
+release version of the `jq` Debian package on each disposable Ubuntu 24.04 runner.
+It compares the newer security candidate from APT with the inventory response and
+the visible console before and after reconnecting. The installed package database
+must stay unchanged throughout both reports.
 
 ## Operate the service
 

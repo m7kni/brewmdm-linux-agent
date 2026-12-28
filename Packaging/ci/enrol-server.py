@@ -269,6 +269,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return
         self.note(
             step="facts",
+            revision=facts["hashRevision"],
+            updates=facts.get("ubuntuSecurityUpdates", {}).get("state"),
             machine=[system["distributionId"], system["version"], system["kernelRelease"], facts["hardware"]["architecture"]],
         )
         collected = facts["collectedAt"]

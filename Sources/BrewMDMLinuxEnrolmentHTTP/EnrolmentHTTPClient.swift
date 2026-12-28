@@ -175,7 +175,7 @@ extension EnrolmentHTTPClient: FormulaTransport {
 
     package func deviceFacts(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
         try await report(
-            body, to: "/agent/v1/device-facts", headers: Self.authority(credential), limit: Int(DeviceFactsLimitsV1.outerIngressBytes))
+            body, to: "/agent/v1/device-facts", headers: Self.authority(credential), limit: Int(DeviceFactsLimitsV5.outerIngressBytes))
     }
 
     private static func authority(_ credential: DeviceSessionCredential) -> [String: String] {

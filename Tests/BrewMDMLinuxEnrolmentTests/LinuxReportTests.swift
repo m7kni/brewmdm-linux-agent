@@ -407,6 +407,90 @@ struct LinuxReportTests {
         #expect(try await machine.report(bytes: bytes, to: server) == .enrolled)
     }
 
+    private func stageUpdates(_ machine: Machine, replacement: (String, String)? = nil, mode: mode_t = 0o640) throws {
+        let directory = machine.root + "/report"
+        try #require(mkdir(directory, 0o750) == 0 || errno == EEXIST)
+        let file = directory + "/" + UbuntuSecurityAssessment.name
+        var preview = """
+            {"schemaRevision":"brewmdm.native-updates/v1","localPreview":true,"state":"complete","distribution":"ubuntu",
+            "release":"24.04","ecosystem":"deb","architecture":"amd64","observedAt":"2026-08-03T09:59:30Z",
+            "indexDate":"2026-08-02T12:00:00Z","indexExpiresAt":"2026-08-04T12:00:00Z","reason":"local detail",
+            "updates":[{"name":"jq","architecture":"amd64","installed":"1.7.1-3build1","candidate":"1.7.1-3ubuntu0.1",
+            "origin":"Ubuntu","suite":"noble-security","component":"main","eligibility":"held","reason":"held by dpkg"}]}
+            """
+        if let replacement { preview = preview.replacingOccurrences(of: replacement.0, with: replacement.1) }
+        try Data(preview.utf8).write(to: URL(fileURLWithPath: file))
+        try #require(chmod(file, mode) == 0)
+    }
+
+    @Test("An enrolled host reports a bounded native assessment on the inventory session and retries the original bytes")
+    func ubuntuUpdates() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        try stageUpdates(machine)
+        await server.loseNextFactsAnswer()
+        #expect(try await machine.report(observation(minute: 0, homebrew: "7.0.0"), to: server) == .enrolled)
+        let reports = await server.facts
+        try #require(reports.count == 2)
+        #expect(reports[0] == reports[1])
+        #expect(await server.readers == ["1"])
+        let result = try DeviceFactsProtocolV5.decode(reports[0]).ubuntuSecurityUpdates
+        #expect(result.observedAt == "2026-08-03T09:59:30Z")
+        #expect(result.updates == [.init(name: "jq", architecture: "amd64", installed: "1.7.1-3build1", candidate: "1.7.1-3ubuntu0.1", eligibility: "held")])
+        let json = try #require(String(data: reports[0], encoding: .utf8))
+        #expect(!json.contains("reason"))
+    }
+
+    @Test("A failed collector, a writable preview or inconsistent evidence cannot report a clean host")
+    func unusableUpdates() async throws {
+        let (machine, server) = try await enrolledMachine()
+        defer { machine.remove() }
+        let examples = [
+            ("ubuntu", "other"), ("24.04", "22.04"), ("amd64", "arm64"), ("noble-security", "noble-updates"),
+            ("Ubuntu", "Other"), ("complete", "failed"), ("09:59:30", "10:00:01"),
+        ]
+        for (index, pair) in examples.enumerated() {
+            try stageUpdates(machine, replacement: pair)
+            #expect(try await machine.report(observation(minute: index, homebrew: "7.0.0"), to: server) == .enrolled)
+            let body = try #require(await server.facts.last)
+            #expect(try DeviceFactsProtocolV5.decode(body).ubuntuSecurityUpdates == .init(state: "unavailable"))
+        }
+        try stageUpdates(machine, mode: 0o660)
+        #expect(try await machine.report(observation(minute: 9, homebrew: "7.0.0"), to: server) == .enrolled)
+        let writable = try #require(await server.facts.last)
+        #expect(try DeviceFactsProtocolV5.decode(writable).ubuntuSecurityUpdates == .init(state: "unavailable"))
+        try stageUpdates(machine, replacement: ("09:59:30", "07:59:59"))
+        #expect(try await machine.report(observation(minute: 10, homebrew: "7.0.0"), to: server) == .enrolled)
+        let stale = try #require(await server.facts.last)
+        #expect(try DeviceFactsProtocolV5.decode(stale).ubuntuSecurityUpdates == .init(state: "stale"))
+    }
+
+    @Test("Only explicit schema and size rejections allow the original Linux report")
+    func legacyServer() async throws {
+        for (code, reason, allowed) in [
+            (400, "invalid-request", true), (413, "request-too-large", true), (400, "collected-at-in-future", false),
+            (403, "forbidden", false), (409, "device-facts-conflict", false),
+        ] {
+            let (machine, server) = try await enrolledMachine()
+            defer { machine.remove() }
+            try stageUpdates(machine)
+            await server.rejectNextFacts(code, reason)
+            let outcome = try await machine.report(observation(minute: 0, homebrew: "7.0.0"), to: server)
+            let reports = await server.facts
+            try #require(reports.count == (allowed ? 2 : 1))
+            let full = try DeviceFactsProtocolV5.decode(reports[0])
+            if allowed {
+                #expect(outcome == .enrolled)
+                guard case .linux(let old) = try DeviceFactsProtocolV3.decode(reports[1]) else { throw AgentOutcome.unusableObservation }
+                #expect(full.collectedAt == old.collectedAt)
+                #expect(full.operatingSystem == old.operatingSystem)
+                #expect(full.hardware == old.hardware)
+            } else {
+                #expect(outcome == .factsNotConfirmed)
+            }
+        }
+    }
+
     @Test("The agent sends what the server's own test accepts")
     func sendsTheSharedMessages() async throws {
         let (machine, server) = try await enrolledMachine(security: LinuxKernelSecurity())
@@ -688,6 +772,8 @@ private actor ReportServer: LinuxReportTransport {
     private var inventoryUnavailable = false
     private var factsUnavailable = false
     func failFacts() { factsUnavailable = true }
+    private var rejection: (Int, String)?
+    func rejectNextFacts(_ code: Int, _ reason: String) { rejection = (code, reason) }
     private var factsTimeout = false
     func failInventory(_ value: Bool) { inventoryUnavailable = value }
     func timeoutNextFacts() { factsTimeout = true }
@@ -774,6 +860,10 @@ private actor ReportServer: LinuxReportTransport {
     func deviceFacts(body: Data, credential: DeviceSessionCredential) async throws -> DeviceHTTPResponse {
         guard isCurrent(credential) else { return try answer(401, [:]) }
         facts.append(body)
+        if let (code, reason) = rejection {
+            rejection = nil
+            return try answer(code, ["error": reason])
+        }
         if factsUnavailable { return try answer(500, [:]) }
         if factsTimeout {
             factsTimeout = false

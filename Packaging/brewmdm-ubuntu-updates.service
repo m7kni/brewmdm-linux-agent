@@ -1,0 +1,46 @@
+[Unit]
+Description=BrewMDM offline Ubuntu security update assessment
+ConditionPathExists=/var/lib/brewmdm/enrolment-binding.v5
+# Only write into the file provisioned by tmpfiles.
+ConditionPathExists=/run/brewmdm-report/ubuntu-updates.json
+ConditionPathIsSymbolicLink=!/run/brewmdm-report/ubuntu-updates.json
+
+[Service]
+Type=oneshot
+User=brewmdm
+Group=brewmdm
+ExecStart=/usr/bin/brewmdm updates --json
+# Stale indexes, an unsupported release and available updates are valid assessments.
+SuccessExitStatus=3 4 10
+StandardInput=null
+# The service manager discards the previous result before executing the collector.
+StandardOutput=truncate:/run/brewmdm-report/ubuntu-updates.json
+StandardError=journal
+TimeoutStartSec=90s
+TimeoutStopSec=5s
+UMask=0077
+LimitCORE=0
+NoNewPrivileges=yes
+CapabilityBoundingSet=
+PrivateDevices=yes
+PrivateIPC=yes
+PrivateNetwork=yes
+PrivateTmp=yes
+ProtectHome=yes
+ProtectSystem=strict
+InaccessiblePaths=-/run/brewmdm-identity -/var/lib/brewmdm-identity -/var/lib/brewmdm -/var/lib/brewmdm-report -/run/brewmdm-enrolment -/run/brewmdm-formula -/run/brewmdm-inspect
+ProtectClock=yes
+ProtectHostname=yes
+ProtectKernelLogs=yes
+ProtectKernelModules=yes
+ProtectKernelTunables=yes
+ProtectControlGroups=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+RestrictAddressFamilies=AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+SystemCallArchitectures=native
+SystemCallErrorNumber=EPERM
+SystemCallFilter=@system-service

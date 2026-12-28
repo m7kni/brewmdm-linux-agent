@@ -11,7 +11,7 @@ fi
 at() { echo "enrol proof failed at line $*" >&2; }
 journal() {
     journalctl -u brewmdm-signer.service -u brewmdm-agent.service -u brewmdm-report.service \
-        -u brewmdm-enrol-server.service -n "$1" --no-pager >&2
+        -u brewmdm-ubuntu-updates.service -u brewmdm-enrol-server.service -n "$1" --no-pager >&2
 }
 # Only the script itself reports: a trap in a subshell would write into the output that the script checks.
 trap 'if ((BASH_SUBSHELL == 0)); then at "$LINENO" "${BASH_LINENO[@]}"; journal 200; fi' ERR
@@ -42,6 +42,10 @@ daemon=brewmdm-agent.service
 binding=/var/lib/brewmdm/enrolment-binding.v5
 request=/run/brewmdm-enrolment/request.json
 observation=/run/brewmdm-report/snapshot.json
+updates=/run/brewmdm-report/ubuntu-updates.json
+collector=brewmdm-ubuntu-updates.service
+# Manual publication retries exercise the original installers.
+if [[ $(dpkg-query -W -f='${Version}' brewmdm) == 0.1.[12345] ]]; then collector=; fi
 host=mdm.example.test
 package=$(realpath "$1")
 work=$(mktemp -d)
@@ -256,6 +260,10 @@ echo '== Without an enrolment nothing is observed or sent'
 systemctl start brewmdm-report.service
 same "$(systemctl show brewmdm-report.service -p ConditionResult --value)" no
 same "$(stat -c '%U:%G %a %s' "$observation")" 'root:brewmdm 640 0'
+if [[ -n $collector ]]; then
+    same "$(systemctl show "$collector" -p ConditionResult --value)" no
+    same "$(stat -c '%U:%G %a %s' "$updates")" 'root:brewmdm 640 0'
+fi
 quiet
 # The package's timer runs already. From here only this script asks for a report.
 same "$(systemctl is-active brewmdm-report.timer)" active
@@ -289,9 +297,25 @@ echo '== Before the first report, the status starts no service and sends nothing
 same "$(systemctl show "$daemon" -p ExecMainStatus --value)" 0
 status_is_local
 same "$(steps)" "$enrolled"
-# The enrolment asked for the first report, which has observed nothing yet.
+# The report is queued until the offline collector finishes. The hold keeps
+# the Homebrew observation from starting while we inspect the result.
+for _ in $(seq 210); do
+    if [[ $(systemctl show brewmdm-report.service -p ActiveState --value) == activating ]]; then break; fi
+    sleep 0.5
+done
 same "$(systemctl show brewmdm-report.service -p ActiveState --value)" activating
 same "$(stat -c '%s' "$observation")" 0
+if [[ -n $collector ]]; then
+    same "$(stat -c '%U:%G %a %h' "$updates")" 'root:brewmdm 640 1'
+    runuser -u brewmdm -- /usr/bin/python3 -I -c '
+import json, sys
+result = json.load(open(sys.argv[1]))
+assert (result["distribution"], result["release"]) == ("ubuntu", "24.04")
+assert result["state"] == "complete", result["reason"]
+assert isinstance(result["updates"], list)
+' "$updates"
+    if runuser -u nobody -- test -r "$updates"; then differs 'Every account can read the update assessment'; fi
+fi
 
 echo '== The enrolment starts the first report, which is stored once although its answer is lost'
 touch /run/brewmdm-proof-go
@@ -304,6 +328,15 @@ same "$(packages)" hello
 machine=$(. /etc/os-release && echo "$ID $VERSION_ID $(uname -r) $(uname -m | sed s/aarch64/arm64/)")
 sent=$(python3 -c 'import json, sys; print(*[value for line in open(sys.argv[1]) for value in json.loads(line).get("machine", [])])' "$log")
 same "$sent" "$machine"
+assert_assessment() {
+    python3 -c '
+import json, sys
+fact, = [item for item in map(json.loads, open(sys.argv[1])) if item["step"] == "facts"]
+assert fact["revision"] == "brewmdm.device-facts/v5"
+assert fact["updates"] == sys.argv[2], fact["updates"]
+' "$log" "$1"
+}
+if [[ -n $collector ]]; then assert_assessment complete; fi
 same "$(stat -c '%U:%G %a' "$observation")" 'root:brewmdm 640'
 if runuser -u nobody -- cat "$observation" >/dev/null 2>&1; then
     echo 'Every account can read the observation' >&2
@@ -332,10 +365,27 @@ status_is_local
 echo '== Online again, with a new signer process, the same device reports the change once'
 serve
 systemctl restart "$signer"
+if [[ -n $collector ]]; then
+    echo '== A failed collector discards its previous assessment and inventory still reports'
+    holds test -s "$updates"
+    override=/run/systemd/system/$collector.d
+    mkdir "$override"
+    printf '%s\n' '[Service]' 'ExecStart=' 'ExecStart=/usr/bin/false' >"$override/fail.conf"
+    systemctl daemon-reload
+fi
 systemctl start brewmdm-report.service
 reported
 same "$(steps)" 'reader-1 session inventory-lost inventory-repeated facts'
 same "$(packages)" ''
+if [[ -n $collector ]]; then
+    assert_assessment unavailable
+    same "$(systemctl show "$collector" -p Result --value)" exit-code
+    same "$(stat -c '%s' "$updates")" 0
+    rm "$override/fail.conf"
+    rmdir "$override"
+    systemctl daemon-reload
+    systemctl reset-failed "$collector"
+fi
 
 echo '== The status does not need the signer, and the enrolment is kept'
 : >"$log"

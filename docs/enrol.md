@@ -44,7 +44,13 @@ Keep the existing enrolment.
 ## Reports
 
 A device reports as soon as it is enrolled and then once an hour, at a minute of its own.
-`brewmdm-report.timer` starts the two steps, which run in separate services:
+On Ubuntu 24.04, `brewmdm-ubuntu-updates.service` runs first as the unprivileged
+`brewmdm` account without network access. It checks cached APT indexes for
+[security updates](packages.md#check-for-ubuntu-security-updates). If the check
+fails, inventory reporting continues. The daemon sends the assessment with device
+facts. A server that rejects the new format can still receive the original facts.
+
+`brewmdm-report.timer` starts the two reporting steps in separate services:
 
 1. `brewmdm-report.service` makes the [observation](observe.md) as the `brewmdm` account. It runs Homebrew
    and has no network. It leaves the result in `/run/brewmdm-report`, which only root and the `brewmdm`

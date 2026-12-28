@@ -7,6 +7,15 @@ trap 'rm -rf -- "$work"' EXIT
 source=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 commit=$(git -C "$source" rev-parse --verify HEAD)
 bash "$source/ci/scriptlets-test.sh"
+version=${BREWMDM_RELEASE_TAG:-v0.0.2}
+version=${version#v}
+# Manual retries pair the current tests with the tag's files and recipes.
+collector=(brewmdm-ubuntu-updates.service ubuntu-updates.conf)
+prove_updates=1
+if [[ $version == 0.1.[2345] ]]; then
+    collector=()
+    prove_updates=0
+fi
 
 # Exercise the hosted recipe without privilege or machine changes. Model sudo dropping
 # the image unless asked to keep it. An invalid override must fail before sudo.
@@ -15,6 +24,10 @@ bash "$source/ci/scriptlets-test.sh"
     mkdir "$work/bin"
     cat >"$work/bin/sudo" <<'EOF'
 #!/bin/bash
+if [[ ${BREWMDM_PROOF_UBUNTU_UPDATES:-0} == 1 && ",${1#--preserve-env=}," != *,BREWMDM_PROOF_UBUNTU_UPDATES,* ]]; then
+    echo 'Joined proof lost the Ubuntu assessment check' >&2
+    exit 1
+fi
 case ",${1#--preserve-env=}," in
     *,BREWMDM_PROOF_SERVER_IMAGE,*) echo "${BREWMDM_PROOF_SERVER_IMAGE:-default}" ;;
     *) echo default ;;
@@ -25,7 +38,7 @@ EOF
     image=registry.example.test/control-plane:fixture
     pinned="$image@sha256:$(printf '%064d' 1)"
     test "$(BREWMDM_PROOF_SERVER_IMAGE='' just _ci-systemd test.deb)" = default
-    if [[ $(BREWMDM_PROOF_SERVER_IMAGE="$pinned" just _ci-systemd test.deb) != "$pinned" ]]; then
+    if [[ $(BREWMDM_PROOF_UBUNTU_UPDATES="$prove_updates" BREWMDM_PROOF_SERVER_IMAGE="$pinned" just _ci-systemd test.deb) != "$pinned" ]]; then
         echo 'Joined proof lost the requested control plane digest' >&2
         exit 1
     fi
@@ -80,8 +93,6 @@ fi
 # The base images fetch only distro tooling during setup. All lifecycle
 # scenarios then run with no network, on the same native CPU as the build.
 machine=$(uname -m)
-version=${BREWMDM_RELEASE_TAG:-v0.0.2}
-version=${version#v}
 previous=${BREWMDM_PREVIOUS_TAG:-}
 mkdir "$work/packages"
 if [[ -n "$previous" ]]; then
@@ -132,7 +143,7 @@ for venue in deb rpm deb-resolute; do
         fi
         tar -cf - -C "$work" runtime packages -C "$work/input" brewmdm brewmdm-agent brewmdm-signer \
             -C "$source" build.sh brewmdm-launcher brewmdm-tar brewmdm.service brewmdm-formula.service brewmdm-inspect.service brewmdm-agent.service brewmdm-signer.service brewmdm-report.service brewmdm-report.timer brewmdm.conf brewmdm-tmpfiles.conf deb-postinst deb-prerm brewmdm.spec \
-            'brewmdm-refresh@.service' 'brewmdm-refresh@.timer' brewmdm-refresh-cache brewmdm-refresh-timer updates.py \
+            'brewmdm-refresh@.service' 'brewmdm-refresh@.timer' brewmdm-refresh-cache brewmdm-refresh-timer updates.py "${collector[@]}" \
             -C "$source/ci" lifecycle.sh brew.fixture local.conf.fixture updates-test.py \
             | docker run --rm -i --pull=never --network none --security-opt no-new-privileges \
                 --entrypoint /bin/bash "$image" -euo pipefail -c '

@@ -3,6 +3,7 @@
 
     console.py token    make a token that enrols Linux devices, and print it
     console.py devices  print what the console and its API say about every device
+    console.py ubuntu   also check the Ubuntu security updates in Inventory
 """
 
 import base64
@@ -34,6 +35,11 @@ return {packages, observed: observed.querySelector('time').dateTime}"""
 FACTS = """const facts = Object.fromEntries([...document.querySelectorAll('dt')].map(
     (term) => [term.textContent.trim(), term.parentElement.querySelector('dd')?.textContent.trim()]))
 return 'Kernel' in facts && 'Apple security posture' in facts ? facts : null"""
+UPDATES = """const section = document.querySelector('section[aria-label="Ubuntu security updates"]')
+const observed = section?.querySelector('time[datetime]')
+if (!observed?.checkVisibility()) return null
+const rows = [...section.querySelectorAll('tbody tr')].filter(row => row.checkVisibility())
+return {observed: observed.dateTime, rows: rows.map(row => [...row.cells].map(cell => cell.innerText.trim()))}"""
 FACT_NAMES = (
     "Platform",
     "Homebrew prefix",
@@ -114,7 +120,29 @@ def milliseconds(value):
     return f"{whole}.{fraction.ljust(3, '0')}Z"
 
 
-def devices(browser):
+def ubuntu_updates(browser, device_id):
+    report = api(browser, "GET", f"/api/v1/devices/{device_id}/facts")
+    facts = report["facts"]
+    if report["deviceId"] != device_id or facts["hashRevision"] != "brewmdm.device-facts/v5":
+        sys.exit("Missing Linux device facts v5 for the enrolled device")
+    assessment = facts["ubuntuSecurityUpdates"]
+    if assessment["state"] != "complete":
+        sys.exit(f"Expected a complete Ubuntu security assessment, got {assessment['state']}")
+    expected = [
+        [row["name"], row["architecture"], row["installed"], row["candidate"], row["eligibility"].capitalize()]
+        for row in assessment["updates"]
+    ]
+    shown = browser.wait(UPDATES)
+    if shown["observed"] != assessment["observedAt"] or sorted(shown["rows"]) != sorted(expected):
+        sys.exit("The Ubuntu security updates in Inventory differ from this device's report")
+    print("page Ubuntu observed:", shown["observed"])
+    # The host independently checks the release version and security candidate for this fixture.
+    for row in shown["rows"]:
+        if row[0] == "jq":
+            print("page Ubuntu update:", *row)
+
+
+def devices(browser, *, ubuntu=False):
     found = api(browser, "GET", "/api/v1/devices")["items"]
     print("devices:", len(found))
     for device in found:
@@ -137,6 +165,8 @@ def devices(browser):
                 sys.exit(f"No capacity shown for {label}")
         for name in FACT_NAMES:
             print(f"page {name}:", facts.get(name))
+        if ubuntu:
+            ubuntu_updates(browser, device["id"])
 
 
 SIGN_IN = """const link = [...document.querySelectorAll('a, button')].find(
@@ -157,4 +187,4 @@ def signed_in(action):
 
 
 if __name__ == "__main__":
-    signed_in({"token": token, "devices": devices}[sys.argv[1]])
+    signed_in({"token": token, "devices": devices, "ubuntu": lambda browser: devices(browser, ubuntu=True)}[sys.argv[1]])

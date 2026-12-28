@@ -10,6 +10,9 @@ unit=/usr/lib/systemd/system/brewmdm.service
 signer_unit=/usr/lib/systemd/system/brewmdm-signer.service
 agent_unit=/usr/lib/systemd/system/brewmdm-agent.service
 report_unit=/usr/lib/systemd/system/brewmdm-report.service
+updates_unit=/usr/lib/systemd/system/brewmdm-ubuntu-updates.service
+updates_dropin=$report_unit.d/ubuntu-updates.conf
+updates_file=/run/brewmdm-report/ubuntu-updates.json
 worker_unit=/usr/lib/systemd/system/brewmdm-formula.service
 inspect_unit=/usr/lib/systemd/system/brewmdm-inspect.service
 report_timer=/usr/lib/systemd/system/brewmdm-report.timer
@@ -63,6 +66,37 @@ check_version() {
     grep -Fxq 'Usage: brewmdm version' err
 }
 
+check_update_service() {
+    # Fedora and Debian installers through 0.1.5 have only the local preview.
+    if [[ $format != deb || $1 == 0.1.[2345] ]]; then
+        test ! -e "$updates_unit"
+        test ! -e "$updates_dropin"
+        test ! -e "$updates_file"
+        return
+    fi
+    local dependency
+    dpkg-query -W -f='${Depends}' brewmdm | tr ',' '\n' | sed 's/^ *//' >installed-dependencies
+    for dependency in python3-apt apt gpgv ubuntu-keyring; do
+        grep -Fxq "$dependency" installed-dependencies
+    done
+    systemd-analyze verify "$updates_unit"
+    grep -Fxq 'Wants=brewmdm-ubuntu-updates.service' "$updates_dropin"
+    grep -Fxq 'After=brewmdm-ubuntu-updates.service' "$updates_dropin"
+    grep -Fxq 'User=brewmdm' "$updates_unit"
+    grep -Fxq 'Group=brewmdm' "$updates_unit"
+    grep -Fxq 'PrivateNetwork=yes' "$updates_unit"
+    grep -Fxq 'NoNewPrivileges=yes' "$updates_unit"
+    grep -Fxq 'ProtectSystem=strict' "$updates_unit"
+    grep -Fxq 'ExecStart=/usr/bin/brewmdm updates --json' "$updates_unit"
+    grep -Fxq "StandardOutput=truncate:$updates_file" "$updates_unit"
+    test -f "$updates_file"
+    test ! -L "$updates_file"
+    test "$(stat -c '%U:%G %a %h %s' "$updates_file")" = 'root:brewmdm 640 1 0'
+    runuser -u brewmdm -- test -r "$updates_file"
+    runuser -u brewmdm -- test ! -w "$updates_file"
+    runuser -u brewmdm -- test ! -w /run/brewmdm-report
+}
+
 assert_installed() {
     local notices=/usr/share/doc/brewmdm/THIRD-PARTY-NOTICES
     cmp runtime/THIRD-PARTY-NOTICES "$notices"
@@ -113,6 +147,7 @@ assert_installed() {
         exit 1
     fi
     systemd-analyze verify "$unit" "$signer_unit" "$agent_unit" "$report_unit" "$report_timer" "$worker_unit" "$inspect_unit"
+    check_update_service "$1"
     # A manual retry pairs the current tests with a historical installer.
     if [[ $1 == 0.1.[234] ]]; then
         test "$("$cli" status --formula-operations)" = 'Formula operations are disabled in this build.'
@@ -148,8 +183,8 @@ assert_installed() {
         exit 1
     fi
     case "$format" in
-        deb) dpkg-query -W -f='${Depends}' brewmdm | grep -qw libarchive-tools ;;
-        rpm) rpm -qR brewmdm | grep -Fxq bsdtar ;;
+        deb) dpkg-query -W -f='${Depends}' brewmdm | grep -w libarchive-tools >/dev/null ;;
+        rpm) rpm -qR brewmdm | grep -Fx bsdtar >/dev/null ;;
     esac
     # Containers do not start systemd. Exercise the same extractor and bottle arguments as the worker.
     local sample
@@ -250,7 +285,10 @@ enrolment() {
 }
 seed_enrolment
 enrolment >before-upgrade
+# An upgrade must discard the previous assessment even if the service is not running.
+if [[ $format == deb && -f $updates_file ]]; then printf 'old\n' >"$updates_file"; fi
 install_version "$version"
+if [[ $format == deb && $version != 0.1.[2345] ]]; then test "$(stat -c '%s' "$updates_file")" = 0; fi
 enrolment >after-upgrade
 cmp before-upgrade after-upgrade
 echo "Preserved enrolment during $previous to $version upgrade"
@@ -561,6 +599,9 @@ test ! -e "$agent_unit"
 test ! -e "$worker_unit"
 test ! -e "$inspect_unit"
 test ! -e "$report_unit"
+test ! -e "$updates_unit"
+test ! -e "$updates_dropin"
+test ! -e "$updates_file"
 test ! -L /usr/lib/systemd/system/timers.target.wants/brewmdm-report.timer
 test ! -e "$sysusers"
 test ! -e /usr/lib/brewmdm
