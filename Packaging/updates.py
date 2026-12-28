@@ -129,8 +129,34 @@ def has_held_dependency(apt, version):
     return False
 
 
-def solve_plan(apt, depcache, package, row, eligible_by_id, held_ids, installed_packages):
-    depcache.init()
+def reset_depcache(depcache, touched, auto_by_key, full_reset):
+    if (
+        touched is not None
+        and depcache.broken_count == 0
+        and depcache.del_count == 0
+        and len(touched) == depcache.inst_count
+    ):
+        for item in touched:
+            depcache.mark_keep(item)
+            key = (item.name, item.current_ver.arch)
+            if key in auto_by_key:
+                depcache.mark_auto(item, auto_by_key[key])
+        if depcache.inst_count == 0 and depcache.del_count == 0 and depcache.broken_count == 0:
+            return
+    full_reset()
+
+
+def solve_plan(
+    apt,
+    depcache,
+    package,
+    row,
+    eligible_by_id,
+    held_ids,
+    installed_packages,
+    auto_by_key=None,
+    full_reset=None,
+):
     dep_cand = depcache.get_candidate_ver(package)
     if (
         dep_cand is None
@@ -140,82 +166,100 @@ def solve_plan(apt, depcache, package, row, eligible_by_id, held_ids, installed_
     ):
         return "blocked", [], "phased-deferred"
 
+    if auto_by_key is None:
+        auto_by_key = {
+            (item.name, item.current_ver.arch): depcache.is_auto_installed(item)
+            for item in installed_packages
+        }
+    if full_reset is None:
+        full_reset = depcache.init
+
+    touched = None
+    resolver_used = False
     try:
-        depcache.mark_install(package, True, True)
-        if depcache.broken_count > 0:
-            resolver = apt.ProblemResolver(depcache)
-            resolver.protect(package)
-            resolver.resolve()
-    except Exception:
-        return "blocked", [], "solver-failed"
+        try:
+            depcache.mark_install(package, True, True)
+            if depcache.broken_count > 0:
+                resolver_used = True
+                resolver = apt.ProblemResolver(depcache)
+                resolver.protect(package)
+                resolver.resolve()
+        except Exception:
+            return "blocked", [], "solver-failed"
 
-    if depcache.del_count > 0:
-        return "requires-additional-changes", [], "requires-removal"
+        if depcache.del_count > 0:
+            return "requires-additional-changes", [], "requires-removal"
 
-    self_key = (row["name"], row["architecture"])
-    if (
-        depcache.broken_count == 0
-        and depcache.inst_count == 1
-        and depcache.marked_upgrade(package)
-        and not depcache.marked_downgrade(package)
-    ):
-        return "ready", [], None
-
-    requires_removal = False
-    requires_downgrade = False
-    requires_held = False
-    requires_non_security = False
-    linked = set()
-    installed_install_count = 0
-
-    for item in installed_packages:
-        if depcache.marked_delete(item):
-            requires_removal = True
-            continue
-        if depcache.marked_downgrade(item):
-            requires_downgrade = True
-            installed_install_count += 1
-            continue
-        if not depcache.marked_upgrade(item):
-            continue
-        installed_install_count += 1
-        item_key = (item.name, item.current_ver.arch)
-        item_cand = depcache.get_candidate_ver(item)
-        if item_key == self_key:
-            if item_cand is None or item_cand.ver_str != row["candidate"] or item_cand.arch != row["architecture"]:
-                return "blocked", [], "solver-failed"
-            continue
-        if item.selected_state == apt.SELSTATE_HOLD or item_key in held_ids:
-            requires_held = True
-        elif (
-            item_key not in eligible_by_id
-            or item_cand is None
-            or item_cand.ver_str != eligible_by_id[item_key]["candidate"]
-            or item_cand.arch != eligible_by_id[item_key]["architecture"]
+        self_key = (row["name"], row["architecture"])
+        if (
+            depcache.broken_count == 0
+            and depcache.inst_count == 1
+            and depcache.marked_upgrade(package)
+            and not depcache.marked_downgrade(package)
         ):
-            requires_non_security = True
-        else:
-            linked.add(item_key)
+            if not resolver_used:
+                touched = [package]
+            return "ready", [], None
 
-    requires_new = depcache.inst_count > installed_install_count
-    if requires_removal:
-        return "requires-additional-changes", [], "requires-removal"
-    if requires_downgrade:
-        return "requires-additional-changes", [], "requires-downgrade"
-    if requires_new:
-        return "requires-additional-changes", [], "requires-new-package"
-    if requires_held:
-        return "requires-additional-changes", [], "requires-held-package"
-    if requires_non_security:
-        return "requires-additional-changes", [], "requires-non-security-package"
-    if depcache.broken_count > 0 or not depcache.marked_upgrade(package):
-        if has_held_dependency(apt, dep_cand):
+        requires_removal = False
+        requires_downgrade = False
+        requires_held = False
+        requires_non_security = False
+        linked = set()
+        installed_touched = []
+
+        for item in installed_packages:
+            if depcache.marked_delete(item):
+                requires_removal = True
+                continue
+            if depcache.marked_downgrade(item):
+                requires_downgrade = True
+                installed_touched.append(item)
+                continue
+            if not depcache.marked_upgrade(item):
+                continue
+            installed_touched.append(item)
+            item_key = (item.name, item.current_ver.arch)
+            item_cand = depcache.get_candidate_ver(item)
+            if item_key == self_key:
+                if item_cand is None or item_cand.ver_str != row["candidate"] or item_cand.arch != row["architecture"]:
+                    return "blocked", [], "solver-failed"
+                continue
+            if item.selected_state == apt.SELSTATE_HOLD or item_key in held_ids:
+                requires_held = True
+            elif (
+                item_key not in eligible_by_id
+                or item_cand is None
+                or item_cand.ver_str != eligible_by_id[item_key]["candidate"]
+                or item_cand.arch != eligible_by_id[item_key]["architecture"]
+            ):
+                requires_non_security = True
+            else:
+                linked.add(item_key)
+
+        if not resolver_used:
+            touched = installed_touched
+        requires_new = depcache.inst_count > len(installed_touched)
+        if requires_removal:
+            return "requires-additional-changes", [], "requires-removal"
+        if requires_downgrade:
+            return "requires-additional-changes", [], "requires-downgrade"
+        if requires_new:
+            return "requires-additional-changes", [], "requires-new-package"
+        if requires_held:
             return "requires-additional-changes", [], "requires-held-package"
-        return "blocked", [], "solver-failed"
-    if 1 + len(linked) > MAX_PACKAGES_PER_PLAN or len(linked) > MAX_REQUIRED_UPGRADES_PER_PACKAGE:
-        return "requires-additional-changes", [], "plan-too-large"
-    required = [{"name": name, "architecture": arch} for name, arch in sorted(linked)]
-    return "ready", required, None
+        if requires_non_security:
+            return "requires-additional-changes", [], "requires-non-security-package"
+        if depcache.broken_count > 0 or not depcache.marked_upgrade(package):
+            if has_held_dependency(apt, dep_cand):
+                return "requires-additional-changes", [], "requires-held-package"
+            return "blocked", [], "solver-failed"
+        if 1 + len(linked) > MAX_PACKAGES_PER_PLAN or len(linked) > MAX_REQUIRED_UPGRADES_PER_PACKAGE:
+            return "requires-additional-changes", [], "plan-too-large"
+        required = [{"name": name, "architecture": arch} for name, arch in sorted(linked)]
+        return "ready", required, None
+    finally:
+        reset_depcache(depcache, touched, auto_by_key, full_reset)
 
 
 def candidates(apt, indexes):
@@ -292,17 +336,41 @@ def candidates(apt, indexes):
                 rows[key].update(planStatus="blocked", requiredUpgrades=[], blockReason="incomplete-install")
         else:
             depcache = apt.DepCache(cache)
-            for key in sorted(eligible_by_id):
-                row = rows[key]
-                plan_status, required_upgrades, block_reason = solve_plan(
-                    apt, depcache, packages_by_key[key], row, eligible_by_id, held_ids, installed_packages,
-                )
-                row["planStatus"] = plan_status
-                row["requiredUpgrades"] = required_upgrades
-                if block_reason is not None:
-                    row["blockReason"] = block_reason
-                else:
-                    row.pop("blockReason", None)
+            depcache.init()
+            auto_by_key = {
+                (item.name, item.current_ver.arch): depcache.is_auto_installed(item)
+                for item in installed_packages
+            }
+            group = apt.ActionGroup(depcache)
+
+            def full_reset():
+                nonlocal group
+                group.release()
+                depcache.init()
+                group = apt.ActionGroup(depcache)
+
+            try:
+                for key in sorted(eligible_by_id):
+                    row = rows[key]
+                    plan_status, required_upgrades, block_reason = solve_plan(
+                        apt,
+                        depcache,
+                        packages_by_key[key],
+                        row,
+                        eligible_by_id,
+                        held_ids,
+                        installed_packages,
+                        auto_by_key=auto_by_key,
+                        full_reset=full_reset,
+                    )
+                    row["planStatus"] = plan_status
+                    row["requiredUpgrades"] = required_upgrades
+                    if block_reason is not None:
+                        row["blockReason"] = block_reason
+                    else:
+                        row.pop("blockReason", None)
+            finally:
+                group.release()
 
     return [rows[key] for key in sorted(rows)]
 
