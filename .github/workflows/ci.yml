@@ -292,13 +292,19 @@ jobs:
         timeout-minutes: 5
         run: just _ci-retry-proof "$RUNNER_TEMP/linux-observe.tar"
 
+      - name: Stage the signer fixture from the tested protocol revision
+        if: github.event_name == 'pull_request'
+        run: cp .private-dependencies/protocol/vectors/valid/linux-signer-purposes-v1.json "$RUNNER_TEMP/"
+
       - name: Share the observed binaries with this run's native PR checks
         if: github.event_name == 'pull_request'
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         timeout-minutes: 5
         with:
           name: observe-${{ github.sha }}-${{ matrix.arch }}
-          path: ${{ runner.temp }}/linux-observe.tar
+          path: |
+            ${{ runner.temp }}/linux-observe.tar
+            ${{ runner.temp }}/linux-signer-purposes-v1.json
           if-no-files-found: error
           retention-days: 1
           overwrite: true
@@ -439,6 +445,8 @@ jobs:
           BREWMDM_PROOF_UBUNTU_UPDATES: '1'
         shell: bash
         run: |
+          install -Dm644 "$RUNNER_TEMP/observed/linux-signer-purposes-v1.json" \
+            .private-dependencies/protocol/vectors/valid/linux-signer-purposes-v1.json
           just _ci-systemd "$RUNNER_TEMP/linux-witness-packages/brewmdm_0.0.2_${PACKAGE_ARCH}.deb" \
             | tee "$RUNNER_TEMP/systemd-proof.log"
           test "$(grep -c '^page Ubuntu update: jq ' "$RUNNER_TEMP/systemd-proof.log")" = 2
