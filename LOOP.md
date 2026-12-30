@@ -1,5 +1,5 @@
 # Loop: brewmdm-linux-agent
-guarded-paths: .github/workflows/**, .github/workflow-policy/**, justfile, LOOP.md
+guarded-paths: .github/workflow-policy/**, .github/privacy/**, .github/workflows/release-please.yml, LOOP.md
 tier: guarded
 gate: just check
 ci-required: ci-success, pr-metadata-success
