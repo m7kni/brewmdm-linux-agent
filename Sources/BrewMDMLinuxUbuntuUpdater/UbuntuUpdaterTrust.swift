@@ -11,19 +11,19 @@ package enum UbuntuUpdaterSwitch {
     package static let stopFileName = "disable-ubuntu-security-updates"
 
     package static func evaluate(settingsDirectory: String = "/etc/brewmdm", rootOwner: uid_t = 0) -> String {
-        let directory = UbuntuUpdaterFiles.openDirectory(settingsDirectory)
+        let directory = SignerFiles.openDirectory(settingsDirectory)
         guard directory >= 0 else { return UbuntuSecurityUpdateVocabularyV1.switchStateDisabledNotGranted }
         defer { close(directory) }
         var info = stat()
         guard fstat(directory, &info) == 0, info.st_uid == rootOwner, info.st_mode & 0o022 == 0 else {
             return UbuntuSecurityUpdateVocabularyV1.switchStateDisabledNotGranted
         }
-        if !UbuntuUpdaterFiles.isAbsent(stopFileName, in: directory) {
+        if !SignerFiles.isAbsent(stopFileName, in: directory) {
             return UbuntuSecurityUpdateVocabularyV1.switchStateDisabledStopFile
         }
         do {
             guard
-                let marker = try UbuntuUpdaterFiles.readRegular(
+                let marker = try SignerFiles.read(
                     enableMarkerName, in: directory, owner: rootOwner, forbidden: 0o7022, limit: 0),
                 marker.isEmpty
             else {
@@ -112,7 +112,7 @@ package struct UbuntuUpdaterTrustLoader: Sendable {
         guard UbuntuUpdaterFiles.isSupportedHost(osReleasePath: osReleasePath) else {
             return UbuntuUpdaterTrustSnapshot(trustState: UbuntuSecurityUpdateVocabularyV1.trustStateUnsupportedHost)
         }
-        let settingsFD = UbuntuUpdaterFiles.openDirectory(settingsDirectory)
+        let settingsFD = SignerFiles.openDirectory(settingsDirectory)
         guard settingsFD >= 0 else {
             return UbuntuUpdaterTrustSnapshot(trustState: UbuntuSecurityUpdateVocabularyV1.trustStateIdentityUnavailable)
         }
@@ -139,7 +139,7 @@ package struct UbuntuUpdaterTrustLoader: Sendable {
 
     private func loadIdentity(settingsFD: Int32) -> VerifiedIdentity? {
         guard
-            let settingsBytes = try? UbuntuUpdaterFiles.readRegular(
+            let settingsBytes = try? SignerFiles.read(
                 Self.agentSettingsName, in: settingsFD, owner: rootOwner, forbidden: 0o022, limit: Self.settingsLimit),
             let settings = try? JSONDecoder().decode(SettingsPayload.self, from: settingsBytes),
             let url = URL(string: settings.server),
@@ -148,12 +148,12 @@ package struct UbuntuUpdaterTrustLoader: Sendable {
             let context = try? EnrollmentDeclaredCustody.linuxRootSigner.bindingContext(origin: origin)
         else { return nil }
 
-        let identityFD = UbuntuUpdaterFiles.openDirectory(identityDirectory)
+        let identityFD = SignerFiles.openDirectory(identityDirectory)
         guard identityFD >= 0 else { return nil }
         defer { close(identityFD) }
         var identityStat = stat()
         guard fstat(identityFD, &identityStat) == 0, identityStat.st_uid == rootOwner, identityStat.st_mode & 0o077 == 0,
-            let publicPoint = try? UbuntuUpdaterFiles.readRegular(
+            let publicPoint = try? SignerFiles.read(
                 Self.publicKeyName, in: identityFD, owner: rootOwner, forbidden: 0o7177, limit: Self.publicPointBytes),
             publicPoint.count == Self.publicPointBytes
         else { return nil }
@@ -165,11 +165,11 @@ package struct UbuntuUpdaterTrustLoader: Sendable {
 
         let bindingOwner = resolvedDaemonOwner()
         guard let bindingOwner else { return nil }
-        let enrolmentFD = UbuntuUpdaterFiles.openDirectory(enrolmentDirectory)
+        let enrolmentFD = SignerFiles.openDirectory(enrolmentDirectory)
         guard enrolmentFD >= 0 else { return nil }
         defer { close(enrolmentFD) }
         guard
-            let recordBytes = try? UbuntuUpdaterFiles.readRegular(
+            let recordBytes = try? SignerFiles.read(
                 Self.bindingName, in: enrolmentFD, owner: bindingOwner, forbidden: 0o7177,
                 limit: DeviceEnrollmentBindingV5Limits.recordBytes),
             let device = try? DeviceEnrollmentBindingProtocolV5.openRecord(
@@ -183,10 +183,7 @@ package struct UbuntuUpdaterTrustLoader: Sendable {
 
     private func loadServerKey(settingsFD: Int32, identity: VerifiedIdentity) -> UbuntuUpdaterTrustSnapshot {
         // Primary anchor: policy-root.json. Never fall back when it exists and is unsafe or invalid.
-        var rootInfo = stat()
-        let rootExists = fstatat(settingsFD, Self.policyRootName, &rootInfo, AT_SYMLINK_NOFOLLOW) == 0
-        let rootAbsent = !rootExists && errno == ENOENT
-        if !rootAbsent {
+        if !SignerFiles.isAbsent(Self.policyRootName, in: settingsFD) {
             return loadPolicyRoot(settingsFD: settingsFD, identity: identity)
         }
         // Fallback ONLY when policy-root.json returned ENOENT.
@@ -201,7 +198,7 @@ package struct UbuntuUpdaterTrustLoader: Sendable {
         )
         do {
             guard
-                let bytes = try UbuntuUpdaterFiles.readRegular(
+                let bytes = try SignerFiles.read(
                     Self.policyRootName, in: settingsFD, owner: rootOwner, forbidden: 0o7022,
                     limit: Int(ScriptWorkLimitsV1.policyRootBytes))
             else {
@@ -247,7 +244,7 @@ package struct UbuntuUpdaterTrustLoader: Sendable {
         )
         do {
             guard
-                let bytes = try UbuntuUpdaterFiles.readRegular(
+                let bytes = try SignerFiles.read(
                     Self.policyBootstrapName, in: settingsFD, owner: rootOwner, forbidden: 0o7022,
                     limit: EffectivePolicyV2Generated.outerIngressBytes)
             else {
