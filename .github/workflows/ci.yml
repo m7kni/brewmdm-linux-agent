@@ -429,7 +429,9 @@ jobs:
           BREWMDM_CI_PACKAGE_OUTPUT: ${{ runner.temp }}/linux-witness-packages
         run: |
           test "$(dpkg --print-architecture)" = "$PACKAGE_ARCH"
-          just _ci-packages "$RUNNER_TEMP/observed/linux-observe.tar" "$PROOF"
+          # The joined systemd proof reads this same archive beside the package directory.
+          mv "$RUNNER_TEMP/observed/linux-observe.tar" "$RUNNER_TEMP/linux-observe.tar"
+          just _ci-packages "$RUNNER_TEMP/linux-observe.tar" "$PROOF"
       - name: Start the packaged unit and verify both joined Ubuntu update reports
         if: matrix.proof == 'systemd'
         timeout-minutes: 15
