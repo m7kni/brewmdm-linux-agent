@@ -323,6 +323,7 @@ private struct UpdaterFixture {
         var issuedAt: UInt64 = 1_785_751_200_000
         var expiresAt: UInt64 = 1_785_837_600_000
         var signingKey: P256.Signing.PrivateKey?
+        var packages: [UbuntuSecurityUpdatePlanPackageV1]?
     }
 
     func signedEnvelope(_ options: EnvelopeOptions = EnvelopeOptions()) throws -> Data {
@@ -336,7 +337,7 @@ private struct UpdaterFixture {
             indexExpiresAt: "2026-12-29T12:00:00Z",
             issuedAt: options.issuedAt,
             expiresAt: options.expiresAt,
-            packages: [
+            packages: options.packages ?? [
                 UbuntuSecurityUpdatePlanPackageV1(
                     name: "jq",
                     architecture: "amd64",
@@ -373,6 +374,22 @@ private struct UpdaterFixture {
 @Suite("Ubuntu root updater verification, switch, trust and replay")
 struct UbuntuUpdaterTests {
     private static let nowMs: UInt64 = 1_785_751_300_000
+    private static let largePlan = (0..<256).map { index in
+        UbuntuSecurityUpdatePlanPackageV1(
+            name: "fixture-\(1000 + index)" + String(repeating: "a", count: 243),
+            architecture: String(repeating: "a", count: 64),
+            installed: String(repeating: "1", count: 512),
+            candidate: String(repeating: "2", count: 512),
+            component: "multiverse",
+            sha256: String(repeating: "a", count: 64),
+            selection: UbuntuSecurityUpdateVocabularyV1.selectionRequested
+        )
+    }
+
+    private static func historyRunId(_ index: Int) -> String {
+        "55555555-5555-4555-8555-\(555_555_550_000 + index)"
+    }
+
     private static let cleanStatus = """
         NoNewPrivs:\t1
         CapInh:\t0000000000000000
@@ -588,6 +605,81 @@ struct UbuntuUpdaterTests {
 
         try engine.acknowledge(runId: runId)
         #expect(engine.status().undeliveredResults.isEmpty)
+
+        let conflicting = try fixture.signedEnvelope(.init(runId: runId, issuedAt: Self.nowMs))
+        #expect(
+            engine.execute(conflicting)
+                == .refusedWithoutResult(reason: UbuntuSecurityUpdateVocabularyV1.refusalReasonStateDamaged))
+        #expect(applier.applyCallCount == 1)
+    }
+
+    @Test("Starts a signed run with retained history")
+    func startsRunWithRetainedHistory() throws {
+        let fixture = try UpdaterFixture()
+        defer { fixture.remove() }
+        let applier = TestApplier(mode: .succeed(rebootAfter: false))
+        let engine = fixture.engine(applier: applier, nowMs: { Self.nowMs })
+        let finished = Self.nowMs - 29 * 24 * 60 * 60 * 1000
+        var legacy = UbuntuUpdaterStore.HistoryState()
+        for index in 0...10 {
+            let runId = Self.historyRunId(index)
+            legacy.entries[runId] = UbuntuUpdaterStore.HistoryEntry(
+                runId: runId,
+                instanceId: fixture.instanceId,
+                deviceId: fixture.deviceId,
+                deviceKeySha256: fixture.deviceKeySha256,
+                requestDigest: fixture.deviceKeySha256,
+                phase: .completed,
+                startedAt: finished - 1000,
+                finishedAt: finished,
+                rebootRequiredBefore: false,
+                deliveredToServer: true,
+                packages: index < 10 ? Self.largePlan : Array(Self.largePlan.prefix(128))
+            )
+        }
+        let bytes = try UbuntuUpdaterFiles.canonicalEncode(legacy)
+        try #require((4_000_000..<4_194_304).contains(bytes.count))
+        try engine.store.withLock { try $0.saveHistory(legacy) }
+
+        let runId = Self.historyRunId(11)
+        let envelope = try fixture.signedEnvelope(.init(runId: runId, packages: Self.largePlan))
+        let reply = engine.execute(envelope)
+        guard case .result(let saved) = reply else {
+            Issue.record("Expected a saved result for the signed run, got \(reply)")
+            return
+        }
+        #expect(saved.runId == runId)
+        #expect(saved.outcome == UbuntuSecurityUpdateVocabularyV1.outcomeSucceeded)
+        let history = try engine.store.withLock { try $0.loadHistory() }
+        #expect(Set(history.entries.keys) == Set([runId]))
+        #expect(engine.status().undeliveredResults == [saved])
+    }
+
+    @Test("Retains completed update history throughout the delivery window")
+    func retainsCompletedRuns() throws {
+        let fixture = try UpdaterFixture()
+        defer { fixture.remove() }
+        let applier = TestApplier(mode: .succeed(rebootAfter: false))
+        let engine = fixture.engine(applier: applier, nowMs: { Self.nowMs })
+
+        for index in 0..<100 {
+            let runId = Self.historyRunId(index)
+            let envelope = try fixture.signedEnvelope(.init(runId: runId, packages: Self.largePlan))
+            guard case .result(let result) = engine.execute(envelope) else {
+                Issue.record("Expected a completed result for run \(index)")
+                return
+            }
+            #expect(result.outcome == UbuntuSecurityUpdateVocabularyV1.outcomeSucceeded)
+            #expect(result.packages.count == 256)
+            try engine.acknowledge(runId: runId)
+        }
+
+        let snapshot = engine.status()
+        #expect(snapshot.trustState == UbuntuSecurityUpdateVocabularyV1.trustStateReady)
+        #expect(snapshot.undeliveredResults.isEmpty)
+        let history = try engine.store.withLock { try $0.loadHistory() }
+        #expect(Set(history.entries.keys) == Set((0..<100).map(Self.historyRunId)))
+        #expect(history.entries.values.allSatisfy { $0.packages.isEmpty })
     }
 
     @Test("Crashed in-flight run returns outcome-unknown and never re-runs APT")
@@ -645,6 +737,7 @@ struct UbuntuUpdaterTests {
         try #require(snapshot.undeliveredResults.count == 1)
         #expect(snapshot.undeliveredResults[0].runId == runId)
         #expect(snapshot.undeliveredResults[0].outcome == UbuntuSecurityUpdateVocabularyV1.outcomeOutcomeUnknown)
+        #expect(snapshot.undeliveredResults[0].packages.first?.expectedCandidate == "1.7.1-3ubuntu0.24.04.1")
         #expect(applier.applyCallCount == 0)
     }
 
@@ -816,7 +909,7 @@ struct UbuntuUpdaterTests {
         #expect(inspector.render().contains("Local switch: disabled by stop file"))
     }
 
-    @Test("Re-enrolling with a new device identity hides undelivered results from the previous enrolment")
+    @Test("Re-enrolling with a new device identity retires results from the previous enrolment")
     func reEnrolmentExcludesPreviousEnrolmentResults() throws {
         let previous = try UpdaterFixture(enabled: true)
         defer { previous.remove() }
@@ -845,6 +938,11 @@ struct UbuntuUpdaterTests {
         let snapshot = newEngine.status()
         #expect(snapshot.trustState == UbuntuSecurityUpdateVocabularyV1.trustStateReady)
         #expect(snapshot.undeliveredResults.isEmpty)
+        let retained = try newEngine.store.withLock { try $0.loadHistory() }
+        #expect(retained.entries[saved.runId] == nil)
+        let runPath = previous.stateDir + "/runs/\(saved.runId)"
+        #expect(!FileManager.default.fileExists(atPath: runPath + ".json"))
+        #expect(!FileManager.default.fileExists(atPath: runPath + ".started"))
     }
 }
 #endif
