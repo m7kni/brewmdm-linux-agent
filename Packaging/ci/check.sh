@@ -107,7 +107,13 @@ if [[ -n "$previous" ]]; then
     # These are the prior release's actual installers, verified before they enter the containers.
     cp "$BREWMDM_PREVIOUS_DIR"/* "$work/packages/"
 fi
-for venue in deb rpm deb-resolute; do
+case ${2:-all} in
+    all) venues=(deb rpm deb-resolute) ;;
+    packages) venues=(rpm deb-resolute) ;;
+    systemd) venues=(deb) ;;
+    *) echo 'Unknown package proof' >&2; exit 2 ;;
+esac
+for venue in "${venues[@]}"; do
     format=${venue%%-*}
     printf 'Package lifecycle venue: %s\n' "$venue"
     # The assessment requires current signed indexes, even on a repeated local run.

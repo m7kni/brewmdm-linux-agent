@@ -26,9 +26,20 @@ swift_gate := '''
         --original https://github.com/m7kni/brewmdm-protocol.git --mirror "file://$work/brewmdm-protocol"
     uname -m
     swift --version
-    swiftpm() { swift "$1" --config-path "$work/config" --disable-dependency-cache --force-resolved-versions "${@:2}"; }
+    cache=(--disable-dependency-cache)
+    if [[ -d /swift-cache/repositories && ${3:-} == observe-proof ]]; then
+        # Restored Git repositories belong to the runner, not the container user.
+        chown -R 0:0 /swift-cache/repositories
+        cache=(--cache-path /swift-cache)
+    fi
+    swiftpm() { swift "$1" --config-path "$work/config" "${cache[@]}" --force-resolved-versions "${@:2}"; }
     if [[ ${3:-} == observe-proof ]]; then
         cp Package.resolved "$work/Package.resolved"
+        if [[ -d /swift-cache/repositories ]]; then
+            # Retry only dependency retrieval, never tests or compilation.
+            swiftpm package resolve || { sleep 3; swiftpm package resolve; }
+            cmp Package.resolved "$work/Package.resolved"
+        fi
     fi
     swiftpm test
     if [[ ${3:-} == observe-proof ]]; then
@@ -252,7 +263,15 @@ _ci-pins:
 # only the small proof archive; build and policy logs go to stderr.
 [private]
 _ci-swift:
-    @tar --exclude=./.git --exclude=./.build --exclude=./codex -cf - . | docker run --rm -i --entrypoint /bin/bash "$SWIFT_IMAGE" -euo pipefail -c 'exec 3>&1 >&2; test "$(uname -m)" = "$2"; mkdir /src; tar --no-same-owner -xf - -C /src; cd /src; python3 --version; core=/src/.private-dependencies/brewmdm-agent-core; protocol=/src/.private-dependencies/protocol; sh Scripts/check-dependency-policy.sh "$core" "$protocol"; exec bash -c "$1" swift-gate "$core" "$protocol" observe-proof "$3"' swift-image {{ quote(swift_gate) }} "$EXPECTED_MACHINE" "$(git rev-parse --verify HEAD)"
+    #!/usr/bin/env bash
+    set -euo pipefail
+    mounts=()
+    if [[ -n ${SWIFT_REPOSITORIES:-} ]]; then
+        mkdir -p "$SWIFT_REPOSITORIES"
+        mounts+=(--mount "type=bind,src=$SWIFT_REPOSITORIES,dst=/swift-cache/repositories")
+        just _ci-pull-swift
+    fi
+    tar --exclude=./.git --exclude=./.build --exclude=./codex -cf - . | docker run --rm -i "${mounts[@]}" --entrypoint /bin/bash "$SWIFT_IMAGE" -euo pipefail -c 'exec 3>&1 >&2; test "$(uname -m)" = "$2"; mkdir /src; tar --no-same-owner -xf - -C /src; cd /src; python3 --version; core=/src/.private-dependencies/brewmdm-agent-core; protocol=/src/.private-dependencies/protocol; sh Scripts/check-dependency-policy.sh "$core" "$protocol"; exec bash -c "$1" swift-gate "$core" "$protocol" observe-proof "$3"' swift-image {{ quote(swift_gate) }} "$EXPECTED_MACHINE" "$(git rev-parse --verify HEAD)"
 
 # Neither the source tree, dependency checkouts, nor runner credentials enter this container.
 [private]
@@ -280,8 +299,14 @@ _ci-retry-proof archive:
 
 # Build and exercise native packages from the CLI already built by the hosted Swift gate.
 [private]
-_ci-packages archive:
-    @bash Packaging/ci/check.sh {{ quote(archive) }}
+_ci-packages archive proof="all":
+    @if [[ {{ quote(proof) }} != all ]]; then just _ci-pull-swift; fi
+    @bash Packaging/ci/check.sh {{ quote(archive) }} {{ quote(proof) }}
+
+# Fresh hosted runners need the pinned image before the offline runtime collector.
+[private]
+_ci-pull-swift:
+    @docker pull "$SWIFT_IMAGE" >&2 || { sleep 3; docker pull "$SWIFT_IMAGE" >&2; }
 
 # Start the packaged unit under the hosted runner's systemd against a fresh Homebrew. The script
 # changes the machine it runs on, so it refuses anything but a GitHub-hosted runner.
