@@ -18,10 +18,10 @@
       }
     },
     "brewmdm-agent-core": {
-      "version": "v0.1.49",
+      "version": "v0.1.51",
       "licence": "Apache-2.0",
       "location": "https://github.com/m7kni/brewmdm-agent-core.git",
-      "revision": "6e53b85a97ffa849bbd70d5831bbe95dda644dd8",
+      "revision": "8ad2f670ca7a2d522160bb05b4df5bf8fde5ea0c",
       "inputs": [
         "BrewMDMBuild.o",
         "BrewMDMDeviceProof.o",
@@ -36,10 +36,10 @@
       }
     },
     "brewmdm-protocol": {
-      "version": "4d56f233acaa0124aa5ae044938b71155c57920d",
+      "version": "b9b5e71852eac5a5b0fa29e8ea2bd36944585dd0",
       "licence": "Apache-2.0",
       "location": "https://github.com/m7kni/brewmdm-protocol.git",
-      "revision": "4d56f233acaa0124aa5ae044938b71155c57920d",
+      "revision": "b9b5e71852eac5a5b0fa29e8ea2bd36944585dd0",
       "inputs": [
         "BrewMDMProtocol.o"
       ],
