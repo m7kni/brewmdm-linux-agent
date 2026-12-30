@@ -32,6 +32,10 @@ package struct UbuntuUpdaterStore: Sendable {
         package var rebootRequiredBefore: Bool?
         package var deliveredToServer: Bool
         package var packages: [UbuntuSecurityUpdatePlanPackageV1]
+
+        fileprivate var enrolmentIdentity: UbuntuUpdaterEnrolmentIdentity {
+            UbuntuUpdaterEnrolmentIdentity(instanceId: instanceId, deviceId: deviceId, deviceKeySha256: deviceKeySha256)
+        }
     }
 
     package struct HistoryState: Codable, Equatable, Sendable {
@@ -165,6 +169,9 @@ package struct UbuntuUpdaterStore: Sendable {
         ) throws {
             var history = try loadHistory()
             guard history.entries[payload.runId] == nil else { throw StoreError.damaged }
+            let identity = UbuntuUpdaterEnrolmentIdentity(
+                instanceId: payload.instanceId, deviceId: payload.deviceId, deviceKeySha256: payload.deviceKeySha256)
+            history = try maintainHistory(history, nowMilliseconds: startedAt, matching: identity)
             let marker = StartMarker(runId: payload.runId, requestDigest: requestDigest, startedAt: startedAt)
             let markerBytes: Data
             do {
@@ -194,11 +201,7 @@ package struct UbuntuUpdaterStore: Sendable {
             try saveHistory(history)
         }
 
-        package func recordResult(
-            _ result: UbuntuSecurityUpdateResultV1,
-            packages: [UbuntuSecurityUpdatePlanPackageV1],
-            recordAsLastRefusal: Bool
-        ) throws {
+        package func recordResult(_ result: UbuntuSecurityUpdateResultV1, recordAsLastRefusal: Bool) throws {
             let encoded: Data
             do {
                 encoded = try UbuntuSecurityUpdateProtocolV1.encodeResult(result)
@@ -226,7 +229,7 @@ package struct UbuntuUpdaterStore: Sendable {
                 finishedAt: result.finishedAt,
                 rebootRequiredBefore: result.rebootRequiredBefore,
                 deliveredToServer: false,
-                packages: packages
+                packages: []
             )
             try saveHistory(history)
         }
@@ -238,26 +241,53 @@ package struct UbuntuUpdaterStore: Sendable {
         }
 
         package func acknowledge(runId: String, nowMilliseconds: UInt64) throws {
-            var history = try loadHistory()
-            if var entry = history.entries[runId] {
-                entry.deliveredToServer = true
-                history.entries[runId] = entry
+            _ = try maintainHistory(loadHistory(), nowMilliseconds: nowMilliseconds, acknowledging: runId)
+        }
+
+        package func maintainHistory(
+            _ history: HistoryState,
+            nowMilliseconds: UInt64,
+            matching identity: UbuntuUpdaterEnrolmentIdentity? = nil,
+            acknowledging runId: String? = nil
+        ) throws -> HistoryState {
+            var retained = history
+            var removedIds: [String] = []
+            var changed = false
+            for (id, original) in history.entries {
+                var entry = original
+                if id == runId { entry.deliveredToServer = true }
+                let previousEnrolment = identity.map { $0 != entry.enrolmentIdentity } ?? false
+                if previousEnrolment || Self.hasExpired(entry, nowMilliseconds: nowMilliseconds) {
+                    guard entry.runId == id, UUID(uuidString: id)?.uuidString.lowercased() == id else {
+                        throw StoreError.damaged
+                    }
+                    retained.entries.removeValue(forKey: id)
+                    removedIds.append(id)
+                    changed = true
+                } else {
+                    // Only in-flight recovery needs the plan. Completed results keep their own package outcomes.
+                    if entry.phase == .completed { entry.packages = [] }
+                    if entry != original {
+                        retained.entries[id] = entry
+                        changed = true
+                    }
+                }
             }
-            let retention = UbuntuSecurityUpdateLimitsV1.resultRetentionMilliseconds
-            let expiredIds = history.entries.values.compactMap { entry -> String? in
-                guard entry.deliveredToServer, entry.phase == .completed,
-                    let finished = entry.finishedAt,
-                    nowMilliseconds > finished,
-                    nowMilliseconds - finished > retention
-                else { return nil }
-                return entry.runId
+            if changed { try saveHistory(retained) }
+            // Publish the index first so interruption cannot leave retained entries pointing at deleted results.
+            for id in removedIds {
+                _ = unlinkat(runsFD, Self.resultFileName(id), 0)
+                _ = unlinkat(runsFD, Self.startedFileName(id), 0)
             }
-            for expiredId in expiredIds {
-                history.entries.removeValue(forKey: expiredId)
-                _ = unlinkat(runsFD, Self.resultFileName(expiredId), 0)
-                _ = unlinkat(runsFD, Self.startedFileName(expiredId), 0)
-            }
-            try saveHistory(history)
+            if !removedIds.isEmpty { _ = fsync(runsFD) }
+            return retained
+        }
+
+        private static func hasExpired(_ entry: HistoryEntry, nowMilliseconds: UInt64) -> Bool {
+            guard entry.deliveredToServer, entry.phase == .completed,
+                let finished = entry.finishedAt, nowMilliseconds > finished
+            else { return false }
+            return nowMilliseconds - finished > UbuntuSecurityUpdateLimitsV1.resultRetentionMilliseconds
         }
 
         package func undeliveredResults(
@@ -269,9 +299,7 @@ package struct UbuntuUpdaterStore: Sendable {
                 .filter {
                     $0.phase == .completed
                         && !$0.deliveredToServer
-                        && $0.instanceId == identity.instanceId
-                        && $0.deviceId == identity.deviceId
-                        && $0.deviceKeySha256 == identity.deviceKeySha256
+                        && $0.enrolmentIdentity == identity
                 }
                 .sorted { lhs, rhs in
                     let leftTime = lhs.finishedAt ?? 0
