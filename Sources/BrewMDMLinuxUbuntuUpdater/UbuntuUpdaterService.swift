@@ -57,13 +57,14 @@ package struct UbuntuUpdaterEngine: Sendable {
             settingsDirectory: trustLoader.settingsDirectory,
             rootOwner: trustLoader.rootOwner
         )
-        let trustSnapshot = trustLoader.load()
         let reboot = rebootRequired()
         let version = runnerVersion()
 
         do {
             return try store.withLock { locked in
-                var history = try locked.loadHistory()
+                let trustSnapshot = trustLoader.load()
+                var history = try locked.maintainHistory(
+                    locked.loadHistory(), nowMilliseconds: nowMilliseconds(), matching: trustSnapshot.identity)
                 // Any entry still marked in-flight when we hold the exclusive lock belongs to a
                 // crashed or killed prior invocation: finalize it to outcome-unknown without retry.
                 let crashedEntries = history.entries.values.filter { $0.phase == .inFlight }
@@ -80,7 +81,7 @@ package struct UbuntuUpdaterEngine: Sendable {
                             rebootRequiredBefore: crashed.rebootRequiredBefore
                         )
                     )
-                    try locked.recordResult(recovered, packages: crashed.packages, recordAsLastRefusal: false)
+                    try locked.recordResult(recovered, recordAsLastRefusal: false)
                 }
                 if !crashedEntries.isEmpty {
                     history = try locked.loadHistory()
@@ -176,7 +177,7 @@ package struct UbuntuUpdaterEngine: Sendable {
                         rebootRequiredBefore: entry?.rebootRequiredBefore
                     )
                 )
-                try locked.recordResult(unknown, packages: payload.packages, recordAsLastRefusal: false)
+                try locked.recordResult(unknown, recordAsLastRefusal: false)
                 return .result(unknown)
             case .absent:
                 break
@@ -258,7 +259,7 @@ package struct UbuntuUpdaterEngine: Sendable {
                             rebootRequiredBefore: entry?.rebootRequiredBefore
                         )
                     )
-                    try locked.recordResult(unknown, packages: verified.payload.packages, recordAsLastRefusal: false)
+                    try locked.recordResult(unknown, recordAsLastRefusal: false)
                     return .result(unknown)
                 case .absent:
                     return persistPreCommitRefusal(
@@ -337,7 +338,7 @@ package struct UbuntuUpdaterEngine: Sendable {
                 let recordRefusal =
                     report.outcome == UbuntuSecurityUpdateVocabularyV1.outcomeRefused
                     || report.outcome == UbuntuSecurityUpdateVocabularyV1.outcomeUnavailable
-                try locked.recordResult(result, packages: payload.packages, recordAsLastRefusal: recordRefusal)
+                try locked.recordResult(result, recordAsLastRefusal: recordRefusal)
                 return .result(result)
             } catch {
                 return .refusedWithoutResult(reason: UbuntuSecurityUpdateVocabularyV1.refusalReasonStateDamaged)
@@ -364,7 +365,7 @@ package struct UbuntuUpdaterEngine: Sendable {
                 )
             )
             do {
-                try locked.recordResult(unknown, packages: payload.packages, recordAsLastRefusal: false)
+                try locked.recordResult(unknown, recordAsLastRefusal: false)
                 return .result(unknown)
             } catch {
                 return .refusedWithoutResult(reason: UbuntuSecurityUpdateVocabularyV1.refusalReasonStateDamaged)
@@ -406,7 +407,7 @@ package struct UbuntuUpdaterEngine: Sendable {
             packages: packages
         )
         do {
-            try locked.recordResult(result, packages: payload.packages, recordAsLastRefusal: true)
+            try locked.recordResult(result, recordAsLastRefusal: true)
             return .result(result)
         } catch {
             return .refusedWithoutResult(reason: UbuntuSecurityUpdateVocabularyV1.refusalReasonStateDamaged)
