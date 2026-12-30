@@ -1,4 +1,5 @@
 #if os(Linux)
+import BrewMDMLinuxSigner
 import BrewMDMProtocol
 import Foundation
 import Glibc
@@ -75,7 +76,7 @@ package struct UbuntuUpdaterStore: Sendable {
     }
 
     private func openStateDirectory() throws -> Int32 {
-        let descriptor = UbuntuUpdaterFiles.openDirectory(directory)
+        let descriptor = SignerFiles.openDirectory(directory)
         guard descriptor >= 0 else { throw StoreError.damaged }
         var info = stat()
         guard fstat(descriptor, &info) == 0, info.st_uid == owner, info.st_mode & 0o077 == 0 else {
@@ -107,7 +108,7 @@ package struct UbuntuUpdaterStore: Sendable {
         package func loadHistory() throws -> HistoryState {
             do {
                 guard
-                    let bytes = try UbuntuUpdaterFiles.readRegular(
+                    let bytes = try SignerFiles.read(
                         UbuntuUpdaterStore.historyFileName, in: stateFD, owner: owner,
                         forbidden: 0o7177, limit: UbuntuUpdaterStore.historyLimit)
                 else {
@@ -131,7 +132,7 @@ package struct UbuntuUpdaterStore: Sendable {
                 throw StoreError.damaged
             }
             guard bytes.count <= UbuntuUpdaterStore.historyLimit,
-                UbuntuUpdaterFiles.publish(
+                SignerFiles.publish(
                     bytes, as: UbuntuUpdaterStore.historyFileName, in: stateFD, mode: 0o600, replacing: true)
             else {
                 throw StoreError.damaged
@@ -209,7 +210,7 @@ package struct UbuntuUpdaterStore: Sendable {
                 throw StoreError.damaged
             }
             guard
-                UbuntuUpdaterFiles.publish(
+                SignerFiles.publish(
                     encoded, as: Self.resultFileName(result.runId), in: runsFD, mode: 0o600, replacing: true)
             else {
                 throw StoreError.damaged
@@ -325,7 +326,7 @@ package struct UbuntuUpdaterStore: Sendable {
         package func readResult(runId: String) throws -> UbuntuSecurityUpdateResultV1 {
             do {
                 guard
-                    let bytes = try UbuntuUpdaterFiles.readRegular(
+                    let bytes = try SignerFiles.read(
                         Self.resultFileName(runId), in: runsFD, owner: owner,
                         forbidden: 0o7177, limit: Int(UbuntuSecurityUpdateLimitsV1.resultBytes))
                 else {
