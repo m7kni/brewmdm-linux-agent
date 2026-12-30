@@ -41,6 +41,13 @@ jobs:
                 expected = [{'arch'=>'amd64', 'runner'=>'ubuntu-24.04', 'machine'=>'x86_64'},
                             {'arch'=>'arm64', 'runner'=>'ubuntu-24.04-arm', 'machine'=>'aarch64'}]
                 ok = label == '$' + '{{ matrix.runner }}' && matrix == {'include'=>expected}
+              when 'linux-proof'
+                matrix = job.fetch('strategy').fetch('matrix')
+                expected = %w[packages systemd].flat_map do |proof|
+                  [{'arch'=>'amd64', 'runner'=>'ubuntu-24.04', 'proof'=>proof},
+                   {'arch'=>'arm64', 'runner'=>'ubuntu-24.04-arm', 'proof'=>proof}]
+                end
+                ok = workflow == 'ci' && label == '$' + '{{ matrix.runner }}' && matrix == {'include'=>expected}
               when 'native-checks' then ok = label == 'ubuntu-24.04-arm'
               else ok = label == 'ubuntu-24.04'
               end

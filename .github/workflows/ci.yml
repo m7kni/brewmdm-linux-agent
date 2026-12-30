@@ -268,8 +268,19 @@ jobs:
           path: .private-dependencies/brewmdm-agent-core
           persist-credentials: false
 
+      # Warm the default branch for PRs. Never restore PR caches in a release build.
+      - name: Cache SwiftPM dependency repositories only
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          # Only the public swift-* pins, never the local BrewMDM mirrors.
+          path: ${{ runner.temp }}/swift-repositories/swift-*
+          key: linux-swift-v1-${{ matrix.arch }}-${{ env.SWIFT_IMAGE }}-${{ hashFiles('Package.resolved') }}
+
       - name: Check the locked graph and build inside the Python-capable Swift image
         timeout-minutes: 20
+        env:
+          SWIFT_REPOSITORIES: ${{ (github.event_name == 'pull_request' || github.event_name == 'push') && format('{0}/swift-repositories', runner.temp) || '' }}
         run: just _ci-swift > "$RUNNER_TEMP/linux-observe.tar"
 
       - name: Prove brewmdm observe as non-root with networking disabled
@@ -280,6 +291,23 @@ jobs:
         if: github.event_name == 'pull_request'
         timeout-minutes: 5
         run: just _ci-retry-proof "$RUNNER_TEMP/linux-observe.tar"
+
+      - name: Stage the signer fixture from the tested protocol revision
+        if: github.event_name == 'pull_request'
+        run: cp .private-dependencies/protocol/vectors/valid/linux-signer-purposes-v1.json "$RUNNER_TEMP/"
+
+      - name: Share the observed binaries with this run's native PR checks
+        if: github.event_name == 'pull_request'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        timeout-minutes: 5
+        with:
+          name: observe-${{ github.sha }}-${{ matrix.arch }}
+          path: |
+            ${{ runner.temp }}/linux-observe.tar
+            ${{ runner.temp }}/linux-signer-purposes-v1.json
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
 
       # Test the tagged installers with today's checks, including the installed
       # notices. Never add missing notices to a historical build.
@@ -316,6 +344,7 @@ jobs:
 
       # Package the exact release CLI that passed the offline proof above.
       - name: Build and exercise native Debian and RPM packages
+        if: github.event_name != 'pull_request'
         timeout-minutes: 12
         env:
           BREWMDM_RELEASE_TAG: ${{ needs.native-checks.outputs.tag }}
@@ -349,6 +378,7 @@ jobs:
       # Last in the job, because it installs Homebrew and the package on the runner itself. The
       # hosted runner is a disposable virtual machine with systemd as PID 1.
       - name: Start the packaged unit against a fresh Homebrew under systemd
+        if: github.event_name != 'pull_request'
         timeout-minutes: 15
         env:
           PACKAGE_ARCH: ${{ matrix.arch }}
@@ -361,12 +391,65 @@ jobs:
             | tee "$RUNNER_TEMP/systemd-proof.log"
 
       - name: Verify joined Ubuntu update reports
-        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        if: github.event_name == 'push'
         run: |
           if [[ $(grep -c '^page Ubuntu update: jq ' "$RUNNER_TEMP/systemd-proof.log") != 2 ]]; then
             echo 'Joined proof did not show the jq security update in both reports.' >&2
             exit 1
           fi
+
+  # Split PR venues only. The systemd leg exercises the native Debian archive
+  # before installing it. RPM and the second Debian venue run alongside it.
+  linux-proof:
+    name: Linux ${{ matrix.proof }} (${{ matrix.arch }})
+    needs: linux-swift
+    if: github.event_name == 'pull_request'
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04, proof: packages}
+          - {arch: arm64, runner: ubuntu-24.04-arm, proof: packages}
+          - {arch: amd64, runner: ubuntu-24.04, proof: systemd}
+          - {arch: arm64, runner: ubuntu-24.04-arm, proof: systemd}
+    env:
+      SWIFT_IMAGE: docker.io/library/swift:6.4.3-jammy@sha256:a76121ceda0315af40b7c15e71a8447248a318787b0d8b41b212a2812279542f
+      PACKAGE_ARCH: ${{ matrix.arch }}
+      PROOF: ${{ matrix.proof }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: rknightion/.github/.github/actions/setup-just@1e8d0545db8143b484dcd2bf2b153211f92e4796 # v1.71.0
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        timeout-minutes: 5
+        with:
+          name: observe-${{ github.sha }}-${{ matrix.arch }}
+          path: ${{ runner.temp }}/observed
+      - name: Exercise native package venues from the observed archive
+        timeout-minutes: 12
+        env:
+          BREWMDM_CI_PACKAGE_OUTPUT: ${{ runner.temp }}/linux-witness-packages
+        run: |
+          test "$(dpkg --print-architecture)" = "$PACKAGE_ARCH"
+          # The joined systemd proof reads this same archive beside the package directory.
+          mv "$RUNNER_TEMP/observed/linux-observe.tar" "$RUNNER_TEMP/linux-observe.tar"
+          just _ci-packages "$RUNNER_TEMP/linux-observe.tar" "$PROOF"
+      - name: Start the packaged unit and verify both joined Ubuntu update reports
+        if: matrix.proof == 'systemd'
+        timeout-minutes: 15
+        env:
+          BREWMDM_PROOF_UBUNTU_UPDATES: '1'
+        shell: bash
+        run: |
+          install -Dm644 "$RUNNER_TEMP/observed/linux-signer-purposes-v1.json" \
+            .private-dependencies/protocol/vectors/valid/linux-signer-purposes-v1.json
+          just _ci-systemd "$RUNNER_TEMP/linux-witness-packages/brewmdm_0.0.2_${PACKAGE_ARCH}.deb" \
+            | tee "$RUNNER_TEMP/systemd-proof.log"
+          test "$(grep -c '^page Ubuntu update: jq ' "$RUNNER_TEMP/systemd-proof.log")" = 2
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
   # (acceptance evidence, backlog freeze, and the shared pr-metadata job: privacy sweep, actionlint,
@@ -375,7 +458,7 @@ jobs:
   # It reads only the results of the jobs it needs and runs plain shell. native-checks runs on the
   # hosted Ubuntu arm64 image: its manifest step runs a Swift image that is published for arm64 only.
   ci-success:
-    needs: [native-checks, linux-swift]
+    needs: [native-checks, linux-swift, linux-proof]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -389,6 +472,7 @@ jobs:
           NATIVE_CHECKS: ${{ needs.native-checks.result }}
           DOCS_ONLY: ${{ github.event_name == 'pull_request' && needs.native-checks.outputs.docs-only == 'true' }}
           LINUX_SWIFT: ${{ needs.linux-swift.result }}
+          LINUX_PROOF: ${{ needs.linux-proof.result }}
         run: |
           if [ "$CHECK" != "success" ]; then echo "dependency policy did not succeed: $CHECK"; exit 1; fi
           if [ "$SWIFTLINT" != "success" ]; then echo "SwiftLint did not succeed: $SWIFTLINT"; exit 1; fi
@@ -398,6 +482,10 @@ jobs:
           case "$LINUX_SWIFT:$DOCS_ONLY" in
             success:*|skipped:true) ;;
             *) echo "Linux Swift builds did not succeed: $LINUX_SWIFT (docs-only=$DOCS_ONLY)"; exit 1 ;;
+          esac
+          case "$GITHUB_EVENT_NAME:$DOCS_ONLY:$LINUX_PROOF" in
+            pull_request:false:success|pull_request:true:skipped|push:false:skipped|workflow_dispatch:false:skipped|repository_dispatch:false:skipped) ;;
+            *) echo "Unexpected Linux package or systemd result: $LINUX_PROOF (docs-only=$DOCS_ONLY)"; exit 1 ;;
           esac
           echo "CI passed."
 
