@@ -30,6 +30,16 @@
           ]
         }
       },
+      "linux-proof": {
+        "matrix": {
+          "include": [
+            {"arch": "amd64", "runner": "ubuntu-24.04", "proof": "packages"},
+            {"arch": "arm64", "runner": "ubuntu-24.04-arm", "proof": "packages"},
+            {"arch": "amd64", "runner": "ubuntu-24.04", "proof": "systemd"},
+            {"arch": "arm64", "runner": "ubuntu-24.04-arm", "proof": "systemd"}
+          ]
+        }
+      },
       "native-checks": "ubuntu-24.04-arm"
     }
   }
