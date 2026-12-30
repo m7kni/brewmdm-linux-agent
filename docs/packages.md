@@ -292,16 +292,17 @@ and after a report that fails offline. `Packaging/ci/joined/compose.yaml` holds 
 
 If a control plane build has expired, choose **Actions → CI → Run workflow** and set
 `control_plane_image` to the full public image name followed by `@sha256:` and its
-64 lowercase hexadecimal digits. Both architectures must be able to pull that digest.
-A tag alone is refused. Leave the field empty to use the checked-in pin. The override
-applies to this manual run only. Update the pin for subsequent push and pull request runs.
+64 lowercase hexadecimal digits. Both architectures must be able to pull that digest,
+and the image must accept Linux device facts v5. A tag alone is refused. Leave the
+field empty to use the checked-in pin. The override applies to this manual run only.
+Update the pin for subsequent push and pull request runs.
 
-To check Ubuntu reporting, supply a control plane image that accepts Linux device
-facts v5 and select `prove_ubuntu_updates`. Before enrolment, the test puts the
-release version of the `jq` Debian package on each disposable Ubuntu 24.04 runner.
-It compares the newer security candidate from APT with the inventory response and
-the visible console before and after reconnecting. The installed package database
-must stay unchanged throughout both reports.
+Pull requests and pushes to `main` check Ubuntu security update reports on both
+architectures. Before enrolment, the test installs the release version of the `jq`
+Debian package on each disposable Ubuntu 24.04 runner. It compares the newer security
+candidate from APT with the inventory response and the visible console before and
+after reconnecting. The installed package database must stay unchanged throughout
+both reports.
 
 ## Operate the service
 
