@@ -1,4 +1,5 @@
 #if os(Linux)
+import BrewMDMLinuxSigner
 import BrewMDMProtocol
 import Foundation
 import Glibc
@@ -162,7 +163,7 @@ package struct PythonUbuntuUpdateApplier: UbuntuUpdateApplying {
         let deadline = Date().addingTimeInterval(TimeInterval(timeoutSeconds))
         var planLine = encodedPlan
         planLine.append(0x0A)
-        guard writeAll(planLine, to: stdinPipe.fileHandleForWriting.fileDescriptor) else {
+        guard SignerFiles.write(planLine, to: stdinPipe.fileHandleForWriting.fileDescriptor) else {
             terminateAndWait(process)
             return .abortedBeforeCommit(reason: UbuntuSecurityUpdateVocabularyV1.refusalReasonStateDamaged)
         }
@@ -178,13 +179,13 @@ package struct PythonUbuntuUpdateApplier: UbuntuUpdateApplying {
                 do {
                     try onReadyToCommit(recordedRebootBefore)
                 } catch {
-                    _ = writeAll(Data("{\"proceed\":false}\n".utf8), to: stdinPipe.fileHandleForWriting.fileDescriptor)
+                    _ = SignerFiles.write(Data("{\"proceed\":false}\n".utf8), to: stdinPipe.fileHandleForWriting.fileDescriptor)
                     try? stdinPipe.fileHandleForWriting.close()
                     terminateAndWait(process)
                     return .abortedBeforeCommit(reason: UbuntuSecurityUpdateVocabularyV1.refusalReasonStateDamaged)
                 }
                 committed = true
-                let proceedSent = writeAll(Data("{\"proceed\":true}\n".utf8), to: stdinPipe.fileHandleForWriting.fileDescriptor)
+                let proceedSent = SignerFiles.write(Data("{\"proceed\":true}\n".utf8), to: stdinPipe.fileHandleForWriting.fileDescriptor)
                 try? stdinPipe.fileHandleForWriting.close()
                 if !proceedSent {
                     terminateAndWait(process)
@@ -250,7 +251,7 @@ package struct PythonUbuntuUpdateApplier: UbuntuUpdateApplying {
 
         var line = encoded
         line.append(0x0A)
-        _ = writeAll(line, to: stdinPipe.fileHandleForWriting.fileDescriptor)
+        _ = SignerFiles.write(line, to: stdinPipe.fileHandleForWriting.fileDescriptor)
         try? stdinPipe.fileHandleForWriting.close()
 
         let deadline = Date().addingTimeInterval(30)
@@ -278,19 +279,6 @@ package struct PythonUbuntuUpdateApplier: UbuntuUpdateApplying {
             info.st_nlink == 1,
             info.st_mode & 0o7077 == 0
         else { return false }
-        return true
-    }
-
-    private func writeAll(_ bytes: Data, to descriptor: Int32) -> Bool {
-        var remaining = [UInt8](bytes)
-        while !remaining.isEmpty {
-            let written = Glibc.write(descriptor, remaining, remaining.count)
-            if written < 0 {
-                if errno == EINTR { continue }
-                return false
-            }
-            remaining.removeFirst(written)
-        }
         return true
     }
 
