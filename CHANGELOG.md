@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.8](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.7...v0.1.8) (2026-12-30)
+
+
+### Bug Fixes
+
+* **ubuntu:** maintain updater history before new runs ([#372](https://github.com/m7kni/brewmdm-linux-agent/issues/372)) ([6b1e546](https://github.com/m7kni/brewmdm-linux-agent/commit/6b1e5460ff8ccdfa69ff58e5fdebd5db0ba9f737))
+
 ## [0.1.7](https://github.com/m7kni/brewmdm-linux-agent/compare/v0.1.6...v0.1.7) (2026-12-28)
 
 
