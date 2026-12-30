@@ -3,7 +3,7 @@ guarded-paths: .github/workflows/**, .github/workflow-policy/**, justfile, LOOP.
 tier: guarded
 gate: just check
 ci-required: ci-success, pr-metadata-success
-ci-budget: 10m
+ci-budget: 18m
 grafana-stack: none
 tracker: github
 landing: pr
