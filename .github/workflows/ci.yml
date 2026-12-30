@@ -360,7 +360,18 @@ jobs:
           PACKAGE_TAG: ${{ needs.native-checks.outputs.tag || 'v0.0.2' }}
           BREWMDM_PROOF_SERVER_IMAGE: ${{ inputs.control_plane_image }}
           BREWMDM_PROOF_UBUNTU_UPDATES: ${{ inputs.prove_ubuntu_updates && '1' || '0' }}
-        run: just _ci-systemd "$RUNNER_TEMP/linux-witness-packages/brewmdm_${PACKAGE_TAG#v}_${PACKAGE_ARCH}.deb"
+        shell: bash
+        run: |
+          just _ci-systemd "$RUNNER_TEMP/linux-witness-packages/brewmdm_${PACKAGE_TAG#v}_${PACKAGE_ARCH}.deb" \
+            | tee "$RUNNER_TEMP/systemd-proof.log"
+
+      - name: Verify joined Ubuntu update reports
+        if: github.event_name == 'pull_request' || github.event_name == 'push'
+        run: |
+          if [[ $(grep -c '^page Ubuntu update: jq ' "$RUNNER_TEMP/systemd-proof.log") != 2 ]]; then
+            echo 'Joined proof did not show the jq security update in both reports.' >&2
+            exit 1
+          fi
 
   # The aggregate check the ruleset requires for this workflow. The pull request metadata checks
   # (acceptance evidence, backlog freeze, and the shared pr-metadata job: privacy sweep, actionlint,
