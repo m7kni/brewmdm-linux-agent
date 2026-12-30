@@ -12,13 +12,25 @@ from console import api, signed_in
 def act(browser):
     action = sys.argv[1]
     if action in ("Policy", "Catalogue"):
+        # Sign-in can finish while the dashboard is still loading. Start the
+        # write from the loaded Admission page, with a known baseline.
+        browser.open("/software/admission")
+        browser.wait("""return [...document.querySelectorAll('h2')].some(
+            heading => heading.textContent.trim() === 'Policy revisions')""")
+        if api(browser, "GET", "/api/v1/policy")["policy"]["revision"] != 0:
+            sys.exit("Expected an empty policy history before activation")
         section = {"admission": "open", "allowed": [], "required": [], "prohibited": []}
         formulae = section
         if action == "Catalogue":
             formulae = dict(section, admission="allowlist", allowed=["homebrew/core/tree"])
         key = base64.urlsafe_b64encode(secrets.token_bytes(32)).rstrip(b"=").decode()
-        api(browser, "POST", "/api/v1/policy/activate",
-            {"expectedRevision": 0, "formulae": formulae, "casks": section}, {"Idempotency-Key": key})
+        result = api(browser, "POST", "/api/v1/policy/activate",
+                     {"expectedRevision": 0, "formulae": formulae, "casks": section}, {"Idempotency-Key": key})
+        if result["status"] != "activated" or result["receipt"]["revision"] != 1:
+            sys.exit("Expected the first policy activation")
+        current = api(browser, "GET", "/api/v1/policy")["policy"]
+        if current["revision"] != 1 or current["id"] != result["receipt"]["policyId"]:
+            sys.exit("The current policy does not match the activation receipt")
         return
 
     if action == "Reporting":
