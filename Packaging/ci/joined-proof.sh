@@ -103,7 +103,7 @@ page Apple security posture: Not applicable
 EOF
     if [[ $ubuntu_updates == 1 ]]; then
         same "$(sha256sum /var/lib/dpkg/status)" "$package_status"
-        printf 'page Ubuntu observed: %s\npage Ubuntu update: jq %s %s %s Eligible\n' \
+        printf 'page Ubuntu observed: %s\npage Ubuntu update: jq %s %s %s Ready\n' \
             "$(assessed)" "$native_arch" "$installed" "$candidate" >>"$work/expected"
     fi
     cat "$work/shown"
