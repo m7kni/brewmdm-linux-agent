@@ -166,11 +166,11 @@ def ubuntu_updates(browser, device_id):
         names = [linked["name"] for linked in row["requiredUpgrades"]]
         linked = f"+{len(names)} linked ({', '.join(names)})" if names else "None"
         shown_as = [row[key] for key in package[:4]]
-        expected.append(["", *shown_as, PLAN_STATUS[row["planStatus"]], linked])
+        expected.append(["", *shown_as, (PLAN_STATUS[row["planStatus"]], bool(row.get("blockReason"))), linked])
     shown = browser.wait(UPDATES)
-    # A reason can follow the status on its own line.
+    # A reason follows the status on its own line, and only when the updater gives one.
     rows = [
-        [*row[:5], row[5].split("\n")[0], *row[6:]] if len(row) == len(UPDATE_COLUMNS) else row for row in shown["rows"]
+        [*row[:5], (row[5].split("\n")[0], "\n" in row[5]), *row[6:]] if len(row) == len(UPDATE_COLUMNS) else row for row in shown["rows"]
     ]
     if (
         shown["observed"] != milliseconds(assessment["observedAt"])
@@ -183,7 +183,7 @@ def ubuntu_updates(browser, device_id):
     # The host independently checks the release version and security candidate for this fixture.
     for row in rows:
         if row[1] == "jq":
-            print("page Ubuntu update:", *row[1:6])
+            print("page Ubuntu update:", *row[1:5], row[5][0])
 
 
 def devices(browser, *, ubuntu=False):
