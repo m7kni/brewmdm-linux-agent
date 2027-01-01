@@ -35,11 +35,31 @@ return {packages, observed: observed.querySelector('time').dateTime}"""
 FACTS = """const facts = Object.fromEntries([...document.querySelectorAll('dt')].map(
     (term) => [term.textContent.trim(), term.parentElement.querySelector('dd')?.textContent.trim()]))
 return 'Kernel' in facts && 'Apple security posture' in facts ? facts : null"""
+# The updater's table. The read-only table that the page shows while it reads the updater is not enough.
 UPDATES = """const section = document.querySelector('section[aria-label="Ubuntu security updates"]')
 const observed = section?.querySelector('time[datetime]')
-if (!observed?.checkVisibility()) return null
+const table = [...section?.querySelectorAll('table') ?? []].find(
+    (entry) => entry.caption?.textContent.trim() === 'Eligible Ubuntu 24.04 security updates')
+if (!observed?.checkVisibility() || !table?.checkVisibility()) return null
+const columns = [...table.querySelectorAll('thead th')].map(cell => cell.textContent.trim())
 const rows = [...section.querySelectorAll('tbody tr')].filter(row => row.checkVisibility())
-return {observed: observed.dateTime, rows: rows.map(row => [...row.cells].map(cell => cell.innerText.trim()))}"""
+return {observed: observed.dateTime, columns,
+    rows: rows.map(row => [...row.cells].map(cell => cell.innerText.trim()))}"""
+UPDATE_COLUMNS = [
+    "Select",
+    "Package",
+    "Architecture",
+    "Installed version",
+    "Candidate version",
+    "Status",
+    "Linked upgrades",
+]
+PLAN_STATUS = {
+    "ready": "Ready",
+    "requires-additional-changes": "Requires additional changes",
+    "held": "Held",
+    "blocked": "Blocked",
+}
 FACT_NAMES = (
     "Platform",
     "Homebrew prefix",
@@ -128,18 +148,42 @@ def ubuntu_updates(browser, device_id):
     assessment = facts["ubuntuSecurityUpdates"]
     if assessment["state"] != "complete":
         sys.exit(f"Expected a complete Ubuntu security assessment, got {assessment['state']}")
-    expected = [
-        [row["name"], row["architecture"], row["installed"], row["candidate"], row["eligibility"].capitalize()]
-        for row in assessment["updates"]
-    ]
+    # The page draws the updater's report, which adds how each package can be installed to the device facts.
+    updater = api(browser, "GET", f"/api/v1/devices/{device_id}/ubuntu-security-updates")["assessment"]
+    package = ("name", "architecture", "installed", "candidate", "eligibility")
+    if (
+        updater["state"] != "complete"
+        or milliseconds(updater["observedAt"]) != milliseconds(assessment["observedAt"])
+        or sorted([row[key] for key in package] for row in updater["updates"])
+        != sorted([row[key] for key in package] for row in assessment["updates"])
+    ):
+        sys.exit("The updater's Ubuntu assessment differs from this device's report")
+    expected = []
+    for row in updater["updates"]:
+        # Only an eligible package can have another plan status than its eligibility.
+        if row["eligibility"] != "eligible" and row["planStatus"] != row["eligibility"]:
+            sys.exit(f"{row['name']} is {row['eligibility']} with the plan status {row['planStatus']}")
+        names = [linked["name"] for linked in row["requiredUpgrades"]]
+        linked = f"+{len(names)} linked ({', '.join(names)})" if names else "None"
+        shown_as = [row[key] for key in package[:4]]
+        expected.append(["", *shown_as, (PLAN_STATUS[row["planStatus"]], bool(row.get("blockReason"))), linked])
     shown = browser.wait(UPDATES)
-    if shown["observed"] != assessment["observedAt"] or sorted(shown["rows"]) != sorted(expected):
+    # A reason follows the status on its own line, and only when the updater gives one.
+    rows = [
+        [*row[:5], (row[5].split("\n")[0], "\n" in row[5]), *row[6:]] if len(row) == len(UPDATE_COLUMNS) else row for row in shown["rows"]
+    ]
+    if (
+        shown["observed"] != milliseconds(assessment["observedAt"])
+        or shown["columns"] != UPDATE_COLUMNS
+        or sorted(rows) != sorted(expected)
+    ):
         sys.exit("The Ubuntu security updates in Inventory differ from this device's report")
-    print("page Ubuntu observed:", shown["observed"])
+    # The page writes the time with milliseconds. The host compares it as the device wrote it.
+    print("page Ubuntu observed:", assessment["observedAt"])
     # The host independently checks the release version and security candidate for this fixture.
-    for row in shown["rows"]:
-        if row[0] == "jq":
-            print("page Ubuntu update:", *row)
+    for row in rows:
+        if row[1] == "jq":
+            print("page Ubuntu update:", *row[1:5], row[5][0])
 
 
 def devices(browser, *, ubuntu=False):
