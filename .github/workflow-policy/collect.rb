@@ -9,14 +9,20 @@ require 'psych'
 
 LINUX = 'ubuntu-24.04'
 # Every image a repository may name. A new GitHub-hosted image is added here, not by a repository.
-HOSTED_IMAGES = [LINUX, 'ubuntu-24.04-arm', 'macos-26', 'xcode-27'].freeze
+HOSTED_IMAGES = [LINUX, 'ubuntu-24.04-arm', 'ubuntu-26.04', 'ubuntu-26.04-arm', 'macos-26', 'xcode-27'].freeze
 # The repository's own audited shared workflow versions and runner exceptions, read from the base
 # commit. The sync never writes it, so only a change to the repository can approve either. See
 # vended/README.md.
 POLICY = '.github/workflow-policy/policy.json'
 WORKFLOW = %r{\A\.github/workflows/[^/]+\.ya?ml\z}
 MANIFESTS = %w[action.yml action.yaml].freeze
-WAIVER = /#\s*(zizmor|actionlint)\s*:/i
+WAIVER = /#\s*(?:(?:zizmor|actionlint)\s*:|(?:arbitre|actionlint|jactionlint)\s+ignore\b)/i
+LINT_CONFIGS = %w[
+  .github/arbitre.yaml
+  .github/arbitre.yml
+  .github/actionlint.yaml
+  .github/actionlint.yml
+].freeze
 # The runs-on input is meaningful only for the audited versions of these
 # callees, listed by Git blob id so a hub release that leaves a file alone
 # needs no new audit.
@@ -258,4 +264,13 @@ workflows.each do |path, (_, workflow)|
     abort 'Expected an approved GitHub-hosted runner'
   end
 end
-File.binwrite('audit/.github/actionlint.yaml', git('show', "#{base}:.github/actionlint.yaml"))
+config = nil
+LINT_CONFIGS.each do |path|
+  data = git('show', "#{base}:#{path}", missing_ok: true)
+  if data
+    config = [path, data]
+    break
+  end
+end
+abort 'Missing .github/arbitre.yaml or .github/actionlint.yaml on the base branch' unless config
+File.binwrite("audit/#{config[0]}", config[1])
